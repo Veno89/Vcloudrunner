@@ -138,6 +138,9 @@ warnings, and no way to use a project that is not on GitHub.
 - **Phase 8**: done. Scheduled requests (with the three cron addresses of Kvarterio), automatic updates from
   Git, Windows notifications, Redis per project, current versions of the frameworks, documentation.
 
+An installation of the original version was taken over in a test: account and password, settings, projects
+and an application database were kept and usable.
+
 ### Open
 
 - Everything in [Windows verification](windows-verification.md).

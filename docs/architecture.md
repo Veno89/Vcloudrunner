@@ -46,6 +46,7 @@ Listeners for this computer refuse requests that come from the networks of hoste
 
 - One Docker network per project (`10.213.x.0/24`). Only Caddy and `apps-postgres` are connected to it.
   A project with a database of an early version is also connected to `postgres`, where that database is.
+  Restoring a backup of such a project creates its database on `apps-postgres`, which ends that exception.
 - Applications have no published ports, limits for memory, processor and processes, no new privileges
   and reduced capabilities. Generated images run as an unprivileged user.
 - Known limit: applications can reach the internet, the home network and, through Docker Desktop,
