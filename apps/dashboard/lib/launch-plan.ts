@@ -3,7 +3,18 @@ import type { ProjectServiceDefinition } from '@vcloudrunner/shared-types';
 
 import type { FolderImport, LaunchSetting } from './hosting';
 
-export type SettingChoice = LaunchSetting['from'] | 'database' | 'skip';
+export type SettingChoice = LaunchSetting['from'] | 'database' | 'redis' | 'skip';
+
+/** What is created together with the project. */
+export interface NewServers {
+  createDatabase: boolean;
+  createRedis: boolean;
+}
+
+/** The address comes from a server that is created with the project. */
+export function comesFromServer(setting: Pick<PlannedSetting, 'choice'>, servers: NewServers) {
+  return (setting.choice === 'database' && servers.createDatabase) || (setting.choice === 'redis' && servers.createRedis);
+}
 
 export interface PlannedSetting {
   key: string;
@@ -42,12 +53,14 @@ export function suggestedPreset(candidate: Pick<ServiceCandidate, 'build' | 'use
   return candidate.usesWebSockets ? 'performance' : 'standard';
 }
 
-function planSetting(hint: EnvVariableHint, folderKeys: Map<string, boolean>, database: ProjectAnalysis['database']): PlannedSetting {
+function planSetting(hint: EnvVariableHint, folderKeys: Map<string, boolean>, analysis: Pick<ProjectAnalysis, 'database' | 'redis'> | null): PlannedSetting {
   const inFolder = folderKeys.has(hint.key);
   const pointsHere = folderKeys.get(hint.key) === true;
-  const usesDatabase = database?.envKey === hint.key;
+  const usesDatabase = analysis?.database?.envKey === hint.key;
+  const usesRedis = analysis?.redis?.envKey === hint.key;
   const choices: SettingChoice[] = [
     ...(usesDatabase ? ['database' as const] : []),
+    ...(usesRedis ? ['redis' as const] : []),
     ...(inFolder && !pointsHere ? ['folder' as const] : []),
     ...(hint.suggestion === 'generate-secret' ? ['generated' as const] : []),
     ...(hint.suggestion === 'app-url' ? ['app-url' as const] : []),
@@ -81,26 +94,27 @@ export function planSettings(source: Pick<FolderImport, 'analysis' | 'folderSett
     .map((setting) => ({ key: setting.key, required: false, buildTime: /^(NEXT_PUBLIC_|VITE_|PUBLIC_|REACT_APP_)/.test(setting.key) }));
 
   return [...hints, ...extra].map((hint) => {
-    const planned = planSetting(hint, folderKeys, analysis?.database ?? null);
+    const planned = planSetting(hint, folderKeys, analysis);
     // Values that only make sense on the developer's computer are left out until somebody decides.
     return !hint.required && folderKeys.get(hint.key) === true && planned.choice === 'value' ? { ...planned, choice: 'skip' as const } : planned;
   });
 }
 
-export function toLaunchSettings(settings: PlannedSetting[], options: { createDatabase: boolean }): LaunchSetting[] {
+export function toLaunchSettings(settings: PlannedSetting[], servers: NewServers): LaunchSetting[] {
   return settings.flatMap((setting): LaunchSetting[] => {
     switch (setting.choice) {
       case 'skip': return [];
-      case 'database': return options.createDatabase ? [] : setting.value ? [{ key: setting.key, from: 'value', value: setting.value }] : [];
+      case 'database':
+      case 'redis': return comesFromServer(setting, servers) ? [] : setting.value ? [{ key: setting.key, from: 'value', value: setting.value }] : [];
       case 'value': return setting.value || setting.required ? [{ key: setting.key, from: 'value', value: setting.value }] : [];
       default: return [{ key: setting.key, from: setting.choice }];
     }
   });
 }
 
-export function missingSettings(settings: PlannedSetting[], options: { createDatabase: boolean }): string[] {
+export function missingSettings(settings: PlannedSetting[], servers: NewServers): string[] {
   return settings
-    .filter((setting) => setting.required && !setting.value && (setting.choice === 'value' || (setting.choice === 'database' && !options.createDatabase)))
+    .filter((setting) => setting.required && !setting.value && (setting.choice === 'value' || (['database', 'redis'].includes(setting.choice) && !comesFromServer(setting, servers))))
     .map((setting) => setting.key);
 }
 

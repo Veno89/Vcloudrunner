@@ -69,7 +69,8 @@ export const projectServicesSchema = z.array(z.object({
   exposure: z.enum(['public', 'internal']),
   runtime: projectServiceRuntimeSchema,
   build: serviceBuildSchema,
-  volumes: serviceVolumesSchema
+  volumes: serviceVolumesSchema,
+  image: z.string().trim().min(1).max(512).regex(/^[a-z0-9][\w./:@-]*$/i, 'This is not a valid image name').optional()
 })).min(1).max(12).superRefine((services, ctx) => {
   const seenNames = new Set<string>();
   let publicServiceCount = 0;

@@ -484,6 +484,12 @@ export class AutomationNotPossibleError extends DomainError {
   }
 }
 
+export class RedisAlreadyExistsError extends DomainError {
+  constructor() {
+    super('REDIS_ALREADY_EXISTS', 'This project already has a service with the name "redis".', 409);
+  }
+}
+
 export class BackupNotFoundError extends DomainError {
   constructor() {
     super('BACKUP_NOT_FOUND', 'This backup does not exist any more.', 404);

@@ -84,5 +84,6 @@ export interface LaunchRequest {
   services: ProjectServiceDefinition[];
   settings: LaunchSetting[];
   databases: Array<{ name: string; envKey: string; serviceNames: string[]; verifyTls?: boolean }>;
+  redis?: { envKey: string };
   localHttps?: boolean;
 }

@@ -1,12 +1,20 @@
 import { randomBytes } from 'node:crypto';
 
-import type { ProjectServiceDefinition, ProjectVisibility } from '@vcloudrunner/shared-types';
+import {
+  REDIS_PORT,
+  REDIS_SERVICE_NAME,
+  buildProjectServiceInternalHostname,
+  createRedisService,
+  normalizeProjectServices,
+  type ProjectServiceDefinition,
+  type ProjectVisibility
+} from '@vcloudrunner/shared-types';
 import { and, eq, isNotNull, like, or } from 'drizzle-orm';
 
 import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/client.js';
 import { projects } from '../../db/schema.js';
-import { FolderImportNotReadyError, NoNetworkPortAvailableError, ProjectNotFoundError } from '../../server/domain-errors.js';
+import { FolderImportNotReadyError, NoNetworkPortAvailableError, ProjectNotFoundError, RedisAlreadyExistsError } from '../../server/domain-errors.js';
 import type { WorkerRuntime } from '../../services/worker-runtime.client.js';
 import type { DeploymentsService } from '../deployments/deployments.service.js';
 import type { EnvironmentService } from '../environment/environment.service.js';
@@ -35,6 +43,8 @@ export interface LaunchInput {
   services: ProjectServiceDefinition[];
   settings: LaunchSetting[];
   databases: Array<{ name: string; envKey: string; serviceNames: string[]; verifyTls?: boolean }>;
+  /** Adds a Redis server for this project and stores its address in this setting. */
+  redis?: { envKey: string };
   /** For applications that insist on a secure connection. */
   localHttps?: boolean;
   correlationId: string;
@@ -57,6 +67,10 @@ export function createSlug(name: string): string {
 export function localAppUrl(slug: string, https = false) {
   const port = https ? env.APPS_PUBLIC_HTTPS_PORT : env.APPS_PUBLIC_PORT;
   return `${https ? 'https' : 'http'}://${slug}.${env.PLATFORM_DOMAIN}${port === (https ? 443 : 80) ? '' : `:${port}`}`;
+}
+
+export function redisUrl(slug: string) {
+  return `redis://${buildProjectServiceInternalHostname(slug, REDIS_SERVICE_NAME)}:${REDIS_PORT}`;
 }
 
 /** Creates a project with everything it needs and starts its first deployment. */
@@ -84,7 +98,8 @@ export class ProjectLaunchService {
       userId: input.userId,
       name: input.name,
       slug,
-      services: input.services,
+      // First, so it already runs when the application looks for it.
+      services: input.redis ? [createRedisService(), ...input.services] : input.services,
       sourceType: input.source.type,
       localHttps: input.localHttps ?? false,
       ...(folder ? { sourceFolderId: folder.folderId, sourceFolderPath: folder.folderPath } : {}),
@@ -109,6 +124,9 @@ export class ProjectLaunchService {
           await this.environmentService.upsert(project.id, setting.key, value);
         }
       }
+      if (input.redis) {
+        await this.environmentService.upsert(project.id, input.redis.envKey, redisUrl(slug));
+      }
       for (const database of input.databases) {
         await this.databasesService.createProjectDatabase({ projectId: project.id, ...database });
       }
@@ -128,6 +146,21 @@ export class ProjectLaunchService {
     });
 
     return { project, deployments };
+  }
+
+  /** Gives an existing project a Redis server. The application uses it from its next start on. */
+  async addRedis(input: { projectId: string; envKey: string; correlationId: string }) {
+    const project = await this.db.query.projects.findFirst({ where: eq(projects.id, input.projectId) });
+    if (!project) {
+      throw new ProjectNotFoundError();
+    }
+    const services = normalizeProjectServices(project.services);
+    if (services.some((service) => service.name === REDIS_SERVICE_NAME)) {
+      throw new RedisAlreadyExistsError();
+    }
+    await this.db.update(projects).set({ services: [createRedisService(), ...services], updatedAt: new Date() }).where(eq(projects.id, project.id));
+    await this.environmentService.upsert(project.id, input.envKey, redisUrl(project.slug));
+    return this.deploymentsService.deployAllServices({ projectId: project.id, correlationId: input.correlationId });
   }
 
   /** Chooses who can open an application. Home-network access uses one port per application. */

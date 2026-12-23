@@ -97,8 +97,8 @@ const READY_RULES: Rule[] = [
   [/ECONNREFUSED.*6379/is, {
     title: 'The application cannot reach Redis',
     reason: 'The Redis address points to this container instead of a Redis server.',
-    steps: ['Check REDIS_URL under Settings.'],
-    actions: ['settings']
+    steps: ['Add a Redis server under Storage and databases.', 'If you use another one, check REDIS_URL under Settings.'],
+    actions: ['storage', 'settings']
   }],
   [/relation ".*" does not exist|P2021|no such table/i, {
     title: 'The database has no tables yet',

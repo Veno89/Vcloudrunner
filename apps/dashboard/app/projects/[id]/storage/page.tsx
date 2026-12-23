@@ -1,5 +1,7 @@
 import Link from 'next/link';
 
+import { addRedis } from '@/app/hosting-actions';
+import { ActionButton } from '@/components/action-button';
 import { DatabaseList } from '@/components/database-list';
 import { Notice } from '@/components/notice';
 import { fetchProjectDatabases, type ApiProject } from '@/lib/api';
@@ -19,6 +21,7 @@ export default async function StoragePage(props: { params: Promise<{ id: string 
   if (!project) {
     return null;
   }
+  const hasRedis = project.services.some((service) => service.name === 'redis');
   const folders = (details?.services ?? []).flatMap((service) => (service.volumes ?? []).map((volume) => ({ service: service.name, ...volume })));
 
   return (
@@ -31,6 +34,14 @@ export default async function StoragePage(props: { params: Promise<{ id: string 
         {databases
           ? <DatabaseList projectId={project.id} services={project.services.map((service) => service.name)} databases={databases.map((database) => ({ id: database.id, name: database.name, serviceNames: database.serviceNames, verifyTls: database.verifyTls ?? false, ...describeDatabase(database) }))} />
           : <Notice level="error" title="The databases could not be loaded">Reload the page in a moment.</Notice>}
+      </section>
+
+      <section aria-labelledby="redis" className="space-y-3">
+        <div>
+          <h2 id="redis" className="text-sm font-semibold">Redis</h2>
+          <p className="max-w-prose text-sm text-muted-foreground">{hasRedis ? 'This project has its own Redis server. Only its services can reach it, and its data is kept between updates.' : 'A fast store for queues, sessions and caches. Only add it when the application asks for it.'}</p>
+        </div>
+        {hasRedis ? null : <ActionButton action={addRedis.bind(null, project.id)} variant="outline" size="sm" success="Redis was added as REDIS_URL. The project is being updated.">Add Redis</ActionButton>}
       </section>
 
       <section aria-labelledby="folders" className="space-y-3">

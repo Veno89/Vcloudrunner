@@ -35,6 +35,32 @@ export interface ProjectServiceDefinition {
   runtime?: ProjectServiceRuntimeOverrides;
   build?: ServiceBuildConfig;
   volumes?: ServiceVolume[];
+  /** Runs a finished image next to the project, for example Redis, instead of building anything. */
+  image?: string;
+}
+
+export const REDIS_SERVICE_NAME = 'redis';
+export const REDIS_PORT = 6379;
+
+/**
+ * A Redis server that belongs to one project. It has no password, because only the services of
+ * the same project can reach it, and it keeps its data between updates.
+ */
+export function createRedisService(): ProjectServiceDefinition {
+  return {
+    name: REDIS_SERVICE_NAME,
+    kind: 'worker',
+    sourceRoot: '.',
+    exposure: 'internal',
+    image: 'redis:7-alpine',
+    runtime: {
+      containerPort: REDIS_PORT,
+      memoryMb: 256,
+      cpuMillicores: 500,
+      healthCheck: { command: 'redis-cli ping | grep -q PONG', intervalSeconds: 10, timeoutSeconds: 3, retries: 3, startPeriodSeconds: 5 }
+    },
+    volumes: [{ name: 'data', mountPath: '/data' }]
+  };
 }
 
 export interface ProjectServiceTarget {

@@ -1,0 +1,1 @@
+{ "name": "redis-app", "private": true, "type": "module", "scripts": { "start": "node index.js" }, "dependencies": { "ioredis": "^5.0.0" } }

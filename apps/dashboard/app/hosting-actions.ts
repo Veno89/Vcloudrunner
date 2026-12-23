@@ -111,6 +111,10 @@ export async function createDatabaseAction(projectId: string, input: { name: str
   return run(() => hostingApi<unknown>('POST', `/projects/${projectId}/databases`, input, 30_000));
 }
 
+export async function addRedis(projectId: string) {
+  return run(() => hostingApi<unknown>('POST', `/projects/${projectId}/redis`, {}));
+}
+
 export async function saveSetting(projectId: string, key: string, value: string) {
   return run(() => hostingApi<unknown>('PUT', `/projects/${projectId}/environment-variables`, { key, value }));
 }

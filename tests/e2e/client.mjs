@@ -143,6 +143,7 @@ export class Platform {
     const { project } = await this.api('POST', '/launch', {
       name: overrides.name ?? analysis.suggestedName, source: { type: 'folder', importId: source.id }, services,
       settings: overrides.settings ?? [],
+      ...(analysis.redis ? { redis: { envKey: analysis.redis.envKey } } : {}),
       databases: analysis.database ? [{ name: 'main', envKey: analysis.database.envKey, serviceNames: services.map((service) => service.name), verifyTls: overrides.verifyTls ?? false }] : []
     });
     return project;

@@ -7,7 +7,8 @@ import {
   type DeploymentRuntimeConfig,
   type DeploymentSource,
   type HealthCheckConfig,
-  type RestartPolicyName
+  type RestartPolicyName,
+  type ProjectServiceDefinition
 } from '@vcloudrunner/shared-types';
 import { sealJson } from '@vcloudrunner/shared-types/sealed';
 
@@ -72,6 +73,11 @@ function isSingleActiveDeploymentUniqueViolation(error: unknown) {
     constraint: SINGLE_ACTIVE_DEPLOYMENT_INDEX,
     table: 'deployments'
   });
+}
+
+/** Changes when a service that runs a finished image has to be started again. */
+function describeImageService(service: ProjectServiceDefinition) {
+  return JSON.stringify([service.image, service.runtime ?? null, service.volumes ?? null]);
 }
 
 const MIN_FREE_DISK_BYTES = 2 * 1024 ** 3;
@@ -193,6 +199,7 @@ export class DeploymentsService {
         serviceName: selectedService.name,
         metadata: {
           ...(input.metadata ?? {}),
+          ...(selectedService.image ? { imageService: describeImageService(selectedService) } : {}),
           runtime,
           service: {
             name: selectedService.name,
@@ -225,7 +232,7 @@ export class DeploymentsService {
       const decryptedEnv = Object.fromEntries(
         envVars.map((item) => [item.key, this.cryptoService.decrypt(item.encryptedValue)])
       );
-      const source = await this.resolveSource(project, input);
+      const source = await this.resolveSource(project, input, selectedService);
       const claimedHosts = await this.projectDomainsRepository.listDomains(project.id);
       const managedDatabaseEnv = await this.projectDatabasesService.listInjectedEnvironmentForProjectService({
         projectId: project.id,
@@ -314,7 +321,14 @@ export class DeploymentsService {
       reason?: string;
     }> = [];
 
+    const current = services.some((service) => service.image) ? await this.deploymentsRepository.findByProject(input.projectId) : [];
     for (const service of services) {
+      // A new version of the project is no reason to interrupt its Redis server.
+      if (service.image && !input.noCache && current.some((deployment) =>
+        deployment.serviceName === service.name && deployment.status === 'running' && this.normalizeMetadata(deployment.metadata).imageService === describeImageService(service))) {
+        results.push({ serviceName: service.name, status: 'skipped', reason: 'Already running and unchanged' });
+        continue;
+      }
       try {
         const deployment = await this.createDeployment({
           projectId: input.projectId,
@@ -553,10 +567,14 @@ export class DeploymentsService {
 
   private async resolveSource(
     project: ProjectRow,
-    input: CreateDeploymentRequest
+    input: CreateDeploymentRequest,
+    service: ProjectServiceDefinition
   ): Promise<DeploymentSource> {
     if (input.builtImage) {
       return { type: 'built-image', ...input.builtImage };
+    }
+    if (service.image) {
+      return { type: 'image', image: service.image };
     }
 
     if (project.sourceType === 'image') {

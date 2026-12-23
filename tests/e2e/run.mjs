@@ -135,6 +135,23 @@ const tests = {
     assert.equal(JSON.parse((await platform.open(app.slug)).text).visits, 1, 'data survives an update');
   },
 
+  async redis() {
+    const app = await deploy('redis-app');
+    await platform.open(app.slug, '/add');
+    assert.equal((await platform.open(app.slug)).text, '1');
+    const before = (await platform.deployments(app.id)).find((item) => item.serviceName === 'redis');
+    await update(app.id, 'redis-app', (_name, content) => content);
+    assert.equal((await platform.open(app.slug)).text, '1', 'the counter survives an update');
+    const redis = (await platform.deployments(app.id)).filter((item) => item.serviceName === 'redis');
+    assert.deepEqual([redis.length, redis[0].id, redis[0].status], [1, before.id, 'running'], 'an update of the project leaves Redis running');
+
+    // The same for a project that gets Redis later. A second one is refused.
+    const other = await deploy('node-api', { name: 'later redis' });
+    await platform.api('POST', `/projects/${other.id}/redis`, {});
+    assert.ok((await platform.waitForDeployment(other.id)).some((item) => item.serviceName === 'redis' && item.status === 'running'));
+    await assert.rejects(platform.api('POST', `/projects/${other.id}/redis`, {}), { code: 'REDIS_ALREADY_EXISTS' });
+  },
+
   async services() {
     const source = await platform.importFolder(project('multi-service'));
     assert.deepEqual(source.analysis.candidates.map((candidate) => candidate.root), ['api', 'web']);

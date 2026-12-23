@@ -48,6 +48,7 @@ const launchSchema = z.object({
     serviceNames: z.array(z.string()).max(12),
     verifyTls: z.boolean().optional()
   })).max(5).default([]),
+  redis: z.object({ envKey: settingKeySchema }).optional(),
   localHttps: z.boolean().optional()
 });
 
@@ -105,6 +106,16 @@ export const createSourcesRoutes = (dependencies: SourcesRoutesDependencies): Fa
     requireScope(actor, 'projects:write');
     await ensureProjectAccess(projectsService, { projectId, actor });
     return { data: await launchService.setVisibility(projectId, visibilitySchema.parse(request.body).visibility) };
+  });
+
+  app.post('/projects/:projectId/redis', async (request, reply) => {
+    const actor = requireActor(request);
+    const { projectId } = projectParamsSchema.parse(request.params);
+    const { envKey } = z.object({ envKey: settingKeySchema.default('REDIS_URL') }).parse(request.body ?? {});
+    requireScope(actor, 'projects:write');
+    requireScope(actor, 'deployments:write');
+    await ensureProjectAccess(projectsService, { projectId, actor });
+    return reply.code(202).send({ data: await launchService.addRedis({ projectId, envKey, correlationId: request.id }) });
   });
 
   app.put('/projects/:projectId/local-https', async (request) => {

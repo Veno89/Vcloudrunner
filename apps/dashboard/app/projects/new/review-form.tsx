@@ -15,12 +15,14 @@ import { checkCapacity, type CapacitySource } from '@/lib/capacity';
 import { formatBytes } from '@/lib/format';
 import type { FolderImport } from '@/lib/hosting';
 import {
+  comesFromServer,
   missingSettings,
   planSettings,
   resourcePresets,
   suggestedPreset,
   toLaunchSettings,
   toServices,
+  type NewServers,
   type PlannedSetting,
   type SettingChoice
 } from '@/lib/launch-plan';
@@ -28,6 +30,7 @@ import { cn } from '@/lib/utils';
 
 const CHOICE_LABELS: Record<SettingChoice, string> = {
   database: 'From the new database',
+  redis: 'From the new Redis server',
   folder: 'From the .env file in the folder',
   generated: 'Create a secure random value',
   'app-url': 'Address of this application',
@@ -52,6 +55,7 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
     return [candidate.id, { kind: candidate.kind, build: candidate.build, port: candidate.port, volumes: candidate.volumes, memoryMb: preset.memoryMb, cpuMillicores: preset.cpuMillicores }];
   })));
   const [createDatabase, setCreateDatabase] = useState(Boolean(analysis.database?.required));
+  const [createRedis, setCreateRedis] = useState(Boolean(analysis.redis?.required));
   const [settings, setSettings] = useState<PlannedSetting[]>(() => planSettings(source));
   const [error, setError] = useState<string | null>(null);
   const [showMissing, setShowMissing] = useState(false);
@@ -61,9 +65,11 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
   const warnings = checkCapacity(capacity, chosen.map((candidate) => services[candidate.id]!.memoryMb));
   const needsDatabase = analysis.database !== null && chosen.some((candidate) => candidate.build.kind !== 'static');
   const databaseOn = needsDatabase && createDatabase;
+  const needsRedis = analysis.redis !== null && chosen.some((candidate) => candidate.build.kind !== 'static');
+  const servers = { createDatabase: databaseOn, createRedis: needsRedis && createRedis };
   const relevantSettings = chosen.every((candidate) => candidate.build.kind === 'static') ? settings.filter((setting) => setting.buildTime) : settings;
-  const missing = missingSettings(relevantSettings, { createDatabase: databaseOn });
-  const required = relevantSettings.filter((setting) => setting.required && !(setting.choice === 'database' && databaseOn));
+  const missing = missingSettings(relevantSettings, servers);
+  const required = relevantSettings.filter((setting) => setting.required && !comesFromServer(setting, servers));
   const taken = relevantSettings.filter((setting) => !setting.required && setting.choice !== 'skip');
   const optional = relevantSettings.filter((setting) => !setting.required && setting.choice === 'skip');
 
@@ -100,10 +106,11 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
         name: name.trim(),
         source: { type: 'folder', importId: source.id },
         services: definitions,
-        settings: toLaunchSettings(relevantSettings, { createDatabase: databaseOn }),
+        settings: toLaunchSettings(relevantSettings, servers),
         databases: databaseOn && analysis.database
           ? [{ name: 'main', envKey: analysis.database.envKey, verifyTls: analysis.database.verifyTls, serviceNames: definitions.filter((service) => service.build?.kind !== 'static').map((service) => service.name) }]
           : [],
+        ...(servers.createRedis && analysis.redis ? { redis: { envKey: analysis.redis.envKey } } : {}),
         localHttps: analysis.requiresHttps
       });
       if (result.ok) {
@@ -194,7 +201,18 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
           </label>
         </section>
       ) : null}
-      {analysis.redis?.required ? <Notice level="warning" title="This project uses Redis">{analysis.redis.reason}. Add a Redis project from the image <code>redis:7-alpine</code> first, or enter the address of an existing server as {analysis.redis.envKey}.</Notice> : null}
+      {needsRedis && analysis.redis ? (
+        <section aria-labelledby="redis" className="space-y-3">
+          <h2 id="redis" className="text-base font-semibold">Redis</h2>
+          <label className="flex items-start gap-3 rounded-lg border bg-card px-4 py-3">
+            <input type="checkbox" className="mt-1 h-4 w-4 accent-[hsl(var(--primary))]" checked={createRedis} onChange={(event) => setCreateRedis(event.target.checked)} />
+            <span>
+              <span className="block font-medium">Create a Redis server</span>
+              <span className="block text-sm text-muted-foreground">{analysis.redis.reason}. Only this project can reach it. It needs about 10 MB of memory when it is empty, and the application receives its address as {analysis.redis.envKey}.</span>
+            </span>
+          </label>
+        </section>
+      ) : null}
 
       {relevantSettings.length > 0 ? (
         <section aria-labelledby="settings" className="space-y-3">
@@ -202,17 +220,17 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
             <h2 id="settings" className="text-base font-semibold">Settings</h2>
             <p className="text-sm text-muted-foreground">Stored encrypted. Settings marked as public become part of the website, so everyone who opens it can read them.</p>
           </div>
-          {required.length > 0 ? <SettingList settings={required} databaseOn={databaseOn} highlight={showMissing ? missing : []} onChange={updateSetting} /> : null}
+          {required.length > 0 ? <SettingList settings={required} servers={servers} highlight={showMissing ? missing : []} onChange={updateSetting} /> : null}
           {taken.length > 0 ? (
             <details className="group rounded-lg border bg-card" open={required.length === 0 && taken.length <= 6}>
               <summary className="flex list-none items-center gap-2 px-4 py-3 text-sm font-medium"><ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" />{taken.length} more {taken.length === 1 ? 'setting is' : 'settings are'} filled in</summary>
-              <SettingList settings={taken} databaseOn={databaseOn} highlight={[]} onChange={updateSetting} plain />
+              <SettingList settings={taken} servers={servers} highlight={[]} onChange={updateSetting} plain />
             </details>
           ) : null}
           {optional.length > 0 ? (
             <details className="group rounded-lg border bg-card">
               <summary className="flex list-none items-center gap-2 px-4 py-3 text-sm font-medium"><ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" />{optional.length} optional {optional.length === 1 ? 'setting' : 'settings'}</summary>
-              <SettingList settings={optional} databaseOn={databaseOn} highlight={[]} onChange={updateSetting} plain />
+              <SettingList settings={optional} servers={servers} highlight={[]} onChange={updateSetting} plain />
             </details>
           ) : null}
         </section>
@@ -240,9 +258,9 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
   );
 }
 
-function SettingList({ settings, databaseOn, highlight, onChange, plain }: {
+function SettingList({ settings, servers, highlight, onChange, plain }: {
   settings: PlannedSetting[];
-  databaseOn: boolean;
+  servers: NewServers;
   highlight: string[];
   onChange: (key: string, values: Partial<PlannedSetting>) => void;
   plain?: boolean;
@@ -250,8 +268,8 @@ function SettingList({ settings, databaseOn, highlight, onChange, plain }: {
   return (
     <ul className={cn('divide-y', plain ? 'border-t' : 'rounded-lg border bg-card')}>
       {settings.map((setting) => {
-        const choices = setting.choices.filter((choice) => choice !== 'database' || databaseOn);
-        const needsValue = setting.choice === 'value' || (setting.choice === 'database' && !databaseOn);
+        const choices = setting.choices.filter((choice) => !['database', 'redis'].includes(choice) || comesFromServer({ choice }, servers));
+        const needsValue = setting.choice === 'value' || (['database', 'redis'].includes(setting.choice) && !comesFromServer(setting, servers));
         return (
           <li key={setting.key} className="grid gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
             <div className="min-w-0">
@@ -271,7 +289,7 @@ function SettingList({ settings, databaseOn, highlight, onChange, plain }: {
                   type={/SECRET|PASS|TOKEN|KEY/.test(setting.key) && !setting.buildTime ? 'password' : 'text'}
                   placeholder={setting.example ? `Example: ${setting.example}` : undefined}
                   className={cn(highlight.includes(setting.key) && 'border-danger')}
-                  value={setting.value} onChange={(event) => onChange(setting.key, { value: event.target.value, ...(setting.choice === 'database' ? { choice: 'value' as const } : {}) })}
+                  value={setting.value} onChange={(event) => onChange(setting.key, { value: event.target.value, ...(setting.choice === 'value' ? {} : { choice: 'value' as const }) })}
                 />
               ) : null}
             </div>
