@@ -5,7 +5,8 @@ import { loadProject } from '@/lib/project-data';
 
 export const dynamic = 'force-dynamic';
 
-export default async function ProjectSettingsPage({ params }: { params: { id: string } }) {
+export default async function ProjectSettingsPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const [{ project }, settings] = await Promise.all([
     loadProject(params.id),
     hostingApi<Array<{ key: string; updatedAt: string }>>('GET', `/projects/${params.id}/environment-variables`)

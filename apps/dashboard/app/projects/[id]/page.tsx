@@ -23,7 +23,8 @@ async function lastOutput(projectId: string, deploymentId: string): Promise<stri
   return logs.map((line) => line.message);
 }
 
-export default async function ProjectOverviewPage({ params }: { params: { id: string } }) {
+export default async function ProjectOverviewPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const { project } = await loadProject(params.id);
   if (!project) {
     return null;

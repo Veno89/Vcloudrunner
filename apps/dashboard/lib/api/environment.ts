@@ -30,7 +30,7 @@ export async function exportEnvironmentVariables(projectId: string): Promise<str
   const response = await requestApi(
     `/v1/projects/${projectId}/environment-variables/export`,
     {
-      headers: buildDashboardAuthHeaders()
+      headers: await buildDashboardAuthHeaders()
     }
   );
 

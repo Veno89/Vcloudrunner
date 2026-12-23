@@ -86,7 +86,7 @@ function RestoreState({ restore }: { restore: BackupRestore }) {
     return <div role="status" className="flex items-center gap-3 rounded-lg border bg-card px-4 py-3"><Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" /><p><span className="font-medium">{restore.projectName}</span> <span className="text-muted-foreground">{restore.step ?? 'is being restored'}</span></p></div>;
   }
   return restore.status === 'done'
-    ? <Notice title={`${restore.projectName} was restored`}>{restore.projectId ? <Link href={`/projects/${restore.projectId}`} className="text-primary hover:underline">Open the project</Link> : null} It is being started. Everything that existed before was left as it is.</Notice>
+    ? <Notice title={`${restore.projectName} was restored`}>{restore.projectId ? <Link href={`/projects/${restore.projectId}`} className="text-primary underline underline-offset-2">Open the project</Link> : null} It is being started. Everything that existed before was left as it is.</Notice>
     : <Notice level="error" title={`${restore.projectName} could not be restored`}>{restore.errorMessage} Nothing else was changed.</Notice>;
 }
 

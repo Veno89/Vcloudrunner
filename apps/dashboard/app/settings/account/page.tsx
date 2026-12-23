@@ -12,7 +12,10 @@ import { changePasswordAction, saveViewerProfileAction } from './actions';
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Account' };
 
-export default async function AccountPage({ searchParams }: { searchParams?: { status?: 'success' | 'error'; message?: string } }) {
+export default async function AccountPage(
+  props: { searchParams?: Promise<{ status?: 'success' | 'error'; message?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const { viewer } = await resolveViewerContext();
 
   return (

@@ -57,7 +57,7 @@ export class DeploymentQueue {
 
     let jobs;
     try {
-      jobs = await this.queue.getJobs(['waiting', 'delayed', 'paused', 'prioritized']);
+      jobs = await this.queue.getJobs(['waiting', 'delayed', 'prioritized']);
     } catch (error) {
       if (removed) {
         return true;

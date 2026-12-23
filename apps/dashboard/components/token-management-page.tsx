@@ -58,11 +58,11 @@ interface TokenManagementPageProps {
 }
 
 export async function TokenManagementPage({ searchParams }: TokenManagementPageProps) {
-  const requestAuth = getDashboardRequestAuth();
-  const tokenCookie = cookies().get('__token_plaintext');
+  const requestAuth = await getDashboardRequestAuth();
+  const tokenCookie = (await cookies()).get('__token_plaintext');
   const tokenPlaintextFromCookie = tokenCookie?.value ?? null;
   if (tokenCookie) {
-    cookies().delete('__token_plaintext');
+    (await cookies()).delete('__token_plaintext');
   }
 
   let apiTokens: Array<{

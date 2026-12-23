@@ -22,7 +22,7 @@ export async function hostingApi<T>(method: string, path: string, body?: unknown
   try {
     response = await fetch(`${apiBaseUrl}/v1${path}`, {
       method,
-      headers: buildDashboardAuthHeaders(body === undefined ? undefined : { 'content-type': 'application/json' }),
+      headers: await buildDashboardAuthHeaders(body === undefined ? undefined : { 'content-type': 'application/json' }),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       cache: 'no-store',
       signal: AbortSignal.timeout(timeoutMs)

@@ -2,13 +2,14 @@ import { redirect } from 'next/navigation';
 import { registerGitHubInstallation } from '@/lib/api';
 
 interface GitHubCallbackPageProps {
-  searchParams?: {
+  searchParams?: Promise<{
     installation_id?: string;
     setup_action?: string;
-  };
+  }>;
 }
 
-export default async function GitHubCallbackPage({ searchParams }: GitHubCallbackPageProps) {
+export default async function GitHubCallbackPage(props: GitHubCallbackPageProps) {
+  const searchParams = await props.searchParams;
   const installationIdParam = searchParams?.installation_id;
 
   if (!installationIdParam) {

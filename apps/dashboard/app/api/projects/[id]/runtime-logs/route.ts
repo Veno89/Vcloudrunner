@@ -2,7 +2,8 @@ import type { NextRequest } from 'next/server';
 
 import { HostingApiError, hostingApi } from '@/lib/hosting-api';
 
-export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   if (!/^[0-9a-f-]{36}$/.test(params.id)) {
     return Response.json({ message: 'Not found' }, { status: 404 });
   }

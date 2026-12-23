@@ -273,7 +273,7 @@ function revalidateDatabasePaths(projectId: string) {
 }
 
 export async function createProjectDatabaseAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const returnPath = normalizeActionReturnPath(formData.get('returnPath'));
@@ -323,7 +323,7 @@ export async function createProjectDatabaseAction(formData: FormData) {
 }
 
 export async function updateProjectDatabaseServiceLinksAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const databaseIdValue = formData.get('databaseId');
@@ -371,7 +371,7 @@ export async function updateProjectDatabaseServiceLinksAction(formData: FormData
 }
 
 export async function reconcileProjectDatabaseAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const databaseIdValue = formData.get('databaseId');
@@ -423,7 +423,7 @@ export async function reconcileProjectDatabaseAction(formData: FormData) {
 }
 
 export async function rotateProjectDatabaseCredentialsAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const databaseIdValue = formData.get('databaseId');
@@ -475,7 +475,7 @@ export async function rotateProjectDatabaseCredentialsAction(formData: FormData)
 }
 
 export async function updateProjectDatabaseBackupPolicyAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const databaseIdValue = formData.get('databaseId');
@@ -538,7 +538,7 @@ export async function updateProjectDatabaseBackupPolicyAction(formData: FormData
 }
 
 export async function recordProjectDatabaseRecoveryCheckAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const databaseIdValue = formData.get('databaseId');
@@ -612,7 +612,7 @@ export async function recordProjectDatabaseRecoveryCheckAction(formData: FormDat
 }
 
 export async function recordProjectDatabaseBackupArtifactAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const databaseIdValue = formData.get('databaseId');
@@ -696,7 +696,7 @@ export async function recordProjectDatabaseBackupArtifactAction(formData: FormDa
 }
 
 export async function updateProjectDatabaseBackupArtifactAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const databaseIdValue = formData.get('databaseId');
@@ -765,7 +765,7 @@ export async function updateProjectDatabaseBackupArtifactAction(formData: FormDa
 }
 
 export async function createProjectDatabaseRestoreRequestAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const databaseIdValue = formData.get('databaseId');
@@ -832,7 +832,7 @@ export async function createProjectDatabaseRestoreRequestAction(formData: FormDa
 }
 
 export async function reviewProjectDatabaseRestoreRequestAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const databaseIdValue = formData.get('databaseId');
@@ -893,7 +893,7 @@ export async function reviewProjectDatabaseRestoreRequestAction(formData: FormDa
 }
 
 export async function updateProjectDatabaseRestoreRequestAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const databaseIdValue = formData.get('databaseId');
@@ -953,7 +953,7 @@ export async function updateProjectDatabaseRestoreRequestAction(formData: FormDa
 }
 
 export async function removeProjectDatabaseAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const databaseIdValue = formData.get('databaseId');

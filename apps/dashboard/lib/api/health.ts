@@ -10,7 +10,7 @@ import type { ApiQueueHealth, ApiWorkerHealth, ApiServiceHealth } from './types'
 export async function fetchQueueHealth(): Promise<ApiQueueHealth> {
   try {
     const response = await requestApi('/health/queue', {
-      headers: buildDashboardAuthHeaders()
+      headers: await buildDashboardAuthHeaders()
     });
 
     const payload = await response.json().catch(() => ({}));
@@ -31,7 +31,7 @@ export async function fetchQueueHealth(): Promise<ApiQueueHealth> {
 export async function fetchWorkerHealth(): Promise<ApiWorkerHealth> {
   try {
     const response = await requestApi('/health/worker', {
-      headers: buildDashboardAuthHeaders()
+      headers: await buildDashboardAuthHeaders()
     });
 
     const payload = await response.json().catch(() => ({}));

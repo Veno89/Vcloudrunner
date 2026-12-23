@@ -36,7 +36,7 @@ function createTokenActionErrorMessage(action: 'create' | 'revoke' | 'rotate', e
 }
 
 export async function createApiTokenAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
 
   if (!viewer) {
@@ -85,7 +85,7 @@ export async function createApiTokenAction(formData: FormData) {
 
     revalidatePath('/settings/tokens');
     revalidatePath('/tokens');
-    cookies().set('__token_plaintext', created.token, {
+    (await cookies()).set('__token_plaintext', created.token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       maxAge: 120,
@@ -101,7 +101,7 @@ export async function createApiTokenAction(formData: FormData) {
 }
 
 export async function revokeApiTokenAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
 
   if (!viewer) {
@@ -140,7 +140,7 @@ export async function revokeApiTokenAction(formData: FormData) {
 }
 
 export async function rotateApiTokenAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
 
   if (!viewer) {
@@ -172,7 +172,7 @@ export async function rotateApiTokenAction(formData: FormData) {
     const rotated = await rotateApiToken(viewer.userId, tokenIdValue);
     revalidatePath('/settings/tokens');
     revalidatePath('/tokens');
-    cookies().set('__token_plaintext', rotated.token, {
+    (await cookies()).set('__token_plaintext', rotated.token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       maxAge: 120,

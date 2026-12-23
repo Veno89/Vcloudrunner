@@ -39,7 +39,7 @@ test('initTelemetry honors strict boolean-style truthy values and only initializ
       case '@opentelemetry/semantic-conventions':
         return { ATTR_SERVICE_NAME: 'service.name' };
       case '@opentelemetry/resources':
-        return { Resource: class { constructor(public readonly attributes: Record<string, string>) {} } };
+        return { resourceFromAttributes: (attributes: Record<string, string>) => ({ attributes }) };
       default:
         throw new Error(`Unexpected import: ${specifier}`);
     }
@@ -121,13 +121,7 @@ test('initTelemetry warns on missing deps and remains retryable afterwards', asy
       case '@opentelemetry/semantic-conventions':
         return { ATTR_SERVICE_NAME: 'service.name' };
       case '@opentelemetry/resources':
-        return {
-          Resource: class {
-            constructor(attributes: Record<string, string>) {
-              void attributes;
-            }
-          }
-        };
+        return { resourceFromAttributes: (attributes: Record<string, string>) => ({ attributes }) };
       default:
         throw new Error(`Unexpected import: ${specifier}`);
     }

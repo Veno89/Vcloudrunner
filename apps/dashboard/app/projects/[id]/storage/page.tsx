@@ -9,7 +9,8 @@ import { loadProject } from '@/lib/project-data';
 
 export const dynamic = 'force-dynamic';
 
-export default async function StoragePage({ params }: { params: { id: string } }) {
+export default async function StoragePage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const [{ project }, databases, details] = await Promise.all([
     loadProject(params.id),
     fetchProjectDatabases(params.id).catch(() => null),

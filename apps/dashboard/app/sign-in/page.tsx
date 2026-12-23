@@ -12,10 +12,11 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Sign in' };
 
 interface SignInPageProps {
-  searchParams?: { status?: string; message?: string; redirectTo?: string; reason?: string };
+  searchParams?: Promise<{ status?: string; message?: string; redirectTo?: string; reason?: string }>;
 }
 
-export default async function SignInPage({ searchParams }: SignInPageProps) {
+export default async function SignInPage(props: SignInPageProps) {
+  const searchParams = await props.searchParams;
   const setup = await hostingApi<{ registrationOpen: boolean }>('GET', '/auth/setup').catch(() => null);
   if (setup?.registrationOpen && !searchParams?.redirectTo?.startsWith('/invitations/')) {
     redirect('/register');

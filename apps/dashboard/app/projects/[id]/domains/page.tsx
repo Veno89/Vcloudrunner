@@ -78,13 +78,13 @@ import {
 import { describeDashboardLiveDataFailure, formatRelativeTime, truncateUuid } from '@/lib/helpers';
 
 interface ProjectDomainsPageProps {
-  params: {
+  params: Promise<{
     id: string;
-  };
-  searchParams?: {
+  }>;
+  searchParams?: Promise<{
     status?: 'success' | 'error';
     message?: string;
-  };
+  }>;
 }
 
 function describeVerificationTimeline(domain: ApiProjectDomain): string | null {
@@ -491,8 +491,10 @@ function describeCertificateHistoryTimeline(domain: ApiProjectDomain): string | 
   return parts.length > 0 ? `${parts.join('. ')}.` : null;
 }
 
-export default async function ProjectDomainsPage({ params, searchParams }: ProjectDomainsPageProps) {
-  const requestAuth = getDashboardRequestAuth();
+export default async function ProjectDomainsPage(props: ProjectDomainsPageProps) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
 
   if (!viewer) {

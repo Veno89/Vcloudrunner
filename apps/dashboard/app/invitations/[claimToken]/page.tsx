@@ -21,13 +21,13 @@ import { formatRelativeTime } from '@/lib/helpers';
 import { acceptProjectInvitationClaimAction } from './actions';
 
 interface InvitationClaimPageProps {
-  params: {
+  params: Promise<{
     claimToken: string;
-  };
-  searchParams?: {
+  }>;
+  searchParams?: Promise<{
     status?: 'success' | 'error';
     message?: string;
-  };
+  }>;
 }
 
 function getInvitationStatusBadgeVariant(status: 'pending' | 'accepted' | 'cancelled') {
@@ -42,11 +42,10 @@ function getInvitationStatusBadgeVariant(status: 'pending' | 'accepted' | 'cance
   return 'warning' as const;
 }
 
-export default async function InvitationClaimPage({
-  params,
-  searchParams
-}: InvitationClaimPageProps) {
-  const requestAuth = getDashboardRequestAuth();
+export default async function InvitationClaimPage(props: InvitationClaimPageProps) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
+  const requestAuth = await getDashboardRequestAuth();
   const invitationPath = `/invitations/${params.claimToken}`;
   let invitation: Awaited<ReturnType<typeof fetchProjectInvitationClaim>>;
   let viewer: Awaited<ReturnType<typeof fetchViewerContext>>;

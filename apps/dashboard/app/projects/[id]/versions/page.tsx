@@ -18,7 +18,8 @@ const LABELS = {
   failed: ['Failed', 'destructive']
 } as const;
 
-export default async function VersionsPage({ params }: { params: { id: string } }) {
+export default async function VersionsPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const [{ project }, deployments] = await Promise.all([
     loadProject(params.id),
     fetchDeploymentsForProject(params.id).catch(() => null)

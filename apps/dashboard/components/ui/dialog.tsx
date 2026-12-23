@@ -13,7 +13,7 @@ interface DialogProps {
   children?: ReactNode;
   actions?: ReactNode;
   closeLabel?: string;
-  returnFocusRef?: RefObject<HTMLElement>;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   contentId?: string;
   role?: 'dialog' | 'alertdialog';
   closeOnOverlayClick?: boolean;

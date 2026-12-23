@@ -6,7 +6,8 @@ import type { ScheduledRequest } from '@/lib/schedules';
 
 export const dynamic = 'force-dynamic';
 
-export default async function AutomationPage({ params }: { params: { id: string } }) {
+export default async function AutomationPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const [{ project }, details, schedules, settings] = await Promise.all([
     loadProject(params.id),
     hostingApi<ApiProject>('GET', `/projects/${params.id}`).catch(() => null),

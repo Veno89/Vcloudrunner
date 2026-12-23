@@ -6,10 +6,8 @@ const nextConfig = {
   reactStrictMode: true,
   output: 'standalone',
   poweredByHeader: false,
-  experimental: {
-    // The workspace root, so the standalone server also contains the shared packages.
-    outputFileTracingRoot: resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-  },
+  // The workspace root, so the standalone server also contains the shared packages.
+  outputFileTracingRoot: resolve(dirname(fileURLToPath(import.meta.url)), '../..'),
   async redirects() {
     // Pages of earlier versions whose content moved to the overview or into each project.
     return [

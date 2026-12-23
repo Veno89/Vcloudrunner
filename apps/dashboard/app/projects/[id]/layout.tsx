@@ -14,15 +14,22 @@ import { ProjectTabs } from './project-tabs';
 
 interface ProjectLayoutProps {
   children: ReactNode;
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }
 
-export async function generateMetadata({ params }: ProjectLayoutProps): Promise<Metadata> {
+export async function generateMetadata(props: ProjectLayoutProps): Promise<Metadata> {
+  const params = await props.params;
   const { project } = await loadProject(params.id);
   return { title: project?.name ?? 'Project' };
 }
 
-export default async function ProjectLayout({ children, params }: ProjectLayoutProps) {
+export default async function ProjectLayout(props: ProjectLayoutProps) {
+  const params = await props.params;
+
+  const {
+    children
+  } = props;
+
   const { project, error } = await loadProject(params.id);
   if (!project) {
     return <Notice level="error" title="The project could not be loaded">{error}</Notice>;

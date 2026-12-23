@@ -53,7 +53,7 @@ export class AlertMonitorService {
 
   async getQueueMetrics(): Promise<QueueMetrics> {
     const counts = await this.queue.getJobCounts(
-      'waiting', 'active', 'completed', 'failed', 'delayed', 'paused', 'prioritized'
+      'waiting', 'active', 'completed', 'failed', 'delayed', 'prioritized'
     );
     return { queue: this.queueName, counts, sampledAt: new Date().toISOString() };
   }

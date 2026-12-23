@@ -13,7 +13,7 @@ const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:400
 const DASHBOARD_PROXY_TIMEOUT_MS = 300_000;
 
 export async function GET(request: NextRequest) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
 
   if (!requestAuth.hasAnyAuth) {
     return new Response(
@@ -48,7 +48,7 @@ export async function GET(request: NextRequest) {
     upstream = await fetch(
       `${apiBaseUrl}/v1/projects/${projectId}/deployments/${deploymentId}/logs/stream?${query.toString()}`,
       {
-        headers: buildDashboardAuthHeaders(),
+        headers: await buildDashboardAuthHeaders(),
         cache: 'no-store',
         signal: controller.signal
       }

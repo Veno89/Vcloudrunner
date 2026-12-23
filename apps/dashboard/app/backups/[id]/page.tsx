@@ -22,7 +22,8 @@ function describeProject(project: BackupContents) {
   return ['Settings', ...(project.databases > 0 ? [project.databases === 1 ? 'database' : `${project.databases} databases`] : []), ...(project.files > 0 ? ['stored files'] : []), ...(project.source ? ['copy of the folder'] : [])].join(', ');
 }
 
-export default async function BackupPage({ params }: { params: { id: string } }) {
+export default async function BackupPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const [{ overview }, state] = await Promise.all([loadOverview(`/backups/${params.id}`), hostingApi<BackupsState>('GET', '/backups').catch(() => null)]);
   const backup = state?.backups.find((item) => item.id === params.id);
   if (!backup) {

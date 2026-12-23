@@ -8,7 +8,8 @@ import { loadProject } from '@/lib/project-data';
 
 export const dynamic = 'force-dynamic';
 
-export default async function ConfigurationPage({ params }: { params: { id: string } }) {
+export default async function ConfigurationPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const [{ project, overview }, details, databases] = await Promise.all([
     loadProject(params.id),
     hostingApi<ApiProject>('GET', `/projects/${params.id}`).catch(() => null),

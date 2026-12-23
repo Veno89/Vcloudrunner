@@ -19,7 +19,8 @@ export const dynamic = 'force-dynamic';
 
 const TITLES = { queued: 'Waiting to start', building: 'Deployment in progress', running: 'Current version', stopped: 'Stopped version', superseded: 'Earlier version', failed: 'Failed deployment' } as const;
 
-export default async function DeploymentPage({ params }: { params: { id: string } }) {
+export default async function DeploymentPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const { overview } = await loadOverview(`/deployments/${params.id}`);
   const matches = await Promise.all((overview?.projects ?? []).map(async (project) =>
     ({ project, deployment: (await fetchDeploymentsForProject(project.id).catch(() => [])).find((item) => item.id === params.id) })));

@@ -31,7 +31,7 @@ import {
 } from '@/lib/helpers';
 
 export async function createProjectAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
 
   if (!viewer) {
@@ -413,7 +413,7 @@ function createInvitationDeliverySuccessMessage(input: {
 }
 
 export async function inviteProjectMemberAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const returnPath = normalizeActionReturnPath(formData.get('returnPath'));
@@ -475,7 +475,7 @@ export async function inviteProjectMemberAction(formData: FormData) {
 }
 
 export async function createProjectDomainAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const returnPath = normalizeActionReturnPath(formData.get('returnPath'));
@@ -525,7 +525,7 @@ export async function createProjectDomainAction(formData: FormData) {
 }
 
 export async function removeProjectDomainAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const domainIdValue = formData.get('domainId');
@@ -581,7 +581,7 @@ export async function removeProjectDomainAction(formData: FormData) {
 }
 
 export async function refreshProjectDomainDiagnosticsAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const returnPath = normalizeActionReturnPath(formData.get('returnPath'));
@@ -619,7 +619,7 @@ export async function refreshProjectDomainDiagnosticsAction(formData: FormData) 
 }
 
 export async function verifyProjectDomainClaimAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const domainIdValue = formData.get('domainId');
@@ -679,7 +679,7 @@ export async function verifyProjectDomainClaimAction(formData: FormData) {
 }
 
 export async function updateProjectMemberRoleAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const memberUserIdValue = formData.get('memberUserId');
@@ -742,7 +742,7 @@ export async function updateProjectMemberRoleAction(formData: FormData) {
 }
 
 export async function updateProjectInvitationAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const invitationIdValue = formData.get('invitationId');
@@ -805,7 +805,7 @@ export async function updateProjectInvitationAction(formData: FormData) {
 }
 
 export async function removeProjectInvitationAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const invitationIdValue = formData.get('invitationId');
@@ -858,7 +858,7 @@ export async function removeProjectInvitationAction(formData: FormData) {
 }
 
 export async function redeliverProjectInvitationAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const invitationIdValue = formData.get('invitationId');
@@ -917,7 +917,7 @@ export async function redeliverProjectInvitationAction(formData: FormData) {
 }
 
 export async function removeProjectMemberAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const memberUserIdValue = formData.get('memberUserId');
@@ -975,7 +975,7 @@ export async function removeProjectMemberAction(formData: FormData) {
 }
 
 export async function transferProjectOwnershipAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const memberUserIdValue = formData.get('memberUserId');
@@ -1028,7 +1028,7 @@ export async function transferProjectOwnershipAction(formData: FormData) {
 }
 
 export async function deleteProjectAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const projectIdValue = formData.get('projectId');
   const projectNameValue = formData.get('projectName');

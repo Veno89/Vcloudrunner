@@ -6,7 +6,8 @@ import { loadProject } from '@/lib/project-data';
 
 export const dynamic = 'force-dynamic';
 
-export default async function LogsPage({ params }: { params: { id: string } }) {
+export default async function LogsPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const { project } = await loadProject(params.id);
   if (!project) {
     return null;
@@ -17,7 +18,7 @@ export default async function LogsPage({ params }: { params: { id: string } }) {
 
   return (
     <div className="space-y-4">
-      {newest ? <p className="text-sm text-muted-foreground">These are messages of the running application. <Link href={`/deployments/${newest.id}`} className="text-primary hover:underline">Show the output of the last deployment</Link></p> : null}
+      {newest ? <p className="text-sm text-muted-foreground">These are messages of the running application. <Link href={`/deployments/${newest.id}`} className="text-primary underline underline-offset-2">Show the output of the last deployment</Link></p> : null}
       {running.length > 0
         ? <RuntimeLogs projectId={project.id} services={running.map((service) => service.name)} />
         : <Notice title="The application is not running yet">Its messages appear here after the first successful deployment.</Notice>}

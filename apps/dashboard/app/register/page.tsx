@@ -11,7 +11,10 @@ import { registerAction } from './actions';
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Create your account' };
 
-export default async function RegisterPage({ searchParams }: { searchParams?: { status?: string; message?: string; redirectTo?: string } }) {
+export default async function RegisterPage(
+  props: { searchParams?: Promise<{ status?: string; message?: string; redirectTo?: string }> }
+) {
+  const searchParams = await props.searchParams;
   const setup = await hostingApi<{ registrationOpen: boolean }>('GET', '/auth/setup').catch(() => null);
   // Invited people arrive with a page to return to, and the API decides whether they may join.
   if (setup && !setup.registrationOpen && !searchParams?.redirectTo?.startsWith('/invitations/')) {

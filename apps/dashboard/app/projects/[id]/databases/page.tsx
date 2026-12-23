@@ -60,8 +60,8 @@ import {
 } from './actions';
 
 interface ProjectDatabasesPageProps {
-  params: { id: string };
-  searchParams?: { status?: 'success' | 'error'; message?: string };
+  params: Promise<{ id: string }>;
+  searchParams?: Promise<{ status?: 'success' | 'error'; message?: string }>;
 }
 
 function sortProjectDatabasesForDisplay(databases: ApiProjectDatabase[]) {
@@ -107,8 +107,10 @@ function formatDateTimeLocalInputValue(value: string | null) {
   return value.slice(0, 16);
 }
 
-export default async function ProjectDatabasesPage({ params, searchParams }: ProjectDatabasesPageProps) {
-  const requestAuth = getDashboardRequestAuth();
+export default async function ProjectDatabasesPage(props: ProjectDatabasesPageProps) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
 
   if (!viewer) {

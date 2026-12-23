@@ -44,7 +44,7 @@ const fetchViewerContextByAuth = cache(async (
 });
 
 export async function fetchViewerContext(): Promise<ApiViewerContext | null> {
-  const auth = getDashboardRequestAuth();
+  const auth = await getDashboardRequestAuth();
   const result = await fetchViewerContextByAuth(auth.bearerToken, auth.demoUserId);
   return result.viewer;
 }
@@ -54,7 +54,7 @@ export async function resolveViewerContext(): Promise<{
   error: unknown | null;
   statusCode: number | null;
 }> {
-  const auth = getDashboardRequestAuth();
+  const auth = await getDashboardRequestAuth();
 
   try {
     const result = await fetchViewerContextByAuth(auth.bearerToken, auth.demoUserId);

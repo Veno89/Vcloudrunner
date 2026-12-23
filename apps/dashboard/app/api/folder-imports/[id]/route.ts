@@ -1,7 +1,8 @@
 import { HostingApiError, hostingApi } from '@/lib/hosting-api';
 import type { FolderImport } from '@/lib/hosting';
 
-export async function GET(_request: Request, { params }: { params: { id: string } }) {
+export async function GET(_request: Request, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   if (!/^[0-9a-f-]{36}$/.test(params.id)) {
     return Response.json({ message: 'Not found' }, { status: 404 });
   }

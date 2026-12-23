@@ -77,8 +77,8 @@ async function loadTelemetryDependencies(importModule: ImportModule) {
     ATTR_SERVICE_NAME: string;
   };
   // @ts-ignore optional dependency
-  const { Resource } = await importModule('@opentelemetry/resources') as {
-    Resource: new (attributes: Record<string, string>) => unknown;
+  const { resourceFromAttributes } = await importModule('@opentelemetry/resources') as {
+    resourceFromAttributes: (attributes: Record<string, string>) => unknown;
   };
   /* eslint-enable @typescript-eslint/ban-ts-comment */
 
@@ -89,7 +89,7 @@ async function loadTelemetryDependencies(importModule: ImportModule) {
     PeriodicExportingMetricReader,
     getNodeAutoInstrumentations,
     ATTR_SERVICE_NAME,
-    Resource
+    resourceFromAttributes
   };
 }
 
@@ -120,13 +120,13 @@ export async function initTelemetry(options: TelemetryOptions = {}): Promise<voi
         PeriodicExportingMetricReader,
         getNodeAutoInstrumentations,
         ATTR_SERVICE_NAME,
-        Resource
+        resourceFromAttributes
       } = await loadTelemetryDependencies(importModule);
 
       const endpoint = env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? 'http://localhost:4318';
       const serviceName = env['OTEL_SERVICE_NAME'] ?? 'vcloudrunner-api';
 
-      const resource = new Resource({
+      const resource = resourceFromAttributes({
         [ATTR_SERVICE_NAME]: serviceName,
       });
 

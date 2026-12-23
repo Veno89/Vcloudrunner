@@ -40,7 +40,7 @@ export async function signInWithCredentialsAction(formData: FormData) {
   try {
     const result = await loginWithCredentials({ email, password });
 
-    setDashboardSessionToken(result.token);
+    await setDashboardSessionToken(result.token);
     revalidatePath('/', 'layout');
 
     redirect(redirectTo);
@@ -77,7 +77,7 @@ export async function signInWithApiTokenAction(formData: FormData) {
     return;
   }
 
-  setDashboardSessionToken(token);
+  await setDashboardSessionToken(token);
   revalidatePath('/', 'layout');
 
   if (!viewer.user) {
@@ -100,7 +100,7 @@ export async function signOutDashboardSessionAction(formData?: FormData) {
     typeof formData?.get('redirectTo') === 'string'
       ? normalizeDashboardRedirectTarget(String(formData.get('redirectTo')))
       : null;
-  clearDashboardSessionToken();
+  await clearDashboardSessionToken();
   revalidatePath('/', 'layout');
   redirectWithMessage('success', 'Signed out', redirectTo ?? undefined);
 }

@@ -27,24 +27,24 @@ function createDashboardSessionCookieOptions() {
   };
 }
 
-export function getDashboardSessionToken(): string | null {
-  return cookies().get(DASHBOARD_SESSION_COOKIE_NAME)?.value ?? null;
+export async function getDashboardSessionToken(): Promise<string | null> {
+  return (await cookies()).get(DASHBOARD_SESSION_COOKIE_NAME)?.value ?? null;
 }
 
-export function setDashboardSessionToken(token: string) {
-  cookies().set(
+export async function setDashboardSessionToken(token: string) {
+  (await cookies()).set(
     DASHBOARD_SESSION_COOKIE_NAME,
     token,
     createDashboardSessionCookieOptions()
   );
 }
 
-export function clearDashboardSessionToken() {
-  cookies().delete(DASHBOARD_SESSION_COOKIE_NAME);
+export async function clearDashboardSessionToken() {
+  (await cookies()).delete(DASHBOARD_SESSION_COOKIE_NAME);
 }
 
-export function getDashboardRequestAuth(): DashboardRequestAuth {
-  const sessionToken = getDashboardSessionToken();
+export async function getDashboardRequestAuth(): Promise<DashboardRequestAuth> {
+  const sessionToken = await getDashboardSessionToken();
   const envToken = process.env.API_AUTH_TOKEN?.trim() || null;
   const demoUserId = process.env.NEXT_PUBLIC_DEMO_USER_ID?.trim() || null;
   const bearerToken = sessionToken ?? envToken;

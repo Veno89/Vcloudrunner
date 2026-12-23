@@ -50,7 +50,7 @@ export async function registerAction(formData: FormData) {
   try {
     const result = await registerWithCredentials({ name, email, password });
 
-    setDashboardSessionToken(result.token);
+    await setDashboardSessionToken(result.token);
     revalidatePath('/', 'layout');
 
     redirect(redirectTo);

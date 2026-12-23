@@ -98,10 +98,10 @@ export function buildAuthHeaders(
   return headers;
 }
 
-export function buildDashboardAuthHeaders(
+export async function buildDashboardAuthHeaders(
   extra?: Record<string, string>
-): Record<string, string> {
-  return buildAuthHeaders(getDashboardRequestAuth(), extra);
+): Promise<Record<string, string>> {
+  return buildAuthHeaders(await getDashboardRequestAuth(), extra);
 }
 
 export async function requestApi(path: string, init?: RequestInit): Promise<Response> {
@@ -127,7 +127,7 @@ export async function requestApi(path: string, init?: RequestInit): Promise<Resp
 
 export async function fetchJson<T>(path: string): Promise<T> {
   const response = await requestApi(path, {
-    headers: buildDashboardAuthHeaders()
+    headers: await buildDashboardAuthHeaders()
   });
 
   if (!response.ok) {
@@ -140,7 +140,7 @@ export async function fetchJson<T>(path: string): Promise<T> {
 export async function postJson<T>(path: string, payload: Record<string, unknown>): Promise<T> {
   const response = await requestApi(path, {
     method: 'POST',
-    headers: buildDashboardAuthHeaders({
+    headers: await buildDashboardAuthHeaders({
       'content-type': 'application/json'
     }),
     body: JSON.stringify(payload)
@@ -156,7 +156,7 @@ export async function postJson<T>(path: string, payload: Record<string, unknown>
 export async function putJson<T>(path: string, payload: Record<string, unknown>): Promise<T> {
   const response = await requestApi(path, {
     method: 'PUT',
-    headers: buildDashboardAuthHeaders({
+    headers: await buildDashboardAuthHeaders({
       'content-type': 'application/json'
     }),
     body: JSON.stringify(payload)
@@ -172,7 +172,7 @@ export async function putJson<T>(path: string, payload: Record<string, unknown>)
 export async function patchJson<T>(path: string, payload: Record<string, unknown>): Promise<T> {
   const response = await requestApi(path, {
     method: 'PATCH',
-    headers: buildDashboardAuthHeaders({
+    headers: await buildDashboardAuthHeaders({
       'content-type': 'application/json'
     }),
     body: JSON.stringify(payload)
@@ -188,7 +188,7 @@ export async function patchJson<T>(path: string, payload: Record<string, unknown
 export async function deleteRequest(path: string): Promise<void> {
   const response = await requestApi(path, {
     method: 'DELETE',
-    headers: buildDashboardAuthHeaders()
+    headers: await buildDashboardAuthHeaders()
   });
 
   if (!response.ok && response.status !== 204) {

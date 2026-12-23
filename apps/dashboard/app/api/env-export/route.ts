@@ -6,7 +6,7 @@ const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:400
 const DASHBOARD_PROXY_TIMEOUT_MS = 10_000;
 
 export async function GET(request: NextRequest) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
 
   if (!requestAuth.hasAnyAuth) {
     return new Response('Unauthorized', { status: 401 });
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
     const response = await fetch(
       `${apiBaseUrl}/v1/projects/${projectId}/environment-variables/export`,
       {
-        headers: buildDashboardAuthHeaders(),
+        headers: await buildDashboardAuthHeaders(),
         signal: controller.signal,
       }
     );

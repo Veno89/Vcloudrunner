@@ -17,7 +17,8 @@ const TUNNEL: Record<AccessState['tunnel'], { text: string; done: boolean }> = {
   connected: { text: 'The tunnel is connected.', done: true }
 };
 
-export default async function AccessPage({ params }: { params: { id: string } }) {
+export default async function AccessPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const { project, overview } = await loadProject(params.id);
   if (!project) {
     return null;

@@ -56,7 +56,7 @@ export async function acceptProjectInvitationClaimAction(formData: FormData) {
       : invitationPath,
     invitationPath
   );
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
 
   if (!viewer) {

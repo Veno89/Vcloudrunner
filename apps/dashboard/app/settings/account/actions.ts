@@ -67,7 +67,7 @@ function createAcceptedInvitationSuccessMessage(
 }
 
 export async function saveViewerProfileAction(formData: FormData) {
-  const requestAuth = getDashboardRequestAuth();
+  const requestAuth = await getDashboardRequestAuth();
   const { viewer, error: viewerContextError } = await resolveViewerContext();
   const redirectTo = normalizeDashboardRedirectTarget(
     typeof formData.get('redirectTo') === 'string' ? String(formData.get('redirectTo')) : null
