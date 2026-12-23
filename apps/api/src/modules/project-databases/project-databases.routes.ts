@@ -342,6 +342,17 @@ export const createProjectDatabasesRoutes = (
     return { data: database };
   });
 
+  app.put('/projects/:projectId/databases/:databaseId/verify-tls', async (request) => {
+    const actor = requireActor(request);
+    const { projectId, databaseId } = projectDatabaseByIdParamsSchema.parse(request.params);
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(request.body);
+
+    requireScope(actor, 'projects:write');
+    await ensureProjectMembershipManagementAccess(projectsService, { projectId, actor });
+    await projectDatabasesService.setProjectDatabaseVerifyTls({ projectId, databaseId, verifyTls: enabled });
+    return { data: { enabled } };
+  });
+
   app.delete('/projects/:projectId/databases/:databaseId', async (request, reply) => {
     const actor = requireActor(request);
     const { projectId, databaseId } = projectDatabaseByIdParamsSchema.parse(request.params);

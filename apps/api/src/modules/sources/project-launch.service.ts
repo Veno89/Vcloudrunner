@@ -34,7 +34,9 @@ export interface LaunchInput {
     | { type: 'image'; image: string };
   services: ProjectServiceDefinition[];
   settings: LaunchSetting[];
-  databases: Array<{ name: string; envKey: string; serviceNames: string[] }>;
+  databases: Array<{ name: string; envKey: string; serviceNames: string[]; verifyTls?: boolean }>;
+  /** For applications that insist on a secure connection. */
+  localHttps?: boolean;
   correlationId: string;
 }
 
@@ -52,8 +54,9 @@ export function createSlug(name: string): string {
   return slug.length >= 3 && !RESERVED_SLUGS.has(slug) ? slug : `app-${slug}`.replace(/-+$/, '');
 }
 
-export function localAppUrl(slug: string) {
-  return `http://${slug}.${env.PLATFORM_DOMAIN}${env.APPS_PUBLIC_PORT === 80 ? '' : `:${env.APPS_PUBLIC_PORT}`}`;
+export function localAppUrl(slug: string, https = false) {
+  const port = https ? env.APPS_PUBLIC_HTTPS_PORT : env.APPS_PUBLIC_PORT;
+  return `${https ? 'https' : 'http'}://${slug}.${env.PLATFORM_DOMAIN}${port === (https ? 443 : 80) ? '' : `:${port}`}`;
 }
 
 /** Creates a project with everything it needs and starts its first deployment. */
@@ -61,7 +64,7 @@ export class ProjectLaunchService {
   constructor(
     private readonly db: DbClient,
     private readonly projectsService: Pick<ProjectsService, 'createProject' | 'removeProject'>,
-    private readonly environmentService: Pick<EnvironmentService, 'upsert'>,
+    private readonly environmentService: Pick<EnvironmentService, 'upsert' | 'list'>,
     private readonly databasesService: Pick<ProjectDatabasesService, 'createProjectDatabase'>,
     private readonly deploymentsService: Pick<DeploymentsService, 'deployAllServices'>,
     private readonly folderImports: Pick<FolderImportsService, 'requireOwned' | 'readEnvironment' | 'attachToProject'>,
@@ -83,6 +86,7 @@ export class ProjectLaunchService {
       slug,
       services: input.services,
       sourceType: input.source.type,
+      localHttps: input.localHttps ?? false,
       ...(folder ? { sourceFolderId: folder.folderId, sourceFolderPath: folder.folderPath } : {}),
       ...(input.source.type === 'git'
         ? {
@@ -99,7 +103,7 @@ export class ProjectLaunchService {
       for (const setting of input.settings) {
         const value = setting.from === 'value' ? setting.value
           : setting.from === 'generated' ? randomBytes(32).toString('hex')
-            : setting.from === 'app-url' ? localAppUrl(slug)
+            : setting.from === 'app-url' ? localAppUrl(slug, input.localHttps)
               : folderValues[setting.key];
         if (value !== undefined) {
           await this.environmentService.upsert(project.id, setting.key, value);
@@ -156,6 +160,30 @@ export class ProjectLaunchService {
 
     await this.runtime.syncRoutes();
     return updated;
+  }
+
+  /** Switches between http and https on this computer, including settings that contain the address. */
+  async setLocalHttps(projectId: string, enabled: boolean) {
+    const [updated] = await this.db.update(projects)
+      .set({ localHttps: enabled, updatedAt: new Date() })
+      .where(eq(projects.id, projectId))
+      .returning();
+    if (!updated) {
+      throw new ProjectNotFoundError();
+    }
+
+    const previousUrl = localAppUrl(updated.slug, !enabled);
+    const nextUrl = localAppUrl(updated.slug, enabled);
+    let changedSettings = 0;
+    for (const setting of await this.environmentService.list(projectId)) {
+      if (setting.value === previousUrl || setting.value.startsWith(`${previousUrl}/`)) {
+        await this.environmentService.upsert(projectId, setting.key, nextUrl + setting.value.slice(previousUrl.length));
+        changedSettings += 1;
+      }
+    }
+
+    await this.runtime.syncRoutes();
+    return { localHttps: enabled, address: nextUrl, changedSettings };
   }
 
   private async findFreeSlug(base: string): Promise<string> {

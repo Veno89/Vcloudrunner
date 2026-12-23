@@ -1,0 +1,213 @@
+// End-to-end tests against a running installation. They create projects whose names start with
+// "e2e", and remove exactly those again, also after a failure.
+//
+//   node tests/e2e/run.mjs                    all tests
+//   node tests/e2e/run.mjs static database    only some of them
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { Platform, listFiles, request } from './client.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const settingsFile = process.env.VCR_ENV_FILE ?? join(process.env.LOCALAPPDATA ?? join(homedir(), '.vcloudrunner'), process.env.LOCALAPPDATA ? 'Vcloudrunner' : '', 'vcloudrunner.env');
+if (!existsSync(settingsFile)) throw new Error(`Settings file not found: ${settingsFile}. Set VCR_ENV_FILE.`);
+const settings = Object.fromEntries(readFileSync(settingsFile, 'utf8').split(/\r?\n/).filter((line) => /^[A-Z_]+=/.test(line)).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+const platform = new Platform({ dashboardPort: Number(settings.VCR_DASHBOARD_PORT), appsPort: Number(settings.VCR_APPS_PORT), helperToken: settings.HOST_AGENT_TOKEN });
+const project = (name) => join(here, 'projects', name);
+const created = [];
+
+async function deploy(folder, options = {}) {
+  const source = await platform.importFolder(project(folder), {}, options.entries);
+  assert.equal(source.status, 'ready', JSON.stringify(source.error));
+  const result = await platform.launch(source, { ...options, name: `e2e ${options.name ?? folder}` });
+  created.push(result.id);
+  const [latest] = await platform.waitForDeployment(result.id);
+  if (options.expectFailure) return { ...result, latest, source };
+  assert.equal(latest.status, 'running', `${latest.errorCode}: ${latest.errorMessage}`);
+  return { ...result, latest, source };
+}
+
+async function update(id, folder, change, input = {}) {
+  const entries = (await listFiles(project(folder))).map(([name, content]) => [name, change(name, content.toString('utf8'))]);
+  await platform.importFolder(project(folder), { projectId: id, ...input }, entries);
+  return platform.waitForDeployment(id);
+}
+
+const tests = {
+  async static() {
+    const app = await deploy('static-site', { name: 'Räksmörgås å' });
+    assert.equal(app.slug, 'e2e-raksmorgas-a');
+    assert.match((await platform.open(app.slug)).text, /static version 1/);
+    assert.match((await platform.open(app.slug, '/stilar/f%C3%A4rg.css')).text, /teal/);
+    assert.equal((await platform.open(app.slug, '/missing')).status, 404);
+
+    // Update while requests keep coming, then go back.
+    const answers = new Map();
+    let finished = false;
+    const traffic = (async () => {
+      while (!finished) {
+        const status = await platform.open(app.slug).then((answer) => answer.status, (error) => error.code ?? error.message);
+        answers.set(status, (answers.get(status) ?? 0) + 1);
+      }
+    })();
+    await update(app.id, 'static-site', (_name, content) => content.replace('version 1', 'version 2'));
+    assert.match((await platform.open(app.slug)).text, /static version 2/);
+    await platform.api('POST', `/projects/${app.id}/deployments/${app.latest.id}/rollback`);
+    await platform.waitForDeployment(app.id);
+    finished = true;
+    await traffic;
+    assert.match((await platform.open(app.slug)).text, /static version 1/);
+    assert.deepEqual([...answers.keys()], [200], `answers: ${JSON.stringify([...answers])}`);
+  },
+
+  async vite() {
+    const app = await deploy('vite-app', { settings: [{ key: 'VITE_GREETING', from: 'value', value: 'hej från inställningen' }] });
+    const page = await platform.open(app.slug);
+    const script = /src="(\/assets\/[^"]+)"/.exec(page.text)?.[1];
+    assert.ok(script, `the production build has hashed files: ${page.status} ${page.text.slice(0, 300)}`);
+    assert.match((await platform.open(app.slug, script)).text, /hej från inställningen/);
+  },
+
+  async next() {
+    const app = await deploy('next-app', { settings: [
+      { key: 'NEXT_PUBLIC_NOTE', from: 'value', value: 'one' }, { key: 'RUNTIME_NOTE', from: 'value', value: 'two' }, { key: 'SESSION_SECRET', from: 'generated' }
+    ] });
+    assert.match((await platform.open(app.slug)).text.replace(/<!-- -->/g, ''), /next runtime two, public one/);
+    assert.deepEqual(JSON.parse((await platform.open(app.slug, '/api/secret')).text), { hasSecret: true });
+  },
+
+  async api() {
+    const password = 'e2e-very-secret-password';
+    const app = await deploy('node-api', { settings: [{ key: 'API_PASSWORD', from: 'value', value: password }] });
+    assert.deepEqual(JSON.parse((await platform.open(app.slug)).text), { version: 1, user: 1000 });
+
+    // A crash is repaired without help.
+    await platform.open(app.slug, '/crash').catch(() => null);
+    let status = 0;
+    for (let attempt = 0; attempt < 20 && status !== 200; attempt += 1) {
+      status = (await platform.open(app.slug).catch(() => ({ status: 0 }))).status;
+      if (status !== 200) await new Promise((done) => setTimeout(done, 500));
+    }
+    assert.equal(status, 200);
+
+    assert.deepEqual(await platform.api('POST', `/projects/${app.id}/control`, { action: 'stop' }), { services: ['app'] });
+    const stopped = await platform.open(app.slug);
+    assert.equal(stopped.status, 503);
+    assert.match(stopped.text, /is not running/);
+    await platform.api('POST', `/projects/${app.id}/control`, { action: 'start' });
+    assert.equal((await platform.open(app.slug)).status, 200);
+    const { lines } = await platform.api('GET', `/projects/${app.id}/runtime-logs?tail=100`);
+    assert.ok(lines.some((line) => line.message.includes('stopping cleanly')), 'the app received the stop signal');
+    const overview = await platform.api('GET', `/overview?projectId=${app.id}`);
+    assert.ok(overview.projects[0].services[0].runtime.memoryBytes > 1_000_000);
+  },
+
+  async websocket() {
+    const app = await deploy('websocket-server');
+    assert.equal(app.source.analysis.candidates[0].usesWebSockets, true);
+    const socket = await openSocket(platform.appsPort, `${app.slug}.localhost`);
+    assert.equal(await socket.ask('one'), 'echo one');
+    // Deploying something else changes the proxy. Players must not notice.
+    await deploy('static-site', { name: 'other' });
+    assert.equal(await socket.ask('two'), 'echo two');
+    socket.close();
+  },
+
+  async database() {
+    const app = await deploy('postgres-app', { verifyTls: true });
+    await platform.open(app.slug, '/add');
+    assert.deepEqual(JSON.parse((await platform.open(app.slug)).text), { visits: 1, ssl: true });
+    await update(app.id, 'postgres-app', (_name, content) => content);
+    assert.equal(JSON.parse((await platform.open(app.slug)).text).visits, 1, 'data survives an update');
+  },
+
+  async services() {
+    const source = await platform.importFolder(project('multi-service'));
+    assert.deepEqual(source.analysis.candidates.map((candidate) => candidate.root), ['api', 'web']);
+    const app = await platform.launch(source, { name: 'e2e multi', publicIndex: 1, settings: [{ key: 'API_ADDRESS', from: 'value', value: 'http://svc-e2e-multi-api:3000/' }] });
+    created.push(app.id);
+    const list = await platform.waitForDeployment(app.id);
+    assert.deepEqual(list.map((item) => item.status), ['running', 'running']);
+    assert.deepEqual(JSON.parse((await platform.open(app.slug)).text), { fromApi: 'internal answer' });
+  },
+
+  async storage() {
+    const app = await deploy('storage-app');
+    await platform.open(app.slug, '/write');
+    await update(app.id, 'storage-app', (_name, content) => content);
+    await platform.open(app.slug, '/write');
+    assert.equal((await platform.open(app.slug)).text, 'xx', 'files survive an update');
+
+    // The old version pauses for an update, and has to come back when the new one fails.
+    const [latest] = await update(app.id, 'storage-app', (name, content) => (name === 'index.js' ? 'process.exit(3)' : content));
+    assert.equal(latest.status, 'failed');
+    assert.equal((await platform.open(app.slug)).text, 'xx');
+  },
+
+  async failure() {
+    const broken = await deploy('broken-app', { expectFailure: true });
+    assert.equal(broken.latest.status, 'failed');
+    assert.equal(broken.latest.errorCode, 'DEPLOYMENT_NOT_READY');
+    const logs = await platform.api('GET', `/projects/${broken.id}/deployments/${broken.latest.id}/logs?limit=100&latest=true`);
+    assert.ok(logs.some((line) => line.message.includes('PAYMENT_KEY is required')), 'the reason is shown');
+
+    const app = await deploy('node-api', { name: 'survivor' });
+    const [latest] = await update(app.id, 'node-api', (name, content) => (name === 'server.js' ? 'throw new Error("broken update")' : content));
+    assert.equal(latest.status, 'failed');
+    assert.equal((await platform.open(app.slug)).status, 200, 'the previous version keeps running');
+  },
+
+  async refusals() {
+    await assert.rejects(platform.api('POST', '/auth/register', { name: 'x', email: 'other@example.com', password: 'long enough password' }), { code: 'REGISTRATION_CLOSED' });
+    assert.equal((await request(platform.dashboardPort, 'evil.example.com')).status, 421);
+    assert.equal((await request(platform.dashboardPort, 'localhost', '/agent/v1/poll', { method: 'POST', headers: { authorization: 'Bearer wrong' } })).status, 401);
+    const unsafe = await platform.importFolder(project('static-site'), {}, [['../../etc/evil', 'x']]);
+    assert.equal(unsafe.error.code, 'SNAPSHOT_INVALID');
+    const secrets = await platform.importFolder(project('static-site'), {}, [['index.html', 'x'], ['.env', 'TOKEN=abc'], ['key.pem', 'x']]);
+    assert.deepEqual([secrets.fileCount, secrets.report.privateFiles], [1, ['.env', 'key.pem']]);
+  }
+};
+
+/** A WebSocket client that can choose the host name, which the built-in one cannot. */
+async function openSocket(port, host) {
+  const { WebSocket } = await import('ws');
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/`, { headers: { host } });
+  await new Promise((resolve, reject) => { socket.on('open', resolve); socket.on('error', reject); });
+  return {
+    ask: (message) => new Promise((resolve, reject) => {
+      if (socket.readyState !== WebSocket.OPEN) reject(new Error('the connection was closed'));
+      socket.once('message', (data) => resolve(data.toString()));
+      socket.send(message);
+    }),
+    close: () => socket.close()
+  };
+}
+
+const selected = process.argv.slice(2).length > 0 ? process.argv.slice(2) : Object.keys(tests);
+let failures = 0;
+
+await platform.signIn(process.env.VCR_EMAIL ?? 'e2e@example.com', process.env.VCR_PASSWORD ?? 'e2e-test-password');
+// An earlier run may have been interrupted before it could clean up.
+for (const { id, name } of (await platform.api('GET', '/overview')).projects) {
+  if (name.startsWith('e2e ')) await platform.api('DELETE', `/projects/${id}?deleteData=true`);
+}
+try {
+  for (const name of selected) {
+    const started = Date.now();
+    try {
+      await tests[name]();
+      console.log(`ok    ${name} (${Math.round((Date.now() - started) / 1000)} s)`);
+    } catch (error) {
+      failures += 1;
+      console.log(`FAIL  ${name} (${Math.round((Date.now() - started) / 1000)} s): ${error.message}`);
+    }
+  }
+} finally {
+  for (const id of created) {
+    await platform.api('DELETE', `/projects/${id}?deleteData=true`).catch((error) => console.log(`could not remove ${id}: ${error.message}`));
+  }
+}
+process.exit(failures > 0 ? 1 : 0);

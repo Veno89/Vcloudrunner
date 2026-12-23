@@ -1,0 +1,120 @@
+// A small client for the end-to-end tests. It uses the platform the way the dashboard and the
+// folder helper do, so nothing of the real path is skipped.
+import { createHash } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import http from 'node:http';
+import { join, relative, sep } from 'node:path';
+import { createGzip } from 'node:zlib';
+
+import tar from 'tar-stream';
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Sends a request to this computer under any host name, without needing DNS. */
+export function request(port, host, path = '/', options = {}) {
+  return new Promise((resolve, reject) => {
+    const outgoing = http.request({ host: '127.0.0.1', port, path, agent: false, method: options.method ?? 'GET', headers: { host, ...options.headers }, timeout: options.timeout ?? 200_000 }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, text: Buffer.concat(chunks).toString('utf8') }));
+      response.on('error', reject);
+    });
+    outgoing.on('timeout', () => outgoing.destroy(new Error('timeout')));
+    outgoing.on('error', reject);
+    if (options.body?.pipe) options.body.pipe(outgoing);
+    else outgoing.end(options.body);
+  });
+}
+
+export class Platform {
+  constructor({ dashboardPort, appsPort, helperToken }) {
+    Object.assign(this, { dashboardPort, appsPort, helperToken, token: null, userId: null, folders: new Map() });
+  }
+
+  async api(method, path, body) {
+    const response = await request(this.dashboardPort, 'api.localhost', `/v1${path}`, {
+      method,
+      headers: { ...(this.token ? { authorization: `Bearer ${this.token}` } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    const payload = response.text ? JSON.parse(response.text) : {};
+    if (response.status >= 400) throw Object.assign(new Error(`${payload.code}: ${payload.message}`), { status: response.status, code: payload.code });
+    return payload.data;
+  }
+
+  async signIn(email, password) {
+    const { registrationOpen } = await this.api('GET', '/auth/setup');
+    const session = registrationOpen
+      ? await this.api('POST', '/auth/register', { name: 'End-to-end test', email, password })
+      : await this.api('POST', '/auth/login', { email, password });
+    this.token = session.token;
+    this.userId = session.viewer.userId;
+  }
+
+  helper(method, path, body, type = 'application/json', extra = {}) {
+    return request(this.dashboardPort, 'localhost', `/agent/v1${path}`, { method, body, headers: { authorization: `Bearer ${this.helperToken}`, 'content-type': type, ...extra } });
+  }
+
+  /** Imports a folder: asks for it like the dashboard, and delivers it like the folder helper. */
+  async importFolder(folder, input = {}, entries = null) {
+    // The first call makes the helper known to the platform, and its answer is the task itself.
+    const waiting = this.helper('POST', '/poll', '{}');
+    await sleep(150);
+    const { id } = await this.api('POST', '/folder-imports', input);
+    const task = Object.fromEntries((await waiting).text.split('\n').filter(Boolean).map((line) => line.split('=')));
+    if (task.id !== id) throw new Error('Another folder helper took the task. Stop it before running these tests.');
+
+    const folderId = createHash('md5').update(folder).digest('hex');
+    await this.helper('POST', `/tasks/${id}/folder`, JSON.stringify({ folderId, name: folder.split(sep).at(-1), path: folder }));
+    const pack = tar.pack();
+    const upload = this.helper('PUT', `/tasks/${id}/content`, pack.pipe(createGzip()), 'application/gzip', { 'transfer-encoding': 'chunked' });
+    for (const [name, content] of entries ?? await listFiles(folder)) pack.entry({ name }, content);
+    pack.finalize();
+    const { status } = await upload;
+    if (status < 400) await this.helper('POST', `/tasks/${id}/result`, JSON.stringify({ status: 'done' }));
+    return this.api('GET', `/folder-imports/${id}`);
+  }
+
+  /** What the review page of the dashboard would send when nothing is changed. */
+  async launch(source, overrides = {}) {
+    const { analysis } = source;
+    const chosen = analysis.candidates.filter((candidate) => analysis.recommended.includes(candidate.id));
+    const services = chosen.map((candidate, index) => ({
+      name: candidate.name, kind: candidate.kind, sourceRoot: candidate.root, exposure: index === (overrides.publicIndex ?? 0) ? 'public' : 'internal',
+      build: candidate.build, runtime: { containerPort: candidate.port, memoryMb: 512, cpuMillicores: 2000 }, ...(candidate.volumes.length ? { volumes: candidate.volumes } : {})
+    }));
+    const { project } = await this.api('POST', '/launch', {
+      name: overrides.name ?? analysis.suggestedName, source: { type: 'folder', importId: source.id }, services,
+      settings: overrides.settings ?? [],
+      databases: analysis.database ? [{ name: 'main', envKey: analysis.database.envKey, serviceNames: services.map((service) => service.name), verifyTls: overrides.verifyTls ?? false }] : []
+    });
+    return project;
+  }
+
+  async deployments(projectId) {
+    return this.api('GET', `/projects/${projectId}/deployments`);
+  }
+
+  async waitForDeployment(projectId, timeoutSeconds = 240) {
+    for (let second = 0; second < timeoutSeconds; second += 1) {
+      const list = await this.deployments(projectId);
+      if (list.length > 0 && !list.some((item) => ['queued', 'building'].includes(item.status))) return list;
+      await sleep(1_000);
+    }
+    throw new Error(`The deployment did not finish within ${timeoutSeconds} seconds`);
+  }
+
+  open(slug, path = '/') {
+    return request(this.appsPort, `${slug}.localhost`, path);
+  }
+}
+
+export async function listFiles(folder, directory = folder) {
+  const files = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) files.push(...await listFiles(folder, path));
+    else files.push([relative(folder, path).split(sep).join('/').normalize('NFC'), await readFile(path)]);
+  }
+  return files;
+}

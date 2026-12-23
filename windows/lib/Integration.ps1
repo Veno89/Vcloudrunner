@@ -17,7 +17,7 @@ function Test-VcrAgentRunning { return $null -ne (Get-VcrAgentProcess) }
 
 function Start-VcrAgent {
     # The helper opens the folder window, so it has to run in the desktop session of the user.
-    if (Test-VcrAgentRunning) { return }
+    if ($script:VcrNoHelper -or (Test-VcrAgentRunning)) { return }
     $script = Join-Path $script:VcrRoot 'windows/agent/Start-FolderHelper.ps1'
     $shell = (Get-Process -Id $PID).Path
     $arguments = @('-NoLogo', '-NoProfile')
@@ -94,6 +94,30 @@ function Set-VcrAutostart([bool]$Enabled) {
 
 function Test-VcrAutostart { return $script:VcrIsWindows -and (Test-Path -LiteralPath (Get-VcrStartupShortcut)) }
 
+function Set-VcrTrustedHttps([bool]$Enabled) {
+    # Uses the certificate store of the current user only. Windows itself asks for confirmation.
+    $name = 'Vcloudrunner on this computer'
+    if (-not $Enabled) {
+        if ($script:VcrIsWindows) { Get-ChildItem Cert:\CurrentUser\Root | Where-Object { $_.Subject -like "*$name*" } | Remove-Item }
+        Write-VcrOk 'Browsers no longer trust the certificates of Vcloudrunner.'
+        return
+    }
+
+    $file = Join-Path (Get-VcrHome) 'secure-addresses.crt'
+    $copy = Invoke-VcrCompose @('cp', 'caddy:/data/caddy/pki/authorities/local/root.crt', $file) 60
+    if ($copy.ExitCode -ne 0) { Stop-WithProblem 'There is no certificate yet.' 'Turn on HTTPS for an application in the dashboard under Access first, then try again.' }
+    if (-not $script:VcrIsWindows) { Write-VcrOk "Saved to $file"; return }
+
+    Write-Host '  Vcloudrunner creates certificates for addresses such as https://shop.localhost.'
+    Write-Host '  Windows now asks whether you trust the certificate authority of this installation.'
+    Write-Host '  Its key never leaves this computer. Only confirm it if you started this action yourself.'
+    if (-not (Confirm-Vcr '  Continue?' $true)) { return }
+    Import-Certificate -FilePath $file -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+    Write-VcrOk 'Chrome and Edge accept the secure addresses after a restart of the browser.'
+    Write-VcrStep 'Firefox keeps its own list: import the same file under Settings > Privacy > View certificates.'
+    Write-VcrStep $file
+}
+
 function Uninstall-Vcr {
     Write-VcrTitle 'Removing Vcloudrunner'
     Write-Host '  This removes the services, shortcuts and hosted applications from Docker.'
@@ -107,6 +131,8 @@ function Uninstall-Vcr {
         Remove-Item -LiteralPath (Get-VcrStartupShortcut) -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Vcloudrunner.lnk') -Force -ErrorAction SilentlyContinue
     }
+
+    if ($script:VcrIsWindows) { Set-VcrTrustedHttps $false }
 
     # Asked before anything is removed, and only an exact answer deletes data.
     $deleteData = $false

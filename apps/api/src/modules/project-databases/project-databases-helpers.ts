@@ -575,6 +575,7 @@ export function toViewRecord(
       : null;
 
   return {
+    verifyTls: record.verifyTls ?? false,
     ...record,
     password,
     connectionString,

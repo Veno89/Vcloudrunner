@@ -115,6 +115,8 @@ function startSteps(input: GenerateDockerfileInput, owner: string): string[] {
       '  while [ ! -f /tmp/vcloudrunner-released ]; do sleep 0.2; done',
       'fi',
       `cd "${directory}"`,
+      // Programs of installed packages can be started by name, as in package.json scripts.
+      `export PATH="${directory}/node_modules/.bin:${APP}/node_modules/.bin:$PATH"`,
       // "exec" lets the app receive the stop signal, so it can finish cleanly.
       /[;&|]/.test(build.startCommand) ? build.startCommand : `exec ${build.startCommand}`
     ]),

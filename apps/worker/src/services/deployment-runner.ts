@@ -9,6 +9,7 @@ import { env } from '../config/env.js';
 import { logger } from '../logger/logger.js';
 import { DeploymentFailure } from '../workers/deployment-errors.js';
 import type { AppNetworks } from './app-networks.js';
+import { DATABASE_CA_PATH, type DatabaseTls } from './database-tls.js';
 import { ReadinessError, type ReadinessProbe } from './readiness-probe.js';
 import type { ContainerRuntimeManager } from './runtime/container-runtime-manager.js';
 import type { DeploymentImageBuilder, PreparedImage } from './runtime/deployment-image-builder.js';
@@ -38,7 +39,8 @@ export class DeploymentRunner implements RuntimeExecutor {
     private readonly imageBuilder: DeploymentImageBuilder,
     private readonly runtime: ContainerRuntimeManager,
     private readonly networks: AppNetworks,
-    private readonly readiness: Pick<ReadinessProbe, 'waitUntilReady'>
+    private readonly readiness: Pick<ReadinessProbe, 'waitUntilReady'>,
+    private readonly databaseTls: Pick<DatabaseTls, 'getAuthorityCertificate'>
   ) {}
 
   async run(
@@ -149,8 +151,11 @@ export class DeploymentRunner implements RuntimeExecutor {
       imageTag: image.imageTag,
       env: {
         ...(hasReleaseCommand ? { VCLOUDRUNNER_WAIT_FOR_RELEASE: '1' } : {}),
-        // Set last by the platform: an app that listens elsewhere could never be reached.
+        // Lets programs verify the application database. Node.js, libpq and most drivers read these.
+        NODE_EXTRA_CA_CERTS: DATABASE_CA_PATH,
+        PGSSLROOTCERT: DATABASE_CA_PATH,
         ...secrets.env,
+        // Set last: an app that listens elsewhere could never be reached.
         PORT: String(job.runtime.containerPort)
       },
       labels: {
@@ -164,6 +169,7 @@ export class DeploymentRunner implements RuntimeExecutor {
       memoryMb: job.runtime.memoryMb,
       cpuMillicores: job.runtime.cpuMillicores,
       volumes,
+      files: [{ path: DATABASE_CA_PATH, content: await this.databaseTls.getAuthorityCertificate() }],
       hardened: image.generated,
       ...(job.runtime.healthCheck ? { healthCheck: job.runtime.healthCheck } : {}),
       ...(job.runtime.restartPolicy ? { restartPolicy: job.runtime.restartPolicy } : {})

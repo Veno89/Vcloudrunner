@@ -41,10 +41,19 @@ export interface StartContainerInput {
   memoryMb: number;
   cpuMillicores: number;
   volumes?: Array<ServiceVolume & { volumeName: string }>;
+  /** Written into the container before it starts. */
+  files?: Array<{ path: string; content: string }>;
   /** True for images this platform generated: they never need root or extra privileges. */
   hardened: boolean;
   healthCheck?: HealthCheckConfig;
   restartPolicy?: RestartPolicyName;
+}
+
+export interface ContainerFile {
+  name: string;
+  content: string;
+  mode: number;
+  userId?: number;
 }
 
 export interface ContainerExecResult {
@@ -67,6 +76,8 @@ export interface ContainerRuntimeManager {
   restartContainer(containerId: string, timeoutSeconds: number): Promise<void>;
   stopContainer(containerId: string, timeoutSeconds?: number): Promise<void>;
   removeContainer(containerId: string): Promise<void>;
-  exec(containerId: string, command: string[], timeoutMs: number): Promise<ContainerExecResult>;
+  /** Runs a command. With `until`, the call returns as soon as the output matches. */
+  exec(containerId: string, command: string[], timeoutMs: number, until?: RegExp): Promise<ContainerExecResult>;
+  putFiles(containerId: string, directory: string, files: ContainerFile[]): Promise<void>;
   readLogs(containerId: string, options: { tail: number; since?: number }): Promise<string>;
 }

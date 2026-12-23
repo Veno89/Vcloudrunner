@@ -163,12 +163,12 @@ function Repair-Vcr {
     Start-VcrDockerDesktop
     $config = Initialize-VcrConfig
     [void](Invoke-VcrCompose @('stop', 'caddy') 60)
-    foreach ($entry in @(@('VCR_DASHBOARD_PORT', @(8000, 8010, 8020, 18000)), @('VCR_APPS_PORT', @(80, 8080, 8088, 8880, 18080)))) {
-        if (-not (Test-VcrPortFree ([int]$config[$entry[0]]))) {
-            $old = $config[$entry[0]]
-            $config[$entry[0]] = [string](Find-VcrFreePort $entry[1])
+    foreach ($name in $script:VcrPortChoices.Keys) {
+        if (-not (Test-VcrPortFree ([int]$config[$name]))) {
+            $old = $config[$name]
+            $config[$name] = [string](Find-VcrFreePort $script:VcrPortChoices[$name])
             Save-VcrConfig $config
-            Write-VcrNote "Port $old is taken, so port $($config[$entry[0]]) is used from now on. Addresses change accordingly."
+            Write-VcrNote "Port $old is taken, so port $($config[$name]) is used from now on. Addresses change accordingly."
         }
     }
     Stop-VcrAgent

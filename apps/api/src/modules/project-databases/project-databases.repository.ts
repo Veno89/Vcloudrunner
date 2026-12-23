@@ -54,6 +54,7 @@ export interface ProjectDatabaseRecord {
   username: string;
   encryptedPassword: string;
   envKey?: string | null;
+  verifyTls?: boolean;
   connectionHost: string | null;
   connectionPort: number | null;
   connectionSslMode: 'disable' | 'prefer' | 'require' | null;
@@ -437,6 +438,7 @@ export class ProjectDatabasesRepository {
     username: string;
     encryptedPassword: string;
     envKey?: string | null;
+    verifyTls?: boolean;
     serviceNames: string[];
   }): Promise<ProjectDatabaseRecord> {
     return this.db.transaction(async (tx) => {
@@ -452,6 +454,7 @@ export class ProjectDatabasesRepository {
           username: input.username,
           encryptedPassword: input.encryptedPassword,
           envKey: input.envKey ?? null,
+          verifyTls: input.verifyTls ?? false,
           lastProvisioningAttemptAt: new Date()
         })
         .returning();
@@ -578,6 +581,14 @@ export class ProjectDatabasesRepository {
 
     const hydrated = await this.hydrateRecords(rows);
     return hydrated[0] ?? null;
+  }
+
+  async setVerifyTls(projectId: string, databaseId: string, verifyTls: boolean) {
+    const [updated] = await this.db.update(projectDatabases)
+      .set({ verifyTls, updatedAt: new Date() })
+      .where(and(eq(projectDatabases.projectId, projectId), eq(projectDatabases.id, databaseId)))
+      .returning({ id: projectDatabases.id });
+    return updated !== undefined;
   }
 
   async replaceServiceLinks(input: {
@@ -1078,6 +1089,7 @@ export class ProjectDatabasesRepository {
         username: projectDatabases.username,
         encryptedPassword: projectDatabases.encryptedPassword,
         envKey: projectDatabases.envKey,
+        verifyTls: projectDatabases.verifyTls,
         connectionHost: projectDatabases.connectionHost,
         connectionPort: projectDatabases.connectionPort,
         connectionSslMode: projectDatabases.connectionSslMode,

@@ -100,8 +100,9 @@ export function ReviewForm({ source, dockerMemoryBytes, onBack }: ReviewFormProp
         services: definitions,
         settings: toLaunchSettings(relevantSettings, { createDatabase: databaseOn }),
         databases: databaseOn && analysis.database
-          ? [{ name: 'main', envKey: analysis.database.envKey, serviceNames: definitions.filter((service) => service.build?.kind !== 'static').map((service) => service.name) }]
-          : []
+          ? [{ name: 'main', envKey: analysis.database.envKey, verifyTls: analysis.database.verifyTls, serviceNames: definitions.filter((service) => service.build?.kind !== 'static').map((service) => service.name) }]
+          : [],
+        localHttps: analysis.requiresHttps
       });
       if (result.ok) {
         router.push(`/projects/${result.data.projectId}`);

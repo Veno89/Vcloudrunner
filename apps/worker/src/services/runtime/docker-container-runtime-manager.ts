@@ -1,11 +1,14 @@
+import { posix } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import type Docker from 'dockerode';
 import { DOCKER_LABELS } from '@vcloudrunner/shared-types';
+import tar from 'tar-stream';
 
 import type {
   ContainerDetails,
   ContainerExecResult,
+  ContainerFile,
   ContainerRuntimeManager,
   ManagedContainerSummary,
   RuntimeNetworkSummary,
@@ -207,6 +210,9 @@ export class DockerContainerRuntimeManager implements ContainerRuntimeManager {
     });
 
     try {
+      for (const file of input.files ?? []) {
+        await this.putFiles(container.id, posix.dirname(file.path), [{ name: posix.basename(file.path), content: file.content, mode: 0o644 }]);
+      }
       await container.start();
     } catch (error) {
       await container.remove({ force: true }).catch(() => undefined);
@@ -245,13 +251,25 @@ export class DockerContainerRuntimeManager implements ContainerRuntimeManager {
       // Named volumes are kept: `v` only removes anonymous ones.
       await this.docker.getContainer(containerId).remove({ force: true, v: true });
     } catch (error) {
-      if (!hasStatus(error, 404)) {
+      if (hasStatus(error, 409) && /already in progress/i.test(error instanceof Error ? error.message : '')) {
+        await this.waitUntilRemoved(containerId);
+      } else if (!hasStatus(error, 404)) {
         throw error;
       }
     }
   }
 
-  async exec(containerId: string, command: string[], timeoutMs: number): Promise<ContainerExecResult> {
+  private async waitUntilRemoved(containerId: string) {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (await this.inspectContainer(containerId) === null) {
+        return;
+      }
+      await new Promise((done) => setTimeout(done, 250));
+    }
+    throw new Error(`Container ${containerId.slice(0, 12)} is still being removed`);
+  }
+
+  async exec(containerId: string, command: string[], timeoutMs: number, until?: RegExp): Promise<ContainerExecResult> {
     const exec = await this.docker.getContainer(containerId).exec({
       Cmd: command,
       AttachStdout: true,
@@ -260,7 +278,13 @@ export class DockerContainerRuntimeManager implements ContainerRuntimeManager {
     const stream = await exec.start({ hijack: true, stdin: false });
     const output = new PassThrough();
     const chunks: Buffer[] = [];
-    output.on('data', (chunk: Buffer) => chunks.push(chunk));
+    let matched: (() => void) | undefined;
+    output.on('data', (chunk: Buffer) => {
+      chunks.push(chunk);
+      if (until?.test(Buffer.concat(chunks).toString('utf8'))) {
+        matched?.();
+      }
+    });
     this.docker.modem.demuxStream(stream, output, output);
 
     await new Promise<void>((resolve, reject) => {
@@ -272,6 +296,10 @@ export class DockerContainerRuntimeManager implements ContainerRuntimeManager {
         clearTimeout(timer);
         resolve();
       };
+      matched = () => {
+        finish();
+        stream.destroy();
+      };
       stream.on('end', finish);
       stream.on('close', finish);
       stream.on('error', (error: Error) => {
@@ -282,6 +310,15 @@ export class DockerContainerRuntimeManager implements ContainerRuntimeManager {
 
     const result = await exec.inspect();
     return { exitCode: result.ExitCode ?? -1, output: Buffer.concat(chunks).toString('utf8') };
+  }
+
+  async putFiles(containerId: string, directory: string, files: ContainerFile[]): Promise<void> {
+    const archive = tar.pack();
+    for (const file of files) {
+      archive.entry({ name: file.name, mode: file.mode, uid: file.userId ?? 0, gid: file.userId ?? 0 }, file.content);
+    }
+    archive.finalize();
+    await this.docker.getContainer(containerId).putArchive(archive, { path: directory });
   }
 
   async readLogs(containerId: string, options: { tail: number; since?: number }): Promise<string> {

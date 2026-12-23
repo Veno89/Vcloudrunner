@@ -22,7 +22,7 @@ const live = { containerId: 'c-new', containerName: 'n', imageTag: 'img', intern
 function createHarness(options: {
   run?: RuntimeExecutor['run'];
   cancelled?: () => boolean;
-  syncRoutes?: () => Promise<void>;
+  syncRoutes?: (activating: boolean) => Promise<void>;
   markRunning?: () => Promise<void>;
 } = {}) {
   const calls: string[] = [];
@@ -44,7 +44,7 @@ function createHarness(options: {
       markFailed: async (_id, message, code) => { calls.push(`failed ${code}`); logs.push(message); },
       appendLogs: async (_id, lines) => { logs.push(...lines.map((line) => line.message)); }
     },
-    ingressManager: { syncRoutes: async () => { calls.push('routes'); await options.syncRoutes?.(); } },
+    ingressManager: { syncRoutes: async (activating) => { calls.push(activating ? `switch ${activating.containerId}` : 'routes'); await options.syncRoutes?.(Boolean(activating)); } },
     eventSink: { emit: (event) => { events.push(event.type); } },
     logger: { info() {}, warn() {}, error() {} },
     cancellationPollMs: 5
@@ -59,7 +59,7 @@ test('traffic moves only after the new version answered, and the old one stops l
   const harness = createHarness();
   await harness.process();
 
-  assert.deepEqual(harness.calls, ['building', 'run', 'running', 'routes', 'retire']);
+  assert.deepEqual(harness.calls, ['building', 'run', 'switch c-new', 'running', 'routes', 'retire']);
   assert.deepEqual(harness.runningInput()?.routeHosts, ['shop.localhost', 'shop.example.com']);
   assert.equal(harness.runningInput()?.runtimeUrl, 'http://shop.localhost');
   assert.deepEqual(harness.events, ['deployment.building', 'deployment.running']);
@@ -113,12 +113,12 @@ test('a version that cannot be recorded is removed again', async () => {
   const harness = createHarness({ markRunning: async () => { throw new Error('database unavailable'); } });
 
   await assert.rejects(harness.process(2));
-  assert.ok(harness.calls.includes('discard'));
+  assert.deepEqual(harness.calls.slice(2, 6), ['switch c-new', 'running', 'routes', 'discard']);
   assert.ok(!harness.calls.includes('retire'));
 });
 
 test('a proxy problem after activation does not fail or remove the new version', async () => {
-  const harness = createHarness({ syncRoutes: async () => { throw new Error('caddy down'); } });
+  const harness = createHarness({ syncRoutes: async (activating) => { if (!activating) throw new Error('caddy down'); } });
 
   await harness.process();
   assert.ok(!harness.calls.includes('discard'));

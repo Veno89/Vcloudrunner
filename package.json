@@ -13,12 +13,15 @@
     "test": "npm run --workspaces --if-present test",
     "dev:api": "npm --workspace @vcloudrunner/api run dev",
     "dev:worker": "npm --workspace @vcloudrunner/worker run dev",
-    "dev:dashboard": "npm --workspace @vcloudrunner/dashboard run dev"
+    "dev:dashboard": "npm --workspace @vcloudrunner/dashboard run dev",
+    "test:e2e": "node tests/e2e/run.mjs"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "^8.29.0",
     "@typescript-eslint/parser": "^8.29.0",
     "eslint": "^8.57.1",
-    "eslint-plugin-react-hooks": "^5.2.0"
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "tar-stream": "^2.2.0",
+    "ws": "^8.18.0"
   }
 }

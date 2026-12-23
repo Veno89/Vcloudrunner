@@ -51,6 +51,7 @@ export class ProjectsRepository {
         sourceFolderId: input.sourceFolderId ?? null,
         sourceFolderPath: input.sourceFolderPath ?? null,
         sourceImage: input.sourceImage ?? null,
+        localHttps: input.localHttps ?? false,
         gitRepositoryUrl: input.gitRepositoryUrl ?? null,
         defaultBranch: input.defaultBranch ?? 'main',
         ...(input.services ? { services: input.services } : {}),

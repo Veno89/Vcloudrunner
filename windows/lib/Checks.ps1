@@ -90,7 +90,7 @@ function Get-VcrPortOwner([int]$Port) {
 
 function Test-VcrPorts($Config) {
     if (Test-VcrProxyRunning) { return New-VcrCheck 'ports' 'Network ports' 'ok' 'In use by Vcloudrunner itself' }
-    foreach ($name in @('VCR_DASHBOARD_PORT', 'VCR_APPS_PORT')) {
+    foreach ($name in $script:VcrPortChoices.Keys) {
         if (-not $Config.Contains($name)) { continue }
         $port = [int]$Config[$name]
         if (-not (Test-VcrPortFree $port)) {

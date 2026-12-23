@@ -101,5 +101,7 @@ export function isAnalysisFile(path: string) {
     || /^(next|vite|nuxt|astro|svelte)\.config\.[cm]?[jt]s$/.test(name)
     || /^(server|index|main|app)\.[cm]?[jt]s$/.test(name)
     || /^netlify\/functions\//.test(path)
+    // Where projects usually check their own settings and connections.
+    || /^(env|config|db|database|middleware|proxy)\.[cm]?[jt]s$/.test(name)
   );
 }

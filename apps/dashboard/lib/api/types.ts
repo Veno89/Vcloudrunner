@@ -341,6 +341,7 @@ export interface ApiProjectDatabase {
   password: string;
   connectionHost: string | null;
   connectionPort: number | null;
+  verifyTls?: boolean;
   connectionSslMode: 'disable' | 'prefer' | 'require' | null;
   healthStatus: 'unknown' | 'healthy' | 'unreachable' | 'credentials_invalid' | 'failing';
   healthStatusDetail: string;

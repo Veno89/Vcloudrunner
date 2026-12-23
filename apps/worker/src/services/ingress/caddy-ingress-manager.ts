@@ -1,8 +1,8 @@
 import { request } from 'node:http';
 
 import { env } from '../../config/env.js';
-import { renderCaddyConfig, type AppRoute } from './caddy-config.js';
-import type { IngressManager } from './ingress-manager.js';
+import { renderCaddyConfig, upstreamFor, type AppRoute } from './caddy-config.js';
+import type { ActivatingVersion, IngressManager } from './ingress-manager.js';
 
 const ADMIN_TIMEOUT_MS = 10_000;
 
@@ -47,20 +47,24 @@ export class CaddyIngressManager implements IngressManager {
     private readonly admin: CaddyAdminRequest = requestCaddyAdmin
   ) {}
 
-  syncRoutes(): Promise<void> {
+  syncRoutes(activating?: ActivatingVersion): Promise<void> {
     // One at a time, so that an older state can never overwrite a newer one.
-    const next = this.queue.then(() => this.apply());
+    const next = this.queue.then(() => this.apply(activating));
     this.queue = next.catch(() => undefined);
     return next;
   }
 
-  private async apply() {
+  private async apply(activating?: ActivatingVersion) {
+    const apps = await this.loadApps();
     const { config, id } = renderCaddyConfig({
-      apps: await this.loadApps(),
+      apps: activating
+        ? apps.map((app) => (app.projectId === activating.projectId ? { ...app, upstream: upstreamFor(activating.containerId, activating.port) } : app))
+        : apps,
       adminSocket: env.CADDY_ADMIN_SOCKET,
       dashboardUpstream: env.DASHBOARD_UPSTREAM,
       apiUpstream: env.API_UPSTREAM,
-      platformDomain: env.PLATFORM_DOMAIN
+      platformDomain: env.PLATFORM_DOMAIN,
+      httpsPort: env.APPS_PUBLIC_HTTPS_PORT
     });
 
     const current = await this.admin('GET', `/id/${id}/@id`);

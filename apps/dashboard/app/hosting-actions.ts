@@ -129,3 +129,11 @@ export async function linkDatabaseAction(projectId: string, databaseId: string, 
 export async function deleteDatabaseAction(projectId: string, databaseId: string) {
   return run(() => hostingApi<undefined>('DELETE', `/projects/${projectId}/databases/${databaseId}`, undefined, 30_000));
 }
+
+export async function setDatabaseVerifyTls(projectId: string, databaseId: string, enabled: boolean) {
+  return run(() => hostingApi<unknown>('PUT', `/projects/${projectId}/databases/${databaseId}/verify-tls`, { enabled }));
+}
+
+export async function setLocalHttps(projectId: string, enabled: boolean) {
+  return run(() => hostingApi<{ address: string; changedSettings: number }>('PUT', `/projects/${projectId}/local-https`, { enabled }));
+}

@@ -151,7 +151,7 @@ export function buildManagedPostgresConnectionString(input: {
   databaseName: string;
   username: string;
   password: string;
-  sslMode: 'disable' | 'prefer' | 'require';
+  sslMode: 'disable' | 'prefer' | 'require' | 'verify-full';
 }) {
   const url = new URL(`postgresql://${encodeURIComponent(input.username)}:${encodeURIComponent(input.password)}@${input.host}:${input.port}/${input.databaseName}`);
   url.searchParams.set('sslmode', input.sslMode);
@@ -218,11 +218,13 @@ class ConfiguredManagedPostgresProvisioner implements ManagedPostgresProvisioner
 
       if (roleExists.rowCount && roleExists.rowCount > 0) {
         await client.query(
-          `alter role ${quotePgIdentifier(input.username)} with login password ${quotePgLiteral(input.password)}`
+          `alter role ${quotePgIdentifier(input.username)} with login createrole password ${quotePgLiteral(input.password)}`
         );
       } else {
         await client.query(
-          `create role ${quotePgIdentifier(input.username)} with login password ${quotePgLiteral(input.password)}`
+          // Projects may create their own restricted roles, as on other PostgreSQL hosts. Since
+          // PostgreSQL 16 this gives no power over roles that somebody else created.
+          `create role ${quotePgIdentifier(input.username)} with login createrole password ${quotePgLiteral(input.password)}`
         );
       }
 
@@ -399,6 +401,18 @@ class ConfiguredManagedPostgresProvisioner implements ManagedPostgresProvisioner
         [input.databaseName]
       );
       await client.query(`drop database if exists ${quotePgIdentifier(input.databaseName)}`);
+      // Roles that the project created for itself belong to it. One that is still used elsewhere stays.
+      const createdRoles = await client.query(
+        `select granted.rolname
+         from pg_auth_members membership
+         join pg_roles granted on granted.oid = membership.roleid
+         join pg_roles owner on owner.oid = membership.member
+         where owner.rolname = $1 and membership.admin_option and granted.rolname <> $1`,
+        [input.username]
+      );
+      for (const { rolname } of createdRoles.rows as Array<{ rolname: string }>) {
+        await client.query(`drop role if exists ${quotePgIdentifier(rolname)}`).catch(() => undefined);
+      }
       await client.query(`drop role if exists ${quotePgIdentifier(input.username)}`);
     } finally {
       await client.end().catch(() => undefined);

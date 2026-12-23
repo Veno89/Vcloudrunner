@@ -45,8 +45,10 @@ const launchSchema = z.object({
   databases: z.array(z.object({
     name: z.string().min(1).max(48).regex(/^[a-z][a-z0-9-]*$/),
     envKey: settingKeySchema,
-    serviceNames: z.array(z.string()).max(12)
-  })).max(5).default([])
+    serviceNames: z.array(z.string()).max(12),
+    verifyTls: z.boolean().optional()
+  })).max(5).default([]),
+  localHttps: z.boolean().optional()
 });
 
 const visibilitySchema = z.object({ visibility: z.enum(['local', 'network', 'public']) });
@@ -103,6 +105,15 @@ export const createSourcesRoutes = (dependencies: SourcesRoutesDependencies): Fa
     requireScope(actor, 'projects:write');
     await ensureProjectAccess(projectsService, { projectId, actor });
     return { data: await launchService.setVisibility(projectId, visibilitySchema.parse(request.body).visibility) };
+  });
+
+  app.put('/projects/:projectId/local-https', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = projectParamsSchema.parse(request.params);
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(request.body);
+    requireScope(actor, 'projects:write');
+    await ensureProjectAccess(projectsService, { projectId, actor });
+    return { data: await launchService.setLocalHttps(projectId, enabled) };
   });
 
   app.get('/overview', async (request) => {

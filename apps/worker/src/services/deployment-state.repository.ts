@@ -1,7 +1,7 @@
 import type { DeploymentStage } from '@vcloudrunner/shared-types';
 
 import { env } from '../config/env.js';
-import type { AppRoute } from './ingress/caddy-config.js';
+import { upstreamFor, type AppRoute } from './ingress/caddy-config.js';
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -54,6 +54,7 @@ interface AppRouteRow {
   slug: string;
   visibility: AppRoute['visibility'];
   network_port: number | null;
+  local_https: boolean;
   hosts: string[];
   container_id: string | null;
   internal_port: number | null;
@@ -307,7 +308,7 @@ export class DeploymentStateRepository {
   /** What the proxy should serve, one row per project that has ever had a public service running. */
   async listAppRoutes(): Promise<AppRoute[]> {
     const result = await this.pool.query(
-      `select p.id, p.name, p.slug, p.visibility, p.network_port,
+      `select p.id, p.name, p.slug, p.visibility, p.network_port, p.local_https,
               coalesce(hosts.hosts, array[]::text[]) as hosts,
               live.container_id, live.internal_port
        from projects p
@@ -341,8 +342,8 @@ export class DeploymentStateRepository {
         publicHosts: row.hosts.filter((host) => !host.endsWith(localSuffix)),
         visibility: row.visibility,
         networkPort: row.network_port,
-        // Docker resolves a container's short id on the project network.
-        upstream: row.container_id ? `${row.container_id.slice(0, 12)}:${row.internal_port}` : null
+        localHttps: row.local_https,
+        upstream: row.container_id && row.internal_port ? upstreamFor(row.container_id, row.internal_port) : null
       };
     });
   }

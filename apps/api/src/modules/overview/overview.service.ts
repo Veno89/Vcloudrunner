@@ -46,6 +46,7 @@ export interface OverviewProject {
   sourceLabel: string;
   sourceFolderKnown: boolean;
   visibility: 'local' | 'network' | 'public';
+  localHttps: boolean;
   addresses: { local: string | null; network: string[]; public: string[] };
   services: OverviewService[];
   createdAt: Date;
@@ -112,8 +113,9 @@ export class OverviewServiceReader {
               : project.gitRepositoryUrl ?? '',
           sourceFolderKnown: project.sourceFolderId !== null,
           visibility: project.visibility,
+          localHttps: project.localHttps,
           addresses: {
-            local: isWeb ? localAppUrl(project.slug) : null,
+            local: isWeb ? localAppUrl(project.slug, project.localHttps) : null,
             network: isWeb && project.visibility === 'network' && project.networkPort !== null
               ? (host?.lanAddresses ?? []).map((address) => `http://${address}:${project.networkPort}`)
               : [],

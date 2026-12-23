@@ -35,7 +35,7 @@ test('a Vite and React app becomes a static site with page fallback', async () =
 test('Next.js uses its production server, and a static export does not need one', async () => {
   const base = { 'package.json': json({ scripts: { dev: 'next dev', build: 'next build', start: 'next start' }, dependencies: { next: '16', react: '19' } }) };
   const [server] = await recommended(base);
-  assert.equal(server!.build.startCommand, 'npx next start');
+  assert.equal(server!.build.startCommand, 'next start');
   const [exported] = await recommended({ ...base, 'next.config.ts': "export default { output: 'export' }" });
   assert.equal(exported!.build.kind, 'static');
   const [standalone] = await recommended({ ...base, 'next.config.js': "module.exports = { output: 'standalone' }" });
@@ -50,7 +50,7 @@ test('an API server is recognised with its own port', async () => {
   assert.equal(app!.label, 'Express server');
   assert.equal(app!.port, 8080);
   assert.equal(app!.usesWebSockets, true);
-  assert.equal(app!.build.startCommand, 'pnpm run start');
+  assert.equal(app!.build.startCommand, 'node src/server.js');
 });
 
 test('development servers are never used for hosting', async () => {
@@ -80,7 +80,7 @@ test('Prisma, secrets and addresses are prepared', async () => {
   assert.equal(app.build.releaseCommand, 'npx prisma migrate deploy');
   assert.deepEqual(app.build.systemPackages, ['openssl', 'ca-certificates']);
   assert.deepEqual(app.volumes, [{ name: 'uploads', mountPath: '/app/storage/uploads' }]);
-  assert.deepEqual(analysis.database, { required: true, reason: 'Prisma is set up for PostgreSQL', envKey: 'DATABASE_URL' });
+  assert.deepEqual(analysis.database, { required: true, reason: 'Prisma is set up for PostgreSQL', envKey: 'DATABASE_URL', verifyTls: false });
   assert.deepEqual(analysis.env.map((item) => [item.key, item.required, item.suggestion ?? null]), [
     ['DATABASE_URL', true, 'database-url'], ['JWT_SECRET', true, 'generate-secret'], ['NEXT_PUBLIC_APP_URL', true, 'app-url'],
     ['BILLING_KEY', false, null], ['MAIL_FROM', true, null], ['OPTIONAL_THING', false, null], ['UPLOAD_DIR', false, null]
@@ -141,4 +141,24 @@ test('generated Dockerfiles run without root and keep secrets out of the image',
   assert.match(dockerfile, /mkdir -p "\/app\/my uploads" && chown node:node/);
   assert.equal(dockerfile.split('\n').filter((line) => line.startsWith('USER ')).at(-1), 'USER node');
   assert.throws(() => generateDockerfile({ build: { kind: 'static', buildCommand: 'x\nVCLOUDRUNNER_SCRIPT\nUSER root' }, sourceRoot: '.', port: 3000 }), /reserved word/);
+});
+
+test('strict projects get verified database connections and HTTPS', async () => {
+  const analysis = await analyze({
+    'package.json': json({ scripts: { build: 'next build' }, dependencies: { next: '16', pg: '8' } }),
+    'src/lib/env.ts': "const REQUIRED = 'verify-full';",
+    'src/proxy.ts': "const proto = headers.get('x-forwarded-proto'); if (proto === 'http') { url.protocol = 'https'; return NextResponse.redirect(url); }"
+  });
+  assert.equal(analysis.database?.verifyTls, true);
+  assert.equal(analysis.requiresHttps, true);
+  assert.ok(analysis.notices.some((notice) => notice.code === 'requires-https'));
+});
+
+test('the program itself is started when a script is simple enough', async () => {
+  const start = async (scripts: Record<string, string>) => (await analyze({ 'package.json': json({ scripts, dependencies: { express: '5' } }), 'index.js': 'process.env.PORT' })).candidates[0]?.build.startCommand;
+  assert.equal(await start({ start: 'node --enable-source-maps dist/index.js' }), 'node --enable-source-maps dist/index.js');
+  assert.equal(await start({ start: 'npm run serve', serve: 'node index.js' }), 'node index.js');
+  assert.equal(await start({ start: 'node a.js && node b.js' }), 'npm run start');
+  assert.equal(await start({ start: 'NODE_ENV=production node index.js' }), 'npm run start');
+  assert.equal(await start({ prestart: 'node prepare.js', start: 'node index.js' }), 'npm run start');
 });

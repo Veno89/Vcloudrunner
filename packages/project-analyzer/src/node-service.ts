@@ -136,6 +136,18 @@ function expandScript(pkg: PackageJson, name: string, depth = 0): string {
       pkg.scripts?.[inner] ? expandScript(pkg, inner, depth + 1) : match);
 }
 
+/**
+ * The program behind a start script. Package managers do not pass the stop signal on reliably, so
+ * starting the program itself is what lets an application finish its work before it stops.
+ */
+function startCommandFor(pkg: PackageJson, packageManager: PackageManager, name: string): string {
+  const command = expandScript(pkg, name).trim();
+  const isSimple = /^[\w./@:=,+-]+( [\w./@:=,+-]+)*$/.test(command)
+    && !/^(npm|npx|pnpm|yarn|bun|cross-env|dotenv|env|sudo|\w+=)/.test(command)
+    && !pkg.scripts?.[`pre${name}`] && !pkg.scripts?.[`post${name}`];
+  return isSimple ? command : runScript(packageManager, name);
+}
+
 function isDevelopmentCommand(command: string) {
   return /\b(nodemon|ts-node-dev|tsx watch|next dev|nuxt dev|astro dev|webpack serve|webpack-dev-server|react-scripts start|ng serve)\b|--watch\b|(^|&&\s*)vite(\s+(dev|serve|--)|\s*$)/.test(command);
 }
@@ -187,8 +199,10 @@ export async function analyzeNodeProject(files: ProjectFiles, project: NodeProje
   const manager = await detectPackageManager(files, project);
   const folderName = root === '.' ? '' : root.split('/').at(-1)!;
   const run = (name: string) => runScript(manager.packageManager, name);
+  const start = (name: string) => startCommandFor(pkg, manager.packageManager, name);
   const systemPackages = [
-    ...(has('prisma') || has('@prisma/client') ? (Number(/\d+/.exec(dependencies['prisma'] ?? dependencies['@prisma/client'] ?? '')?.[0] ?? 0) >= 7 ? [] : ['openssl', 'ca-certificates']) : []),
+    // The slim image lacks OpenSSL, which Prisma's migration engine needs in every version.
+    ...(has('prisma') || has('@prisma/client') ? ['openssl', 'ca-certificates'] : []),
     ...(NATIVE_BUILD_DEPENDENCIES.some(has) ? ['python3', 'make', 'g++'] : [])
   ];
   const base: Omit<ServiceBuildConfig, 'kind'> = {
@@ -228,7 +242,7 @@ export async function analyzeNodeProject(files: ProjectFiles, project: NodeProje
           buildCommand: standalone && !customServer
             ? `${build} && cp -r .next/static .next/standalone/.next/static && if [ -d public ]; then cp -r public .next/standalone/public; fi`
             : build,
-          startCommand: customServer ? run('start') : standalone ? 'node .next/standalone/server.js' : 'npx next start'
+          startCommand: customServer ? start('start') : standalone ? 'node .next/standalone/server.js' : 'next start'
         },
         reasons: [reason('Uses Next.js')]
       });
@@ -278,7 +292,7 @@ export async function analyzeNodeProject(files: ProjectFiles, project: NodeProje
     add({
       name: hasClient && !isMainScript ? 'server' : undefined,
       label: `${framework[1]} server`, kind: 'web', port: port?.port ?? 3000, usesWebSockets, confidence,
-      build: { ...base, ...buildCommand, kind: 'node', framework: framework[1], startCommand: run(serverScript) },
+      build: { ...base, ...buildCommand, kind: 'node', framework: framework[1], startCommand: start(serverScript) },
       reasons: [
         reason(`Uses ${framework[1]} and starts with "${serverScript}"`),
         ...(port && !port.honoursPort ? [`Listens on port ${port.port}`] : [])
@@ -321,7 +335,7 @@ export async function analyzeNodeProject(files: ProjectFiles, project: NodeProje
   const entry = pkg.main && files.paths.includes(join(root, pkg.main))
     ? pkg.main
     : ENTRY_FILES.find((path) => files.paths.includes(join(root, path))) ?? null;
-  const startCommand = serverScript ? run(serverScript) : entry ? `node ${entry}` : null;
+  const startCommand = serverScript ? start(serverScript) : entry ? `node ${entry}` : null;
   if (!startCommand) {
     return [];
   }

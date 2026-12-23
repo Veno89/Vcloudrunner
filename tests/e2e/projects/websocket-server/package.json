@@ -1,0 +1,1 @@
+{ "name": "websocket-server", "private": true, "type": "module", "scripts": { "start": "node index.js" }, "dependencies": { "ws": "^8.0.0" } }

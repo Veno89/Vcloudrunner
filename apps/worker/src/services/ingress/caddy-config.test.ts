@@ -5,12 +5,12 @@ import { renderCaddyConfig, type AppRoute } from './caddy-config.js';
 
 const app: AppRoute = {
   projectId: 'p1', name: 'Shop', localHosts: ['shop.localhost'], publicHosts: ['shop.example.com'],
-  visibility: 'local', networkPort: 8100, upstream: 'abc123:3000'
+  visibility: 'local', localHttps: false, networkPort: 8100, upstream: 'abc123:3000'
 };
 
 function render(apps: AppRoute[]) {
   const { config, id } = renderCaddyConfig({
-    apps, adminSocket: '/run/admin.sock', dashboardUpstream: 'dashboard:3001', apiUpstream: 'api:4000', platformDomain: 'localhost'
+    apps, adminSocket: '/run/admin.sock', dashboardUpstream: 'dashboard:3001', apiUpstream: 'api:4000', platformDomain: 'localhost', httpsPort: 443
   });
   const servers = (config as { apps: { http: { servers: Record<string, { listen: string[]; routes: unknown[] }> } } }).apps.http.servers;
   return { config, id, servers, text: (name: string) => JSON.stringify(servers[name]) };
@@ -63,4 +63,14 @@ test('open connections survive changes to other applications', () => {
 test('the id only changes with the configuration', () => {
   assert.equal(render([app]).id, render([{ ...app }]).id);
   assert.notEqual(render([app]).id, render([{ ...app, upstream: 'zzz:3000' }]).id);
+});
+
+test('an application with local HTTPS is redirected and gets its own certificate', () => {
+  const { servers, text } = render([{ ...app, localHttps: true }]);
+
+  assert.match(text('local'), /https:\/\/\{http\.request\.host\}\{http\.request\.uri\}/);
+  assert.doesNotMatch(text('local'), /abc123/);
+  assert.deepEqual(servers['local-https']?.listen, [':8443']);
+  assert.match(text('local-https'), /abc123:3000/);
+  assert.equal(render([app]).servers['local-https'], undefined);
 });

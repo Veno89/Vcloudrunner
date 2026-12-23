@@ -46,7 +46,7 @@ export function ActionMenu({ label, children }: { label: string; children: React
         <MoreHorizontal className="h-4 w-4" />
       </Button>
       {open ? (
-        <div id={menuId} role="menu" aria-label={label} onKeyDown={move} onClick={() => setOpen(false)} className="absolute right-0 top-full z-40 mt-1 w-56 rounded-md border bg-popover p-1 shadow-lg shadow-black/30">
+        <div id={menuId} role="menu" aria-label={label} onKeyDown={move} onClick={() => setOpen(false)} className="absolute right-0 top-full z-40 mt-1 w-64 rounded-md border bg-popover p-1 shadow-lg shadow-black/30">
           {children}
         </div>
       ) : null}

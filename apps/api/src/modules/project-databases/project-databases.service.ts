@@ -337,6 +337,7 @@ export class ProjectDatabasesService {
     name: string;
     serviceNames: string[];
     envKey?: string;
+    verifyTls?: boolean;
   }): Promise<ProjectDatabaseViewRecord> {
     const project = await this.requireProject(input.projectId);
     const normalizedName = normalizeManagedDatabaseName(input.name);
@@ -369,6 +370,7 @@ export class ProjectDatabasesService {
         username,
         encryptedPassword,
         envKey: input.envKey ?? null,
+        verifyTls: input.verifyTls ?? false,
         serviceNames: validatedServiceNames
       });
     } catch (error) {
@@ -1006,6 +1008,14 @@ export class ProjectDatabasesService {
     return this.buildViewRecord(updated);
   }
 
+  /** Takes effect with the next deployment, because applications read the address when they start. */
+  async setProjectDatabaseVerifyTls(input: { projectId: string; databaseId: string; verifyTls: boolean }) {
+    await this.requireProject(input.projectId);
+    if (!(await this.projectDatabasesRepository.setVerifyTls(input.projectId, input.databaseId, input.verifyTls))) {
+      throw new ProjectDatabaseNotFoundError();
+    }
+  }
+
   async removeProjectDatabase(input: {
     projectId: string;
     databaseId: string;
@@ -1059,7 +1069,7 @@ export class ProjectDatabasesService {
         databaseName: record.databaseName,
         username: record.username,
         password,
-        sslMode: record.connectionSslMode
+        sslMode: record.verifyTls ? 'verify-full' : record.connectionSslMode
       });
 
       return {

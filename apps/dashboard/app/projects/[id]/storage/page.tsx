@@ -28,7 +28,7 @@ export default async function StoragePage({ params }: { params: { id: string } }
           <p className="max-w-prose text-sm text-muted-foreground">A connected application receives the address of its database as DATABASE_URL. Updates and rollbacks never change the data.</p>
         </div>
         {databases
-          ? <DatabaseList projectId={project.id} services={project.services.map((service) => service.name)} databases={databases.map((database) => ({ id: database.id, name: database.name, serviceNames: database.serviceNames, ...describeDatabase(database) }))} />
+          ? <DatabaseList projectId={project.id} services={project.services.map((service) => service.name)} databases={databases.map((database) => ({ id: database.id, name: database.name, serviceNames: database.serviceNames, verifyTls: database.verifyTls ?? false, ...describeDatabase(database) }))} />
           : <Notice level="error" title="The databases could not be loaded">Reload the page in a moment.</Notice>}
       </section>
 

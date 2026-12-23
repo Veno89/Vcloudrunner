@@ -1,5 +1,12 @@
 # Settings and secrets of this installation.
 
+# The first free one is used. The standard ports give the shortest addresses.
+$script:VcrPortChoices = @{
+    'VCR_DASHBOARD_PORT'  = @(8000, 8010, 8020, 18000)
+    'VCR_APPS_PORT'       = @(80, 8080, 8088, 8880, 18080)
+    'VCR_APPS_HTTPS_PORT' = @(443, 8443, 9443, 18443)
+}
+
 function Get-VcrConfigPath { return Join-Path (Get-VcrHome) 'vcloudrunner.env' }
 
 function Read-VcrEnvFile([string]$Path) {
@@ -84,12 +91,16 @@ function Initialize-VcrConfig {
         }
     }
     if (-not $config.Contains('VCR_DASHBOARD_PORT')) {
-        $config['VCR_DASHBOARD_PORT'] = [string](Find-VcrFreePort @(8000, 8010, 8020, 18000))
+        $config['VCR_DASHBOARD_PORT'] = [string](Find-VcrFreePort $script:VcrPortChoices['VCR_DASHBOARD_PORT'])
         $changed = $true
     }
     if (-not $config.Contains('VCR_APPS_PORT')) {
         # Port 80 gives the shortest addresses, but other programs often use it.
-        $config['VCR_APPS_PORT'] = [string](Find-VcrFreePort @(80, 8080, 8088, 8880, 18080))
+        $config['VCR_APPS_PORT'] = [string](Find-VcrFreePort $script:VcrPortChoices['VCR_APPS_PORT'])
+        $changed = $true
+    }
+    if (-not $config.Contains('VCR_APPS_HTTPS_PORT')) {
+        $config['VCR_APPS_HTTPS_PORT'] = [string](Find-VcrFreePort $script:VcrPortChoices['VCR_APPS_HTTPS_PORT'])
         $changed = $true
     }
     if (-not $config.Contains('VCR_NETWORK_BIND')) { $config['VCR_NETWORK_BIND'] = '127.0.0.1'; $changed = $true }

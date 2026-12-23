@@ -4,7 +4,7 @@ import { useState, useTransition } from 'react';
 import { CheckCircle2, Eye, KeyRound, Loader2, Plus, Trash2, TriangleAlert, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { createDatabaseAction, deleteDatabaseAction, linkDatabaseAction, revealDatabaseAction, rotateDatabaseAction, type ActionResult } from '@/app/hosting-actions';
+import { createDatabaseAction, deleteDatabaseAction, linkDatabaseAction, revealDatabaseAction, rotateDatabaseAction, setDatabaseVerifyTls, type ActionResult } from '@/app/hosting-actions';
 import { CopyButton } from '@/components/copy-button';
 import { ActionMenu, menuItemClass } from '@/components/menu';
 import { Notice } from '@/components/notice';
@@ -19,6 +19,7 @@ export interface DatabaseItem {
   tone: 'good' | 'busy' | 'bad' | 'warning';
   detail: string;
   serviceNames: string[];
+  verifyTls: boolean;
 }
 
 const ICONS = { good: CheckCircle2, busy: Loader2, warning: TriangleAlert, bad: XCircle };
@@ -73,7 +74,7 @@ function DatabaseRow({ projectId, database, services }: { projectId: string; dat
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
         <span className="min-w-32 font-medium">{database.name}</span>
         <span className="inline-flex items-center gap-1.5 text-sm" title={database.detail}><Icon className={cn('h-4 w-4', TONES[database.tone])} aria-hidden="true" />{database.label}</span>
-        <span className="flex-1 text-sm text-muted-foreground">{linked ? `Connected to ${database.serviceNames.join(', ')}` : 'Not connected'}</span>
+        <span className="flex-1 text-sm text-muted-foreground">{linked ? `Connected to ${database.serviceNames.join(', ')}${database.verifyTls ? ' with verified TLS' : ''}` : 'Not connected'}</span>
         {pending ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Working" /> : null}
         <ActionMenu label={`Actions for ${database.name}`}>
           <button type="button" role="menuitem" className={menuItemClass()} onClick={() => startTransition(async () => {
@@ -81,6 +82,7 @@ function DatabaseRow({ projectId, database, services }: { projectId: string; dat
             if (result.ok) setAddress(result.data); else toast.error(result.message);
           })}><Eye className="h-4 w-4" />Show address and password</button>
           <button type="button" role="menuitem" className={menuItemClass()} onClick={() => perform(() => linkDatabaseAction(projectId, database.id, linked ? [] : services), linked ? 'Disconnected. Update the application to apply it.' : 'Connected. Update the application to apply it.')}><KeyRound className="h-4 w-4 opacity-0" />{linked ? 'Disconnect from the application' : 'Connect to the application'}</button>
+          <button type="button" role="menuitem" className={menuItemClass()} onClick={() => perform(() => setDatabaseVerifyTls(projectId, database.id, !database.verifyTls), 'Saved. Update the application to apply it.')}><KeyRound className="h-4 w-4 opacity-0" />{database.verifyTls ? 'Use a plain connection' : 'Use a verified TLS connection'}</button>
           <button type="button" role="menuitem" className={menuItemClass()} onClick={() => perform(() => rotateDatabaseAction(projectId, database.id), 'The password was changed. Update the application now, or it loses its connection.')}><KeyRound className="h-4 w-4" />Change password</button>
           <button type="button" role="menuitem" className={menuItemClass(true)} onClick={() => setConfirmation('')}><Trash2 className="h-4 w-4" />Delete database</button>
         </ActionMenu>

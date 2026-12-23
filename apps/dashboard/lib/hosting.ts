@@ -40,6 +40,7 @@ export interface HostedProject {
   sourceLabel: string;
   sourceFolderKnown: boolean;
   visibility: ProjectVisibility;
+  localHttps: boolean;
   addresses: { local: string | null; network: string[]; public: string[] };
   services: HostedService[];
   createdAt: string;
@@ -81,5 +82,6 @@ export interface LaunchRequest {
     | { type: 'image'; image: string };
   services: ProjectServiceDefinition[];
   settings: LaunchSetting[];
-  databases: Array<{ name: string; envKey: string; serviceNames: string[] }>;
+  databases: Array<{ name: string; envKey: string; serviceNames: string[]; verifyTls?: boolean }>;
+  localHttps?: boolean;
 }

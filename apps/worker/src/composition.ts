@@ -4,6 +4,7 @@ import { env } from './config/env.js';
 import { logger } from './logger/logger.js';
 import { AppNetworks } from './services/app-networks.js';
 import { createDeploymentEventSink } from './services/deployment-event-sink.factory.js';
+import { DatabaseTls } from './services/database-tls.js';
 import { DeploymentRunner } from './services/deployment-runner.js';
 import { createDeploymentStateQueryable } from './services/deployment-state-queryable.factory.js';
 import { createDeploymentStateRepository } from './services/deployment-state.repository.factory.js';
@@ -30,7 +31,8 @@ export function composeWorker() {
   const readiness = new ReadinessProbe(runtime, networks);
   const imageBuilder = new DockerImageBuilder();
   const ingress = new CaddyIngressManager(() => repository.listAppRoutes());
-  const runner = new DeploymentRunner(imageBuilder, runtime, networks, readiness);
+  const databaseTls = new DatabaseTls(runtime, env.TLS_DIR);
+  const runner = new DeploymentRunner(imageBuilder, runtime, networks, readiness, databaseTls);
   const retention = new VersionRetention(repository, imageBuilder, runtime, networks, docker);
   const control = new RuntimeControl(repository, runtime, networks, readiness, ingress, docker);
   const reconciler = new RuntimeReconciler(
@@ -48,7 +50,13 @@ export function composeWorker() {
 
   return {
     stateService,
-    reconciler,
+    reconcile: async () => {
+      const databaseServer = await networks.findDatabaseContainer();
+      if (databaseServer && await databaseTls.apply(databaseServer)) {
+        logger.info('the application database server has a new certificate');
+      }
+      return reconciler.reconcile();
+    },
     processDeployment: createDeploymentJobProcessor({
       runtimeExecutor: runner,
       stateService,

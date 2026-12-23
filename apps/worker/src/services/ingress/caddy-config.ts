@@ -9,8 +9,15 @@ export interface AppRoute {
   localHosts: string[];
   publicHosts: string[];
   visibility: ProjectVisibility;
+  /** Serve the application with a certificate of this computer's own authority. */
+  localHttps: boolean;
   networkPort: number | null;
   upstream: string | null;
+}
+
+/** Docker resolves the short id of a container on the network of its project. */
+export function upstreamFor(containerId: string, port: number) {
+  return `${containerId.slice(0, 12)}:${port}`;
 }
 
 export interface CaddyConfigInput {
@@ -19,6 +26,8 @@ export interface CaddyConfigInput {
   dashboardUpstream: string;
   apiUpstream: string;
   platformDomain: string;
+  /** The HTTPS port as browsers on this computer see it. */
+  httpsPort: number;
 }
 
 type Json = Record<string, unknown>;
@@ -26,6 +35,7 @@ type Json = Record<string, unknown>;
 const DASHBOARD_PORT = 8000;
 const LOCAL_APPS_PORT = 8080;
 const PUBLIC_APPS_PORT = 8081;
+const LOCAL_APPS_HTTPS_PORT = 8443;
 
 /**
  * Open WebSocket connections survive a configuration change for this long. Without it, deploying
@@ -74,6 +84,14 @@ function hostRoute(hosts: string[], handle: Json[]): Json {
   return { match: [{ host: hosts }], handle, terminal: true };
 }
 
+function redirectToHttps(port: number): Json {
+  return {
+    handler: 'static_response',
+    status_code: 307,
+    headers: { Location: [`https://{http.request.host}${port === 443 ? '' : `:${port}`}{http.request.uri}`] }
+  };
+}
+
 function server(listen: string, routes: Json[]): Json {
   return { listen: [listen], routes, automatic_https: { disable: true } };
 }
@@ -100,7 +118,7 @@ export function renderCaddyConfig(input: CaddyConfigInput): { config: Json; id: 
     local: server(`:${LOCAL_APPS_PORT}`, [
       ...input.apps
         .filter((app) => app.localHosts.length > 0)
-        .map((app) => hostRoute(app.localHosts, appHandlers(app, { plainHttp: false }))),
+        .map((app) => hostRoute(app.localHosts, app.localHttps ? [redirectToHttps(input.httpsPort)] : appHandlers(app, { plainHttp: false }))),
       { handle: [messagePage(404, 'No application here', 'This address does not belong to an application on this computer.')] }
     ]),
     public: server(`:${PUBLIC_APPS_PORT}`, [
@@ -110,6 +128,17 @@ export function renderCaddyConfig(input: CaddyConfigInput): { config: Json; id: 
       { handle: [{ handler: 'static_response', status_code: 404 }] }
     ])
   };
+
+  const secureApps = input.apps.filter((app) => app.localHttps && app.localHosts.length > 0);
+  if (secureApps.length > 0) {
+    servers['local-https'] = {
+      listen: [`:${LOCAL_APPS_HTTPS_PORT}`],
+      routes: secureApps.map((app) => hostRoute(app.localHosts, appHandlers(app, { plainHttp: false }))),
+      tls_connection_policies: [{}],
+      // Certificates are issued by the proxy itself. Redirects are handled per application.
+      automatic_https: { disable_redirects: true }
+    };
+  }
 
   for (const app of input.apps) {
     if (app.visibility === 'network' && app.networkPort !== null) {
@@ -128,7 +157,11 @@ export function renderCaddyConfig(input: CaddyConfigInput): { config: Json; id: 
       admin: { listen: `unix/${input.adminSocket}`, config: { persist: false } },
       logging: { logs: { default: { level: 'WARN' } } },
       // The id lets the platform ask the proxy whether it still runs this exact configuration.
-      apps: { http: { '@id': id, ...http } }
+      apps: {
+        http: { '@id': id, ...http },
+        tls: { automation: { policies: [{ issuers: [{ module: 'internal' }] }] } },
+        pki: { certificate_authorities: { local: { name: 'Vcloudrunner on this computer', install_trust: false } } }
+      }
     }
   };
 }

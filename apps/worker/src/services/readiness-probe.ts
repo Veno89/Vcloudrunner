@@ -109,12 +109,16 @@ export class ReadinessProbe {
       throw new Error('The platform proxy (Caddy) is not running, so the application cannot be checked.');
     }
 
-    // Values are passed as arguments, never pasted into the script.
-    const script = 'printf "GET %s HTTP/1.1\\r\\nHost: localhost\\r\\nUser-Agent: vcloudrunner-readiness\\r\\nConnection: close\\r\\n\\r\\n" "$3" | nc -w "$4" "$1" "$2" | head -c 64';
-    const result = await this.runtime
-      .exec(proxy, ['sh', '-c', script, 'probe', host, String(port), path, String(PROBE_TIMEOUT_SECONDS)], (PROBE_TIMEOUT_SECONDS + 3) * 1_000)
-      .catch(() => null);
-    const match = /^HTTP\/\d(?:\.\d)? (\d{3})/.exec(result?.output ?? '');
+    // Values are arguments of a program, so nothing in them can be read as a command. The first
+    // status counts: following a redirect may fail here although browsers manage it.
+    const status = /HTTP\/\d(?:\.\d)? (\d{3})/;
+    const result = await this.runtime.exec(
+      proxy,
+      ['wget', '-S', '-O', '/dev/null', '-T', String(PROBE_TIMEOUT_SECONDS), '-U', 'vcloudrunner-readiness', '--header', 'Host: localhost', `http://${host}:${port}${path}`],
+      (PROBE_TIMEOUT_SECONDS + 3) * 1_000,
+      status
+    ).catch(() => null);
+    const match = status.exec(result?.output ?? '');
 
     return match ? Number(match[1]) : null;
   }

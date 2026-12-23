@@ -37,6 +37,10 @@ export class AppNetworks {
     return this.platformContainer('caddy');
   }
 
+  findDatabaseContainer(): Promise<string | null> {
+    return this.platformContainer('apps-postgres');
+  }
+
   async ensure(projectId: string): Promise<string> {
     const name = projectNetworkName(projectId);
     let networks = await this.runtime.listNetworks();

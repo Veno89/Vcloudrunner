@@ -142,6 +142,7 @@ export interface ProjectDatabaseViewRecord {
   password: string;
   connectionHost: string | null;
   connectionPort: number | null;
+  verifyTls?: boolean;
   connectionSslMode: 'disable' | 'prefer' | 'require' | null;
   healthStatus: ProjectDatabaseHealthStatus;
   healthStatusDetail: string;

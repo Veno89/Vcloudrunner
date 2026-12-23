@@ -216,6 +216,7 @@ export const projects = pgTable('projects', {
   services: jsonb('services').$type<ProjectServiceDefinition[]>().notNull().default(createDefaultProjectServices()),
   visibility: varchar('visibility', { length: 16 }).$type<ProjectVisibility>().notNull().default('local'),
   networkPort: integer('network_port'),
+  localHttps: boolean('local_https').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
@@ -438,6 +439,8 @@ export const projectDatabases = pgTable('project_databases', {
   encryptedPassword: text('encrypted_password').notNull(),
   /** Setting that receives the complete address, usually DATABASE_URL. */
   envKey: varchar('env_key', { length: 255 }),
+  /** Applications connect with TLS and check the identity of the database server. */
+  verifyTls: boolean('verify_tls').notNull().default(false),
   connectionHost: varchar('connection_host', { length: 255 }),
   connectionPort: integer('connection_port'),
   connectionSslMode: varchar('connection_ssl_mode', { length: 16 }),

@@ -82,6 +82,12 @@ const BUILD_RULES: Rule[] = [
 ];
 
 const READY_RULES: Rule[] = [
+  [/P3009|P3018|migration.*failed/i, {
+    title: 'A change to the database failed',
+    reason: 'One of the migrations of the project stopped with an error. The database remembers this and refuses further changes until it is resolved.',
+    steps: ['Read the message below. It names the migration and the reason.', 'Correct the migration in the project and deploy again.', 'If the database is new and empty, delete it under Storage and databases and create it again.'],
+    actions: ['storage', 'source']
+  }],
   [/ECONNREFUSED.*(5432|127\.0\.0\.1:5432|::1:5432)|Can't reach database|P1001|password authentication failed/is, {
     title: 'The application cannot reach its database',
     reason: 'The database address points to another computer, or no database is connected.',

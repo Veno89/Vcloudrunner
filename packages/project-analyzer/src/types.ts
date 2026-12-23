@@ -75,11 +75,13 @@ export interface ProjectAnalysis {
   recommended: string[];
   /** True when several candidates are plausible alternatives and a person should pick. */
   needsChoice: boolean;
-  database: { required: boolean; reason: string; envKey: string } | null;
+  database: { required: boolean; reason: string; envKey: string; verifyTls: boolean } | null;
   redis: { required: boolean; reason: string; envKey: string } | null;
   env: EnvVariableHint[];
   schedules: ScheduledJobHint[];
   composeServices: ComposeServiceHint[];
+  /** The project refuses plain HTTP, so its local address has to use HTTPS. */
+  requiresHttps: boolean;
   notices: AnalysisNotice[];
   readiness: AnalysisReadiness;
 }

@@ -36,7 +36,7 @@ test('waits until the application answers', async () => {
   const { probe, commands } = createProbe({ answers: ['', 'HTTP/1.1 503 Busy', 'HTTP/1.1 200 OK'] });
   await probe.waitUntilReady(input);
   assert.equal(commands.length, 3);
-  assert.deepEqual(commands[0]!.slice(4), ['app', '3000', '/', '4']);
+  assert.equal(commands[0]!.at(-1), 'http://app:3000/');
 });
 
 test('a page that does not exist still proves that the server answers', async () => {

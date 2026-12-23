@@ -151,6 +151,7 @@ export function createDeploymentJobProcessor(dependencies: DeploymentJobProcesso
     let cleaner = createLineCleaner([]);
     let live: RuntimeExecutionResult | null = null;
     let activated = false;
+    let switched = false;
     const log = new DeploymentLogWriter(stateService, job.deploymentId, (line) => cleaner(line));
     const watcher = watch(job.deploymentId);
     let stage: DeploymentStage | null = null;
@@ -182,6 +183,12 @@ export function createDeploymentJobProcessor(dependencies: DeploymentJobProcesso
       const hosts = isPublic ? routeHostsFor(job) : [];
       const address = hosts[0] ? buildLocalAppUrl(hosts[0]) : null;
 
+      // The address leads to the new version before it is called the current one, so "running"
+      // always means that it can be opened.
+      if (isPublic) {
+        await ingressManager.syncRoutes({ projectId: job.projectId, containerId: live.containerId, port: live.internalPort });
+        switched = true;
+      }
       await stateService.markRunning({
         deploymentId: job.deploymentId,
         projectId: job.projectId,
@@ -218,6 +225,12 @@ export function createDeploymentJobProcessor(dependencies: DeploymentJobProcesso
       watcher.stop();
       await log.flush();
 
+      if (switched && !activated) {
+        // Back to the version that is still recorded as the current one.
+        await ingressManager.syncRoutes().catch((routeError: unknown) => {
+          logger.error('could not switch back to the current version; reconciliation will retry', { deploymentId: job.deploymentId, message: getErrorMessage(routeError) });
+        });
+      }
       if (live && !activated) {
         await runtimeExecutor.discard(job, live).catch((cleanupError: unknown) => {
           logger.error('could not remove an unused version', { deploymentId: job.deploymentId, message: getErrorMessage(cleanupError) });

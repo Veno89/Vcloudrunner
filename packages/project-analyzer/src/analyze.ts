@@ -348,11 +348,24 @@ export async function analyzeProject(files: ProjectFiles, options: { folderName?
     ? {
         required: prismaPostgres || Boolean(databaseHint?.required),
         reason: prismaPostgres ? 'Prisma is set up for PostgreSQL' : postgresDriver ? `Uses the PostgreSQL package "${postgresDriver}"` : composePostgres ? 'The Compose file contains a PostgreSQL service' : 'The example settings contain a PostgreSQL address',
-        envKey: databaseHint?.key ?? /env\("([A-Z_][A-Z0-9_]*)"\)/.exec(prisma ?? '')?.[1] ?? 'DATABASE_URL'
+        envKey: databaseHint?.key ?? /env\("([A-Z_][A-Z0-9_]*)"\)/.exec(prisma ?? '')?.[1] ?? 'DATABASE_URL',
+        verifyTls: false
       }
     : null;
+  const checks = (await Promise.all(files.paths
+    .filter((path) => /(^|\/)(env|config|db|database|middleware|proxy)\.[cm]?[jt]s$/.test(path) && path.split('/').length <= 6 && !/(test|spec)/.test(path))
+    .slice(0, 40)
+    .map((path) => files.read(path)))).filter((text): text is string => text !== null);
+  const verifyTls = checks.some((text) => /['"`=]verify-full\b/.test(text));
+  const requiresHttps = checks.some((text) => /x-forwarded-proto/i.test(text) && /['"`]https:?['"`]/.test(text) && /redirect/i.test(text));
   const redisHint = env.find((item) => item.suggestion === 'redis-url');
   const redisDriver = ['ioredis', 'redis', '@redis/client', 'bullmq', 'bull'].find(depends);
+  if (database && verifyTls) {
+    database.verifyTls = true;
+  }
+  if (requiresHttps) {
+    notices.push({ code: 'requires-https', level: 'warning', title: 'This project only works over HTTPS', detail: 'It sends visitors of plain HTTP addresses to HTTPS, so its address on this computer uses HTTPS too. Turn on secure addresses in the Vcloudrunner menu once, or the browser shows a warning.' });
+  }
   const redis = redisDriver || redisHint || compose.some((service) => service.role === 'redis')
     ? {
         required: Boolean(redisHint?.required) || ['bullmq', 'bull'].some(depends),
@@ -437,6 +450,6 @@ export async function analyzeProject(files: ProjectFiles, options: { folderName?
 
   return {
     suggestedName: (options.folderName ?? nodeProjects[0]?.pkg.name?.replace(/^@[^/]+\//, '') ?? '').trim().slice(0, 64) || 'My project',
-    candidates, recommended, needsChoice, database, redis, env, schedules, composeServices: compose, notices, readiness
+    candidates, recommended, needsChoice, database, redis, env, schedules, composeServices: compose, requiresHttps, notices, readiness
   };
 }

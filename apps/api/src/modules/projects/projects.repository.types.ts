@@ -31,6 +31,7 @@ export interface CreateProjectInput {
   sourceFolderId?: string | null;
   sourceFolderPath?: string | null;
   sourceImage?: string | null;
+  localHttps?: boolean;
   gitRepositoryUrl?: string | null;
   defaultBranch?: string;
   services?: ProjectServiceDefinition[];

@@ -1,5 +1,6 @@
 import Link from 'next/link';
 
+import { LocalHttpsForm } from '@/components/local-https-form';
 import { VisibilityForm } from '@/components/visibility-form';
 import { loadProject } from '@/lib/project-data';
 
@@ -17,6 +18,7 @@ export default async function AccessPage({ params }: { params: { id: string } })
   return (
     <div className="max-w-2xl space-y-6">
       <VisibilityForm projectId={project.id} projectName={project.name} visibility={project.visibility} networkAddresses={project.addresses.network} hostKnown={Boolean(overview?.host)} />
+      <LocalHttpsForm projectId={project.id} enabled={project.localHttps} />
       <section className="space-y-1.5">
         <h2 className="text-sm font-semibold">Own domains</h2>
         <p className="text-sm text-muted-foreground">Connect an address such as www.example.com. It is only used while the application is visible on the internet.</p>
