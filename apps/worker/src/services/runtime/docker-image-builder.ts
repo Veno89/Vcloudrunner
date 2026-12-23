@@ -19,6 +19,7 @@ import { env } from '../../config/env.js';
 import { logger } from '../../logger/logger.js';
 import { DeploymentFailure } from '../../workers/deployment-errors.js';
 import { normalizeDeploymentSourceRoot, resolveDeploymentProjectPath } from '../deployment-source-root.js';
+import { gitEnvironment } from '../git.js';
 import { ProcessFailedError, runProcess, type ProcessRunner } from '../process-runner.js';
 import { summarizeBuildError } from '../build-error-summary.js';
 import { extractSnapshot } from '../snapshot-extractor.js';
@@ -167,18 +168,9 @@ export class DockerImageBuilder implements DeploymentImageBuilder {
     accessToken: string | undefined,
     hooks: RuntimeExecutionHooks
   ) {
-    const token = accessToken || env.GITHUB_TOKEN;
-    // Credentials travel in the environment: command lines are visible to other processes.
-    const credentials: Record<string, string> = token && source.repositoryUrl.startsWith('https://github.com/')
-      ? {
-          GIT_CONFIG_COUNT: '1',
-          GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
-          GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`
-        }
-      : {};
     const git = (args: string[]) => this.run('git', args, {
       signal: hooks.signal,
-      env: { GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_ALLOW_PROTOCOL: 'https:http:ssh:git', ...credentials },
+      env: gitEnvironment(source.repositoryUrl, accessToken),
       onLine: (line) => hooks.onLog(line)
     });
 

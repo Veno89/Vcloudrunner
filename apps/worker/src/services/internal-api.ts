@@ -16,6 +16,7 @@ const PROJECT_PATH = /^\/runtime\/projects\/([0-9a-f-]{36})$/;
 
 export interface InternalApiDependencies {
   control: Pick<RuntimeControl, 'start' | 'stop' | 'restart' | 'logs' | 'getOverview'>;
+  readGitHead(input: { repositoryUrl: string; branch: string; accessToken?: string }): Promise<string | null>;
   backups: Pick<BackupTasks, 'start' | 'get'>;
   storage: Pick<StorageMaintenance, 'usage' | 'cleanUp' | 'removeLeftoverFiles'>;
   syncRoutes(): Promise<void>;
@@ -70,6 +71,15 @@ export function createInternalApi(dependencies: InternalApiDependencies): Server
       return;
     }
 
+    if (route === 'POST /runtime/git-head') {
+      const input = openJson<{ repositoryUrl: string; branch: string; accessToken?: string }>(env.ENCRYPTION_KEY, await readBody(request));
+      const commit = await dependencies.readGitHead(input).catch(() => {
+        // Git may repeat the address in its message, so only the fact is passed on.
+        throw new RuntimeControlError('REPOSITORY_UNAVAILABLE', 'The repository could not be reached. Check the internet connection and the access to it.');
+      });
+      send(response, 200, { commit });
+      return;
+    }
     if (route === 'POST /runtime/backup-tasks') {
       // Sealed, because it contains the settings of every project.
       const input = openJson<BackupTaskInput>(env.ENCRYPTION_KEY, await readBody(request));

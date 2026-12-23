@@ -219,6 +219,11 @@ export const projects = pgTable('projects', {
   visibility: varchar('visibility', { length: 16 }).$type<ProjectVisibility>().notNull().default('local'),
   networkPort: integer('network_port'),
   localHttps: boolean('local_https').notNull().default(false),
+  /** Deploys new commits of the branch by itself. */
+  autoDeploy: boolean('auto_deploy').notNull().default(false),
+  autoDeployCommit: varchar('auto_deploy_commit', { length: 64 }),
+  autoDeployError: text('auto_deploy_error'),
+  autoDeployCheckedAt: timestamp('auto_deploy_checked_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
@@ -257,6 +262,28 @@ export const resourceSamples = pgTable('resource_samples', {
   memoryBytes: bigint('memory_bytes', { mode: 'number' }).notNull()
 }, (table) => ({
   resourceSamplesPk: primaryKey({ columns: [table.projectId, table.sampledAt], name: 'resource_samples_pk' })
+}));
+
+export const scheduledRequests = pgTable('scheduled_requests', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 64 }).notNull(),
+  path: text('path').notNull(),
+  method: varchar('method', { length: 8 }).$type<'GET' | 'POST'>().notNull().default('GET'),
+  secretSetting: varchar('secret_setting', { length: 255 }),
+  intervalMinutes: integer('interval_minutes'),
+  frequency: varchar('frequency', { length: 16 }).$type<'daily' | 'weekly'>(),
+  weekday: integer('weekday').notNull().default(1),
+  time: varchar('time', { length: 5 }),
+  timeZone: varchar('time_zone', { length: 64 }).notNull().default('UTC'),
+  enabled: boolean('enabled').notNull().default(true),
+  nextRunAt: timestamp('next_run_at', { withTimezone: true }),
+  lastRunAt: timestamp('last_run_at', { withTimezone: true }),
+  lastStatus: integer('last_status'),
+  lastError: text('last_error'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
+}, (table) => ({
+  scheduledRequestsNextRunIdx: index('scheduled_requests_next_run_idx').on(table.enabled, table.nextRunAt)
 }));
 
 export const platformSettings = pgTable('platform_settings', {

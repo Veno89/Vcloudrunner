@@ -313,6 +313,40 @@ const tests = {
     await eventually(async () => assert.equal(fromTunnel('e2e.example.com'), null));
   },
 
+  async isolation() {
+    const victim = await deploy('static-site', { name: 'private app' });
+    const app = await deploy('node-api', { name: 'curious' });
+    const probe = async (url, host = 'localhost') => (await platform.open(app.slug, `/probe?url=${encodeURIComponent(url)}&host=${host}`)).text;
+    // The proxy is a neighbour of every application, so it has to refuse to be a way around.
+    for (const [url, host] of [
+      ['http://vcloudrunner-caddy-1:8000/', 'localhost'], ['http://vcloudrunner-caddy-1:8000/health', 'api.localhost'], ['http://vcloudrunner-caddy-1:8000/agent/v1/poll', 'localhost'],
+      ['http://vcloudrunner-caddy-1:8080/', `${victim.slug}.localhost`], ['http://vcloudrunner-caddy-1:8082/', `${victim.slug}.localhost`]
+    ]) {
+      assert.equal(await probe(url, host), '403', `${url} as ${host}`);
+    }
+    for (const url of ['http://postgres:5432', 'http://redis:6379', 'http://api:4000/health', 'http://worker:4100', 'http://dashboard:3001', 'http://vcloudrunner-api-1:4000/health', 'http://vcloudrunner-worker-1:4100', 'http://vcloudrunner-postgres-1:5432', 'http://cloudflared:2000/ready']) {
+      assert.match(await probe(url), /ENOTFOUND|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|Timeout|UND_ERR/, url);
+    }
+    assert.equal((await platform.open(victim.slug)).status, 200, 'visitors are not affected');
+  },
+
+  async schedules() {
+    const app = await deploy('node-api', { name: 'scheduled', settings: [{ key: 'CRON_SECRET', from: 'generated' }] });
+    const input = { name: 'Reminders', path: '/api/cron', method: 'POST', secretSetting: 'CRON_SECRET', intervalMinutes: 1, frequency: null, weekday: 1, time: null, timeZone: 'Europe/Stockholm', enabled: true };
+    await assert.rejects(platform.api('POST', `/projects/${app.id}/schedules`, { ...input, path: 'http://evil.example.com/' }), { code: 'VALIDATION_ERROR' });
+    await assert.rejects(platform.api('POST', `/projects/${app.id}/schedules`, { ...input, path: '//evil.example.com/' }), { code: 'VALIDATION_ERROR' });
+    const schedule = await platform.api('POST', `/projects/${app.id}/schedules`, input);
+    const ran = await platform.api('POST', `/projects/${app.id}/schedules/${schedule.id}/run`);
+    assert.deepEqual([ran.lastStatus, ran.lastError], [200, null]);
+    assert.equal((await platform.open(app.slug, '/scheduled')).text, 'POST http clean');
+    await platform.api('PUT', `/projects/${app.id}/schedules/${schedule.id}`, { ...input, secretSetting: null });
+    assert.equal((await platform.api('POST', `/projects/${app.id}/schedules/${schedule.id}/run`)).lastStatus, 401);
+
+    await platform.api('POST', `/projects/${app.id}/control`, { action: 'stop' });
+    assert.equal((await platform.api('POST', `/projects/${app.id}/schedules/${schedule.id}/run`)).lastError, 'The application was not running');
+    await assert.rejects(platform.api('PUT', `/projects/${app.id}/auto-deploy`, { enabled: true }), { code: 'AUTOMATION_NOT_POSSIBLE' });
+  },
+
   async refusals() {
     await assert.rejects(platform.api('POST', '/auth/register', { name: 'x', email: 'other@example.com', password: 'long enough password' }), { code: 'REGISTRATION_CLOSED' });
     assert.equal((await request(platform.dashboardPort, 'evil.example.com')).status, 421);

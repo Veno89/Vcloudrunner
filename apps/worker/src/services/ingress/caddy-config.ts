@@ -22,6 +22,7 @@ export function upstreamFor(containerId: string, port: number) {
 
 export interface CaddyConfigInput {
   domainCheckToken: string;
+  internalToken: string;
   apps: AppRoute[];
   adminSocket: string;
   dashboardUpstream: string;
@@ -37,6 +38,20 @@ const DASHBOARD_PORT = 8000;
 const LOCAL_APPS_PORT = 8080;
 const PUBLIC_APPS_PORT = 8081;
 const LOCAL_APPS_HTTPS_PORT = 8443;
+const INTERNAL_APPS_PORT = 8082;
+/** The networks of hosted applications. See AppNetworks. */
+const PROJECT_NETWORKS = ['10.213.0.0/16'];
+const INTERNAL_HEADER = 'X-Vcloudrunner-Internal';
+
+/**
+ * The proxy is connected to the network of every project. Without this, a hosted application could
+ * open the dashboard or a private application of another project through it.
+ */
+const refuseHostedApplications: Json = {
+  match: [{ remote_ip: { ranges: PROJECT_NETWORKS } }],
+  handle: [{ handler: 'static_response', status_code: 403, close: true }],
+  terminal: true
+};
 
 /**
  * Open WebSocket connections survive a configuration change for this long. Without it, deploying
@@ -112,12 +127,29 @@ export function renderCaddyConfig(input: CaddyConfigInput): { config: Json; id: 
   const servers: Record<string, Json> = {
     // Only names for this computer are accepted, which stops DNS-rebinding attacks from websites.
     dashboard: server(`:${DASHBOARD_PORT}`, [
+      refuseHostedApplications,
       hostRoute([`api.${input.platformDomain}`], [proxyTo(input.apiUpstream)]),
       { match: [{ host: ['localhost', '127.0.0.1', '[::1]'], path: ['/agent/*'] }], handle: [proxyTo(input.apiUpstream)], terminal: true },
       hostRoute(['localhost', '127.0.0.1', '[::1]'], [proxyTo(input.dashboardUpstream)]),
       { handle: [messagePage(421, 'Unknown address', 'Open the dashboard on this computer through localhost.')] }
     ]),
+    // Requests of the platform itself, such as scheduled ones. Not published on the computer.
+    internal: server(`:${INTERNAL_APPS_PORT}`, [
+      refuseHostedApplications,
+      ...input.apps
+        .filter((app) => app.localHosts.length > 0)
+        .map((app) => ({
+          match: [{ host: app.localHosts, header: { [INTERNAL_HEADER]: [input.internalToken] } }],
+          handle: [
+            { handler: 'headers', request: { delete: [INTERNAL_HEADER] } },
+            ...appHandlers(app, { plainHttp: false }).map((handler) => (handler.handler === 'reverse_proxy' && app.localHttps ? { ...handler, headers: { request: { set: { 'X-Forwarded-Proto': ['https'] } } } } : handler))
+          ],
+          terminal: true
+        })),
+      { handle: [{ handler: 'static_response', status_code: 403 }] }
+    ]),
     local: server(`:${LOCAL_APPS_PORT}`, [
+      refuseHostedApplications,
       ...input.apps
         .filter((app) => app.localHosts.length > 0)
         .map((app) => hostRoute(app.localHosts, app.localHttps ? [redirectToHttps(input.httpsPort)] : appHandlers(app, { plainHttp: false }))),
@@ -138,7 +170,7 @@ export function renderCaddyConfig(input: CaddyConfigInput): { config: Json; id: 
   if (secureApps.length > 0) {
     servers['local-https'] = {
       listen: [`:${LOCAL_APPS_HTTPS_PORT}`],
-      routes: secureApps.map((app) => hostRoute(app.localHosts, appHandlers(app, { plainHttp: false }))),
+      routes: [refuseHostedApplications, ...secureApps.map((app) => hostRoute(app.localHosts, appHandlers(app, { plainHttp: false })))],
       tls_connection_policies: [{}],
       // Certificates are issued by the proxy itself. Redirects are handled per application.
       automatic_https: { disable_redirects: true }

@@ -86,8 +86,9 @@ export const STAGE_LABELS: Record<DeploymentStage, string> = {
   ready: 'Ready'
 };
 
-export function primaryAddress(project: Pick<HostedProject, 'addresses' | 'visibility'>) {
-  return project.addresses.public[0] ?? project.addresses.local;
+/** The address on this computer always works here, whatever a domain leads to. */
+export function primaryAddress(project: Pick<HostedProject, 'addresses'>) {
+  return project.addresses.local;
 }
 
 export function describeAppType(project: Pick<HostedProject, 'services' | 'sourceType'>) {

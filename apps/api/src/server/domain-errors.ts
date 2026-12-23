@@ -472,6 +472,18 @@ export class PlatformOwnerRequiredError extends DomainError {
   }
 }
 
+export class ScheduledRequestNotFoundError extends DomainError {
+  constructor() {
+    super('SCHEDULE_NOT_FOUND', 'This scheduled task does not exist any more.', 404);
+  }
+}
+
+export class AutomationNotPossibleError extends DomainError {
+  constructor(message: string) {
+    super('AUTOMATION_NOT_POSSIBLE', message, 409);
+  }
+}
+
 export class BackupNotFoundError extends DomainError {
   constructor() {
     super('BACKUP_NOT_FOUND', 'This backup does not exist any more.', 404);

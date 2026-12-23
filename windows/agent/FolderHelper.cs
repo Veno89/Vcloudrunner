@@ -5,6 +5,7 @@
 //   - let the person choose a project folder, or copy one that was chosen before
 //   - let the person choose the backup folder, and store backups in it
 //   - let the person choose a backup file from another computer
+//   - show a notification
 // Folder ids are created here and mapped to paths in a private file, so no caller can name a path.
 
 using System;
@@ -37,6 +38,7 @@ namespace Vcloudrunner
         const long MaxTotalBytes = 2L * 1024 * 1024 * 1024;
         const int MaxFiles = 60000;
         static string baseUrl;
+        internal static string DashboardAddress { get { return baseUrl.Replace("127.0.0.1", "localhost"); } }
         static string token;
         static string home;
         static readonly bool OnWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
@@ -142,6 +144,7 @@ namespace Vcloudrunner
                 task.TryGetValue("folderId", out folderId);
                 if (task.TryGetValue("kind", out kind) && kind.Length > 0)
                 {
+                    if (kind == "notify") { Notifications.Show(task["title"], task["text"]); return; }
                     resultPath = "/backup-tasks/" + id + "/result";
                     string status = Backups.Handle(kind, id, folderId, task, home);
                     Send("POST", resultPath, "{\"status\":\"" + status + "\"}", 60000);
@@ -702,6 +705,34 @@ namespace Vcloudrunner
                     if (address.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(address.Address)) addresses.Add(FolderHelper.Json(address.Address.ToString()));
             }
             return addresses;
+        }
+    }
+
+    // Shown by Windows in the corner of the screen. Clicking it opens the dashboard.
+    public static class Notifications
+    {
+        public static void Show(string title, string text)
+        {
+            FolderHelper.Log("notification: " + title);
+#if WINDOWS_DESKTOP
+            string address = FolderHelper.DashboardAddress;
+            Thread thread = new Thread(delegate()
+            {
+                try
+                {
+                    using (NotifyIcon icon = new NotifyIcon { Icon = System.Drawing.SystemIcons.Information, Text = "Vcloudrunner", Visible = true })
+                    {
+                        icon.BalloonTipClicked += delegate { System.Diagnostics.Process.Start(address); };
+                        icon.ShowBalloonTip(10000, title, text, ToolTipIcon.Warning);
+                        for (int step = 0; step < 100; step++) { Application.DoEvents(); Thread.Sleep(100); }
+                    }
+                }
+                catch (Exception error) { FolderHelper.Log("the notification could not be shown: " + error.Message); }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.IsBackground = true;
+            thread.Start();
+#endif
         }
     }
 

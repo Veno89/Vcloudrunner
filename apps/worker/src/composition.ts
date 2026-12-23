@@ -13,7 +13,9 @@ import { DeploymentRunner } from './services/deployment-runner.js';
 import { createDeploymentStateQueryable } from './services/deployment-state-queryable.factory.js';
 import { createDeploymentStateRepository } from './services/deployment-state.repository.factory.js';
 import { createDeploymentStateService } from './services/deployment-state.service.factory.js';
+import { readBranchHead } from './services/git.js';
 import { CaddyIngressManager } from './services/ingress/caddy-ingress-manager.js';
+import { runProcess } from './services/process-runner.js';
 import { createInternalApi } from './services/internal-api.js';
 import { ReadinessProbe } from './services/readiness-probe.js';
 import { RuntimeControl } from './services/runtime-control.js';
@@ -101,6 +103,7 @@ export function composeWorker() {
       control,
       storage,
       backups,
+      readGitHead: (input) => readBranchHead(runProcess, input),
       syncRoutes: () => ingress.syncRoutes(),
       removeProject: async (projectId, options) => {
         await retention.removeProject(projectId, options);

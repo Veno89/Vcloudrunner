@@ -23,7 +23,7 @@ import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 
 import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/client.js';
-import { backupRestores, backups, deployments, platformSettings, projectDatabases, projectDatabaseServiceLinks, projects, sourceSnapshots } from '../../db/schema.js';
+import { backupRestores, backups, deployments, platformSettings, projectDatabases, projectDatabaseServiceLinks, projects, scheduledRequests, sourceSnapshots } from '../../db/schema.js';
 import {
   BackupNotFoundError,
   BackupNotUsableError,
@@ -297,7 +297,8 @@ export class BackupsService {
           serviceName: service.name, name: volume.name,
           item: add({ type: 'files', volumeName: volumeNameFor(project.id, service.name, volume.name), projectId: project.id })
         }))),
-        sourceItem: project.sourceType === 'folder' && snapshotId ? add({ type: 'source', snapshotId }) : null
+        sourceItem: project.sourceType === 'folder' && snapshotId ? add({ type: 'source', snapshotId }) : null,
+        schedules: (await this.db.select().from(scheduledRequests).where(eq(scheduledRequests.projectId, project.id))).map(({ name, path, method, secretSetting, intervalMinutes, frequency, weekday, time, timeZone }) => ({ name, path, method, secretSetting, intervalMinutes, frequency, weekday, time, timeZone }))
       });
     }
     return { about: { version: 1, createdAt: new Date(this.now()).toISOString(), projects: described }, items };
@@ -380,6 +381,11 @@ export class BackupsService {
     const to = { slug: project.slug, address: localAppUrl(project.slug, source.localHttps) };
     for (const setting of source.settings) {
       await this.dependencies.environmentService.upsert(project.id, setting.key, rewriteAddresses(setting.value, from, to));
+    }
+
+    // Switched off: a copy must not send mails or bills next to the original.
+    if (source.schedules?.length) {
+      await this.db.insert(scheduledRequests).values(source.schedules.map((schedule) => ({ ...schedule, projectId: project.id, enabled: false })));
     }
 
     const targets: BackupRestoreTarget[] = [];

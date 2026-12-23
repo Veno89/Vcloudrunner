@@ -44,6 +44,10 @@ export interface BackupProject {
   databases: BackupDatabase[];
   files: Array<{ serviceName: string; name: string; item: number }>;
   sourceItem: number | null;
+  schedules?: Array<{
+    name: string; path: string; method: 'GET' | 'POST'; secretSetting: string | null; intervalMinutes: number | null;
+    frequency: 'daily' | 'weekly' | null; weekday: number; time: string | null; timeZone: string;
+  }>;
 }
 
 /** Everything needed to build the projects again. Contains secrets, so it only exists encrypted. */

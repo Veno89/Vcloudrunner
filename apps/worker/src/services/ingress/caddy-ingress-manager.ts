@@ -80,6 +80,7 @@ export class CaddyIngressManager implements IngressManager {
       apiUpstream: env.API_UPSTREAM,
       platformDomain: env.PLATFORM_DOMAIN,
       domainCheckToken: deriveInternalToken(env.ENCRYPTION_KEY, 'domain-check').slice(0, 32),
+      internalToken: deriveInternalToken(env.ENCRYPTION_KEY, 'application-request'),
       httpsPort: env.APPS_PUBLIC_HTTPS_PORT
     });
 

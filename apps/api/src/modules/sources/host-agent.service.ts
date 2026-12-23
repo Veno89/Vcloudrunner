@@ -12,7 +12,7 @@ export interface HostAgentTask {
   /** Set to copy a folder that was chosen before. Empty to let the person choose one. */
   folderId: string | null;
   /** Empty for copying a project folder. */
-  kind?: 'choose-backup-folder' | 'save-backup' | 'open-backup';
+  kind?: 'choose-backup-folder' | 'save-backup' | 'open-backup' | 'notify';
   /** Further details for the helper, one line each. */
   fields?: Record<string, string>;
 }

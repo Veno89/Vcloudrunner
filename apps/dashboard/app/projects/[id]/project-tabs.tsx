@@ -12,6 +12,7 @@ const TABS = [
   { path: '/environment', label: 'Settings' },
   { path: '/storage', label: 'Storage and databases', also: ['/databases'] },
   { path: '/access', label: 'Access', also: ['/domains'] },
+  { path: '/automation', label: 'Automation' },
   { path: '/configuration', label: 'Configuration', also: ['/settings'] }
 ];
 

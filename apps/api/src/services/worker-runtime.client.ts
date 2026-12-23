@@ -22,6 +22,7 @@ export interface WorkerRuntime {
   restart(deploymentId: string): Promise<void>;
   readLogs(deploymentId: string, options: { tail: number; since?: number }): Promise<RuntimeLogLine[]>;
   syncRoutes(): Promise<void>;
+  readGitHead(input: { repositoryUrl: string; branch: string; accessToken?: string }): Promise<string | null>;
   startBackupTask(input: BackupTaskInput): Promise<string>;
   getBackupTask(taskId: string): Promise<BackupTaskState>;
   getStorageUsage(): Promise<StorageUsage>;
@@ -82,6 +83,11 @@ export class WorkerRuntimeClient implements WorkerRuntime {
     const query = new URLSearchParams({ tail: String(options.tail), ...(options.since ? { since: String(options.since) } : {}) });
     const { lines } = await this.request<{ lines: RuntimeLogLine[] }>('GET', `/runtime/deployments/${deploymentId}/logs?${query}`);
     return lines;
+  }
+
+  async readGitHead(input: { repositoryUrl: string; branch: string; accessToken?: string }) {
+    const { commit } = await this.request<{ commit: string | null }>('POST', '/runtime/git-head', 40_000, sealJson(env.ENCRYPTION_KEY, input));
+    return commit;
   }
 
   async startBackupTask(input: BackupTaskInput) {

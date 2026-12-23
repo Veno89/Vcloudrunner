@@ -47,6 +47,7 @@ export interface OverviewProject {
   sourceFolderKnown: boolean;
   visibility: 'local' | 'network' | 'public';
   localHttps: boolean;
+  autoDeploy: { enabled: boolean; checkedAt: Date | null; error: string | null };
   addresses: { local: string | null; network: string[]; public: string[] };
   services: OverviewService[];
   createdAt: Date;
@@ -114,6 +115,7 @@ export class OverviewServiceReader {
           sourceFolderKnown: project.sourceFolderId !== null,
           visibility: project.visibility,
           localHttps: project.localHttps,
+          autoDeploy: { enabled: project.autoDeploy, checkedAt: project.autoDeployCheckedAt, error: project.autoDeployError },
           addresses: {
             local: isWeb ? localAppUrl(project.slug, project.localHttps) : null,
             network: isWeb && project.visibility === 'network' && project.networkPort !== null

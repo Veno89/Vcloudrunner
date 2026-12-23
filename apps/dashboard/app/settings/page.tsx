@@ -2,11 +2,13 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ChevronRight, HardDrive, KeyRound, User } from 'lucide-react';
 
+import { NotificationsForm } from '@/components/notifications-form';
 import { PageHeader } from '@/components/page-header';
 import { PageLayout } from '@/components/page-layout';
 import { Button } from '@/components/ui/button';
 import { fetchGitHubInstallUrl, fetchGitHubInstallations, fetchGitHubStatus } from '@/lib/api/github';
 import { formatBytes } from '@/lib/format';
+import { hostingApi } from '@/lib/hosting-api';
 import { loadOverview } from '@/lib/page-data';
 
 export const dynamic = 'force-dynamic';
@@ -21,13 +23,15 @@ const LINKS = [
 const MENU_ACTIONS: Array<[string, string]> = [
   ['Repair', 'Rebuilds Vcloudrunner and picks free ports. Keeps applications, data and settings.'],
   ['Update', 'Downloads the newest version after saving a safety copy.'],
+  ['Home network and Internet access', 'Opens the doors that applications can use. Each application still has to be opened under Access.'],
   ['Start automatically', 'Brings everything back after you sign in to Windows.'],
   ['Save diagnostic information', 'Collects details for troubleshooting, without passwords.']
 ];
 
 export default async function SettingsPage() {
-  const [{ overview }, github] = await Promise.all([
+  const [{ overview }, notifications, github] = await Promise.all([
     loadOverview('/settings'),
+    hostingApi<{ enabled: boolean }>('GET', '/platform/notifications').catch(() => null),
     (async () => {
       const { configured } = await fetchGitHubStatus();
       return configured ? { installations: await fetchGitHubInstallations(), installUrl: await fetchGitHubInstallUrl() } : null;
@@ -55,6 +59,13 @@ export default async function SettingsPage() {
           <h2 id="github" className="text-base font-semibold">GitHub</h2>
           <p className="text-sm text-muted-foreground">{github.installations.length > 0 ? `Connected: ${github.installations.map((item) => item.accountLogin).join(', ')}.` : 'Connect GitHub to deploy private repositories.'}</p>
           <Button asChild variant="outline" size="sm"><a href={github.installUrl}>{github.installations.length > 0 ? 'Change access' : 'Connect GitHub'}</a></Button>
+        </section>
+      ) : null}
+
+      {notifications ? (
+        <section aria-labelledby="notifications" className="space-y-2.5">
+          <h2 id="notifications" className="text-base font-semibold">Notifications</h2>
+          <NotificationsForm enabled={notifications.enabled} />
         </section>
       ) : null}
 

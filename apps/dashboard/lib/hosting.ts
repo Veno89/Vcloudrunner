@@ -41,6 +41,7 @@ export interface HostedProject {
   sourceFolderKnown: boolean;
   visibility: ProjectVisibility;
   localHttps: boolean;
+  autoDeploy: { enabled: boolean; checkedAt: string | null; error: string | null };
   addresses: { local: string | null; network: string[]; public: string[] };
   services: HostedService[];
   createdAt: string;

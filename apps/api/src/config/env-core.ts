@@ -84,6 +84,7 @@ export const EnvSchema = z.object({
   ALERT_WEBHOOK_URL: z.string().default(''),
   ALERT_WEBHOOK_AUTH_TOKEN: z.string().default(''),
   PLATFORM_DOMAIN: z.string().default('localhost'),
+  APPS_INTERNAL_URL: z.string().url().default('http://caddy:8082'),
   APPS_PUBLIC_PORT: envInteger(z.number().int().min(1).max(65535), 80),
   APPS_PUBLIC_HTTPS_PORT: envInteger(z.number().int().min(1).max(65535), 443),
   APP_NETWORK_PORT_START: envInteger(z.number().int().min(1).max(65535), 8100),

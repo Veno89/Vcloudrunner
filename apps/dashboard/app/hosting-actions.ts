@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import type { DomainCheckResult, ProjectServiceDefinition, ProjectVisibility } from '@vcloudrunner/shared-types';
 
 import { HostingApiError, hostingApi } from '@/lib/hosting-api';
+import type { ScheduledRequestInput } from '@/lib/schedules';
 import type { FolderImport, LaunchRequest } from '@/lib/hosting';
 
 export type ActionResult<T = undefined> = { ok: true; data: T } | { ok: false; code: string; message: string };
@@ -32,6 +33,26 @@ export async function cleanUpStorage() {
 
 export async function removeLeftoverFiles(volume: string) {
   return run(() => hostingApi<undefined>('DELETE', `/platform/leftover-files/${encodeURIComponent(volume)}`));
+}
+
+export async function setAutoDeploy(projectId: string, enabled: boolean) {
+  return run(() => hostingApi<unknown>('PUT', `/projects/${projectId}/auto-deploy`, { enabled }, 45_000));
+}
+
+export async function saveSchedule(projectId: string, id: string | null, input: ScheduledRequestInput) {
+  return run(() => hostingApi<unknown>(id ? 'PUT' : 'POST', `/projects/${projectId}/schedules${id ? `/${id}` : ''}`, input));
+}
+
+export async function removeSchedule(projectId: string, id: string) {
+  return run(() => hostingApi<undefined>('DELETE', `/projects/${projectId}/schedules/${id}`));
+}
+
+export async function runSchedule(projectId: string, id: string) {
+  return run(() => hostingApi<unknown>('POST', `/projects/${projectId}/schedules/${id}/run`, undefined, 310_000));
+}
+
+export async function setNotifications(enabled: boolean) {
+  return run(() => hostingApi<unknown>('PUT', '/platform/notifications', { enabled }));
 }
 
 /** Builds the project again from its Git branch, image, or the stored copy of its folder. */

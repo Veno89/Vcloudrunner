@@ -29,6 +29,9 @@ import { HostAgentService } from '../modules/sources/host-agent.service.js';
 import { ProjectLaunchService } from '../modules/sources/project-launch.service.js';
 import { createHostAgentRoutes, createSourcesRoutes } from '../modules/sources/sources.routes.js';
 import { createBackupHelperRoutes, createBackupsRoutes } from '../modules/backups/backups.routes.js';
+import { createAutomationRoutes } from '../modules/automation/automation.routes.js';
+import { AutomationService } from '../modules/automation/automation.service.js';
+import { NotificationsService } from '../modules/automation/notifications.service.js';
 import { BackupsService } from '../modules/backups/backups.service.js';
 import { createPlatformRoutes } from '../modules/platform/platform.routes.js';
 import { OverviewServiceReader } from '../modules/overview/overview.service.js';
@@ -163,6 +166,9 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
     runtime, agent, projectsService, environmentService, databasesService: projectDatabasesService, deploymentsService, launchService, logger: app.log
   });
 
+  const automation = new AutomationService(dbClient, { deploymentsService, environmentService, runtime, githubTokens: githubAppService, logger: app.log });
+  const notifications = new NotificationsService(dbClient, agent, runtime, app.log);
+
   const corsAllowedOrigins = env.CORS_ALLOWED_ORIGINS
     .split(',')
     .map((item) => item.trim())
@@ -220,10 +226,14 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
       app.log.warn({ error }, 'interrupted backups could not be closed');
     });
     backups.start();
+    automation.start();
+    notifications.start();
   });
 
   app.addHook('onClose', async () => {
     backups.stop();
+    automation.stop();
+    notifications.stop();
     alertMonitor.stop();
     projectDomainDiagnosticsRefresh.stop();
     await Promise.allSettled([deploymentQueue.close(), redisClient.quit()]);
@@ -304,7 +314,8 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
     routeApp.register(createLogsRoutes(logsService, projectsService), { prefix: '/v1' });
     routeApp.register(createGitHubRoutes(githubAppService), { prefix: '/v1' });
     routeApp.register(createSourcesRoutes({ folderImports, launchService, agent, projectsService, overview }), { prefix: '/v1' });
-    routeApp.register(createPlatformRoutes({ db: dbClient, runtime, projectsService }), { prefix: '/v1' });
+    routeApp.register(createPlatformRoutes({ db: dbClient, runtime, projectsService, notifications }), { prefix: '/v1' });
+    routeApp.register(createAutomationRoutes({ automation, projectsService }), { prefix: '/v1' });
     routeApp.register(createBackupsRoutes({ db: dbClient, backups }), { prefix: '/v1' });
     routeApp.register(createHostAgentRoutes({ agent, folderImports }), { prefix: '/agent/v1' });
     routeApp.register(createBackupHelperRoutes({ agent, backups }), { prefix: '/agent/v1' });
