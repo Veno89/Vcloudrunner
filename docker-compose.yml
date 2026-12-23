@@ -61,6 +61,7 @@ services:
       HOST_AGENT_TOKEN: ${HOST_AGENT_TOKEN:-}
       WORKER_INTERNAL_URL: http://worker:4100
       SNAPSHOT_DIR: /data/snapshots
+      BACKUP_DIR: /data/backups
       PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-localhost}
       APPS_PUBLIC_PORT: ${VCR_APPS_PORT:-80}
       APPS_PUBLIC_HTTPS_PORT: ${VCR_APPS_HTTPS_PORT:-443}
@@ -79,6 +80,7 @@ services:
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
     volumes:
       - snapshots:/data/snapshots
+      - backups:/data/backups
     depends_on:
       postgres:
         condition: service_healthy
@@ -113,6 +115,7 @@ services:
       WORK_DIR: /data/builds
       SNAPSHOT_DIR: /data/snapshots
       TLS_DIR: /data/tls
+      BACKUP_DIR: /data/backups
       DEPLOYMENT_LOG_ARCHIVE_DIR: /data/log-archives
       PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-localhost}
       APPS_PUBLIC_PORT: ${VCR_APPS_PORT:-80}
@@ -124,6 +127,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - builds:/data/builds
       - snapshots:/data/snapshots
+      - backups:/data/backups
       - log_archives:/data/log-archives
       - database_tls:/data/tls
       - caddy_admin:/run/caddy-admin
@@ -257,6 +261,7 @@ volumes:
   redis_data:
   snapshots:
   builds:
+  backups:
   log_archives:
   database_tls:
   caddy_admin:

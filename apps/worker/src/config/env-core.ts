@@ -79,6 +79,7 @@ export const WorkerEnvSchema = z.object({
   PLATFORM_COMPOSE_PROJECT: z.string().min(1).default('vcloudrunner'),
   TLS_DIR: z.string().default('.tmp/tls'),
   SNAPSHOT_DIR: z.string().default('.tmp/snapshots'),
+  BACKUP_DIR: z.string().default('.tmp/backups'),
   DOCKER_DATA_PROBE_PATH: z.string().default(''),
   DEPLOYMENT_RUNTIME_EXECUTOR: z.enum(['docker']).default('docker'),
   WORK_DIR: z.string().default('.tmp/deployments'),

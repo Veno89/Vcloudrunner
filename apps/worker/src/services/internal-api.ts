@@ -4,12 +4,15 @@ import { deriveInternalToken, tokensMatch } from '@vcloudrunner/shared-types/sea
 
 import { env } from '../config/env.js';
 import { RuntimeControlError, type RuntimeControl } from './runtime-control.js';
+import type { StorageMaintenance } from './storage-maintenance.js';
 
 const DEPLOYMENT_PATH = /^\/runtime\/deployments\/([0-9a-f-]{36})\/(start|stop|restart|logs)$/;
+const VOLUME_PATH = /^\/runtime\/leftover-files\/(vcloudrunner-data-[a-z0-9-]{1,120})$/;
 const PROJECT_PATH = /^\/runtime\/projects\/([0-9a-f-]{36})$/;
 
 export interface InternalApiDependencies {
   control: Pick<RuntimeControl, 'start' | 'stop' | 'restart' | 'logs' | 'getOverview'>;
+  storage: Pick<StorageMaintenance, 'usage' | 'cleanUp' | 'removeLeftoverFiles'>;
   syncRoutes(): Promise<void>;
   /** Removes everything a deleted project left behind in Docker. */
   removeProject(projectId: string, options: { deleteData: boolean }): Promise<void>;
@@ -45,6 +48,21 @@ export function createInternalApi(dependencies: InternalApiDependencies): Server
     }
     if (route === 'POST /runtime/routes/sync') {
       await dependencies.syncRoutes();
+      send(response, 200, { ok: true });
+      return;
+    }
+
+    if (route === 'GET /runtime/storage') {
+      send(response, 200, await dependencies.storage.usage());
+      return;
+    }
+    if (route === 'POST /runtime/storage/cleanup') {
+      send(response, 200, await dependencies.storage.cleanUp());
+      return;
+    }
+    const volume = VOLUME_PATH.exec(url.pathname);
+    if (volume && request.method === 'DELETE') {
+      await dependencies.storage.removeLeftoverFiles(volume[1]!);
       send(response, 200, { ok: true });
       return;
     }

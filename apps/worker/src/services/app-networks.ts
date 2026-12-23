@@ -6,6 +6,7 @@ import type { ContainerRuntimeManager } from './runtime/container-runtime-manage
 
 const SUBNET_PREFIX = '10.213';
 const SUBNET_ATTEMPTS = 8;
+const NETWORK_PREFIX = 'vcloudrunner-project-';
 
 /** Name under which hosted applications reach the application database server. */
 export const APP_DATABASE_HOST = 'vcloudrunner-database';
@@ -16,7 +17,7 @@ export const APP_DATABASE_HOST = 'vcloudrunner-database';
  * attaching the proxy to a new project interrupts every address for a few seconds.
  */
 export function projectNetworkName(projectId: string) {
-  return `vcloudrunner-project-${projectId.slice(0, 13)}`;
+  return `${NETWORK_PREFIX}${projectId.slice(0, 13)}`;
 }
 
 /**
@@ -24,7 +25,11 @@ export function projectNetworkName(projectId: string) {
  * platform. Only the proxy and the application database server are attached to it.
  */
 export class AppNetworks {
-  constructor(private readonly runtime: ContainerRuntimeManager) {}
+  constructor(
+    private readonly runtime: ContainerRuntimeManager,
+    /** Databases created by early versions still live on the platform's own server. */
+    private readonly usesPlatformDatabase: (projectId: string) => Promise<boolean> = async () => false
+  ) {}
 
   private platformContainer(service: string) {
     return this.runtime.findContainerByLabels({
@@ -52,18 +57,29 @@ export class AppNetworks {
       network = networks.find((item) => item.name === name);
     }
 
-    for (const [service, aliases] of [['caddy', []], ['apps-postgres', [APP_DATABASE_HOST]]] as const) {
+    const members: Array<[service: string, aliases: string[]]> = [['caddy', []], ['apps-postgres', [APP_DATABASE_HOST]]];
+    if (await this.usesPlatformDatabase(projectId)) {
+      members.push(['postgres', ['postgres']]);
+    }
+    for (const [service, aliases] of members) {
       const containerId = await this.platformContainer(service);
       if (containerId && !network?.containerIds.includes(containerId)) {
-        await this.runtime.connectToNetwork(name, containerId, [...aliases]);
+        await this.runtime.connectToNetwork(name, containerId, aliases);
       }
     }
 
     return name;
   }
 
-  async remove(projectId: string): Promise<void> {
-    const name = projectNetworkName(projectId);
+  remove(projectId: string): Promise<void> {
+    return this.removeByName(projectNetworkName(projectId));
+  }
+
+  async listProjectNetworks(): Promise<string[]> {
+    return (await this.runtime.listNetworks()).map((network) => network.name).filter((name) => name.startsWith(NETWORK_PREFIX));
+  }
+
+  async removeByName(name: string): Promise<void> {
     const network = (await this.runtime.listNetworks()).find((item) => item.name === name);
     if (!network) {
       return;

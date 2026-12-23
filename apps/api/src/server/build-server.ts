@@ -28,6 +28,7 @@ import { FolderImportsService } from '../modules/sources/folder-imports.service.
 import { HostAgentService } from '../modules/sources/host-agent.service.js';
 import { ProjectLaunchService } from '../modules/sources/project-launch.service.js';
 import { createHostAgentRoutes, createSourcesRoutes } from '../modules/sources/sources.routes.js';
+import { createPlatformRoutes } from '../modules/platform/platform.routes.js';
 import { OverviewServiceReader } from '../modules/overview/overview.service.js';
 import { WorkerRuntimeClient } from '../services/worker-runtime.client.js';
 import { errorHandlerPlugin } from '../plugins/error-handler.js';
@@ -129,15 +130,16 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
   });
 
   const runtime = new WorkerRuntimeClient();
+  const agent = new HostAgentService();
   const deploymentsService = new DeploymentsService(dbClient, deploymentQueueClient, {
     runtime,
     projectDatabasesService,
-    githubTokenProvider: githubAppService
+    githubTokenProvider: githubAppService,
+    getFreeDiskBytes: () => agent.getHostMetrics()?.diskFreeBytes ?? null
   });
   const environmentService = new EnvironmentService(dbClient);
   const logsService = new LogsService(dbClient);
   const authService = new AuthService(dbClient);
-  const agent = new HostAgentService();
   const folderImports = new FolderImportsService(dbClient, agent, {
     logger: app.log,
     deploySnapshot: async ({ projectId, snapshotId, noCache }) => {
@@ -291,6 +293,7 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
     routeApp.register(createLogsRoutes(logsService, projectsService), { prefix: '/v1' });
     routeApp.register(createGitHubRoutes(githubAppService), { prefix: '/v1' });
     routeApp.register(createSourcesRoutes({ folderImports, launchService, agent, projectsService, overview }), { prefix: '/v1' });
+    routeApp.register(createPlatformRoutes({ db: dbClient, runtime, projectsService }), { prefix: '/v1' });
     routeApp.register(createHostAgentRoutes({ agent, folderImports }), { prefix: '/agent/v1' });
   });
 

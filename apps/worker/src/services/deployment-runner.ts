@@ -8,6 +8,7 @@ import {
 import { env } from '../config/env.js';
 import { logger } from '../logger/logger.js';
 import { DeploymentFailure } from '../workers/deployment-errors.js';
+import { readFreeDiskBytes } from './disk-space.js';
 import type { AppNetworks } from './app-networks.js';
 import { DATABASE_CA_PATH, type DatabaseTls } from './database-tls.js';
 import { ReadinessError, type ReadinessProbe } from './readiness-probe.js';
@@ -20,6 +21,7 @@ import type {
 } from './runtime/runtime-executor.js';
 
 const GRACEFUL_STOP_SECONDS = 30;
+const MIN_FREE_DISK_BYTES = 2 * 1024 ** 3;
 const RELEASE_COMMAND_TIMEOUT_MS = 10 * 60_000;
 /** Docker resolves container names as DNS labels, which are limited to 63 characters. */
 const MAX_SLUG_LENGTH = 32;
@@ -40,7 +42,8 @@ export class DeploymentRunner implements RuntimeExecutor {
     private readonly runtime: ContainerRuntimeManager,
     private readonly networks: AppNetworks,
     private readonly readiness: Pick<ReadinessProbe, 'waitUntilReady'>,
-    private readonly databaseTls: Pick<DatabaseTls, 'getAuthorityCertificate'>
+    private readonly databaseTls: Pick<DatabaseTls, 'getAuthorityCertificate'>,
+    private readonly freeDiskBytes: () => Promise<number | null> = readFreeDiskBytes
   ) {}
 
   async run(
@@ -54,6 +57,7 @@ export class DeploymentRunner implements RuntimeExecutor {
     await this.removeLeftovers(job, serviceName);
 
     hooks.onStage('preparing');
+    await this.assertDiskSpace(job);
     const image = await this.imageBuilder.prepareImage(job, secrets, hooks);
     let containerId: string | null = null;
 
@@ -113,6 +117,14 @@ export class DeploymentRunner implements RuntimeExecutor {
     }
   }
 
+  /** A full disk can damage databases, so a build is refused before it comes to that. */
+  private async assertDiskSpace(job: DeploymentJobPayload) {
+    const free = job.source.type === 'built-image' ? null : await this.freeDiskBytes();
+    if (free !== null && free < MIN_FREE_DISK_BYTES) {
+      throw new DeploymentFailure('DEPLOYMENT_DISK_FULL', `Only ${Math.round(free / 1024 ** 2)} MB of disk space are left. A deployment needs at least 2 GB.`, false);
+    }
+  }
+
   /** Two versions must never write to the same files, so storage means the old one stops first. */
   private replacesInPlace(job: DeploymentJobPayload) {
     return (job.volumes?.length ?? 0) > 0;
@@ -138,7 +150,7 @@ export class DeploymentRunner implements RuntimeExecutor {
     }));
 
     for (const volume of volumes) {
-      await this.runtime.createVolume(volume.volumeName, { ...ownerLabels, [DOCKER_LABELS.role]: 'app-data' });
+      await this.runtime.createVolume(volume.volumeName, { ...ownerLabels, [DOCKER_LABELS.role]: 'app-data', [DOCKER_LABELS.projectName]: job.projectName ?? job.projectSlug });
     }
 
     if (this.replacesInPlace(job)) {

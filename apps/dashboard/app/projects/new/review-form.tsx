@@ -11,6 +11,7 @@ import { Notice } from '@/components/notice';
 import { BuildFields, ResourceFields, StorageFields, TextField, type EditableService } from '@/components/service-fields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { checkCapacity, type CapacitySource } from '@/lib/capacity';
 import { formatBytes } from '@/lib/format';
 import type { FolderImport } from '@/lib/hosting';
 import {
@@ -36,14 +37,14 @@ const CHOICE_LABELS: Record<SettingChoice, string> = {
 
 interface ReviewFormProps {
   source: FolderImport;
-  dockerMemoryBytes: number | null;
+  capacity: CapacitySource;
   onBack: () => void;
 }
 
-export function ReviewForm({ source, dockerMemoryBytes, onBack }: ReviewFormProps) {
+export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
   const router = useRouter();
   const analysis = source.analysis!;
-  const presets = useMemo(() => resourcePresets(dockerMemoryBytes), [dockerMemoryBytes]);
+  const presets = useMemo(() => resourcePresets(capacity.system?.docker.memoryBytes ?? null), [capacity]);
   const [name, setName] = useState(analysis.suggestedName);
   const [selected, setSelected] = useState<string[]>(analysis.recommended);
   const [services, setServices] = useState<Record<string, EditableService>>(() => Object.fromEntries(analysis.candidates.map((candidate) => {
@@ -57,6 +58,7 @@ export function ReviewForm({ source, dockerMemoryBytes, onBack }: ReviewFormProp
   const [pending, startTransition] = useTransition();
 
   const chosen = analysis.candidates.filter((candidate) => selected.includes(candidate.id));
+  const warnings = checkCapacity(capacity, chosen.map((candidate) => services[candidate.id]!.memoryMb));
   const needsDatabase = analysis.database !== null && chosen.some((candidate) => candidate.build.kind !== 'static');
   const databaseOn = needsDatabase && createDatabase;
   const relevantSettings = chosen.every((candidate) => candidate.build.kind === 'static') ? settings.filter((setting) => setting.buildTime) : settings;
@@ -216,6 +218,11 @@ export function ReviewForm({ source, dockerMemoryBytes, onBack }: ReviewFormProp
         </section>
       ) : null}
 
+      {warnings.length > 0 ? (
+        <section aria-label="Room on this computer" className="space-y-2">
+          {warnings.map((warning) => <Notice key={warning.id} level={warning.level} title={warning.title}>{warning.detail}</Notice>)}
+        </section>
+      ) : null}
       {analysis.notices.length > 0 ? (
         <section aria-label="Good to know" className="space-y-2">
           {analysis.notices.map((notice) => <Notice key={notice.code} level={notice.level} title={notice.title}>{notice.detail}</Notice>)}

@@ -298,6 +298,38 @@ export class DeploymentStateRepository {
     return result.rows.map((row) => String(row.id));
   }
 
+  private async listColumn(query: string, params: unknown[] = []) {
+    const result = await this.pool.query(query, params);
+    return result.rows.map((row) => String(row.value));
+  }
+
+  listProjectIds() {
+    return this.listColumn('select id as value from projects');
+  }
+
+  listStoredImages() {
+    return this.listColumn('select distinct image_tag as value from deployments where image_tag is not null');
+  }
+
+  listSnapshotIds() {
+    return this.listColumn('select id as value from source_snapshots');
+  }
+
+  async usesPlatformDatabase(projectId: string) {
+    return (await this.listColumn(`select id as value from project_databases where project_id = $1 and connection_host = 'postgres' limit 1`, [projectId])).length > 0;
+  }
+
+  async addResourceSamples(samples: Array<{ projectId: string; cpuPercent: number | null; memoryBytes: number }>, keepDays: number) {
+    await this.pool.query(
+      `insert into resource_samples (project_id, cpu_percent, memory_bytes)
+       select sample.project_id, sample.cpu_percent, sample.memory_bytes
+       from unnest($1::uuid[], $2::real[], $3::bigint[]) as sample(project_id, cpu_percent, memory_bytes)
+       join projects on projects.id = sample.project_id`,
+      [samples.map((sample) => sample.projectId), samples.map((sample) => sample.cpuPercent), samples.map((sample) => Math.round(sample.memoryBytes))]
+    );
+    await this.pool.query(`delete from resource_samples where sampled_at < now() - ($1::int * interval '1 day')`, [keepDays]);
+  }
+
   async listBusyServices() {
     const result = await this.pool.query(
       `select distinct project_id, service_name from deployments where status = 'building'`

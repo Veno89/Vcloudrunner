@@ -71,6 +71,9 @@ function Initialize-VcrConfig {
         if ($previous.Contains('ENCRYPTION_KEY')) {
             Write-VcrStep 'Taking over the settings of the existing installation (.env)'
             $config = $previous
+            # Earlier versions used test domains that need internet access. Applications now get
+            # addresses such as http://name.localhost, which always work on this computer.
+            if ($config.Contains('PLATFORM_DOMAIN')) { $config.Remove('PLATFORM_DOMAIN') }
         }
         elseif (Test-VcrVolumeExists "$($script:VcrComposeProject)_postgres_data") {
             # New secrets would lock the existing data away for good.

@@ -40,7 +40,7 @@ COPY --from=production-packages /workspace/apps/api/node_modules ./apps/api/node
 COPY --from=build-api /workspace/apps/api/package.json ./apps/api/
 COPY --from=build-api /workspace/apps/api/dist ./apps/api/dist
 COPY apps/api/drizzle ./apps/api/drizzle
-RUN mkdir -p /data/snapshots && chown node:node /data/snapshots
+RUN mkdir -p /data/snapshots /data/backups && chown node:node /data/snapshots /data/backups
 USER node
 EXPOSE 4000
 CMD ["node", "apps/api/dist/index.js"]

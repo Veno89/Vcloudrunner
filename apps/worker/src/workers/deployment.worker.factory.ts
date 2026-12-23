@@ -35,6 +35,9 @@ export function createDeploymentWorker(options: CreateDeploymentWorkerOptions = 
 
   return new WorkerClass(QUEUE_NAMES.deployment, processor, {
     connection: connection ?? createRedisConnection(),
-    concurrency
+    concurrency,
+    // How soon a deployment continues after the computer or this process stopped in the middle.
+    stalledInterval: 10_000,
+    maxStalledCount: 3
   });
 }

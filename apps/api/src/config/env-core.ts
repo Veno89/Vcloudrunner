@@ -91,6 +91,7 @@ export const EnvSchema = z.object({
   WORKER_INTERNAL_URL: z.string().url().default('http://localhost:4100'),
   HOST_AGENT_TOKEN: z.string().default(''),
   SNAPSHOT_DIR: z.string().default('.tmp/snapshots'),
+  BACKUP_DIR: z.string().default('.tmp/backups'),
   ALLOW_REGISTRATION: envBoolean(false),
   PROJECT_DOMAIN_DIAGNOSTICS_REFRESH_INTERVAL_MS: envInteger(z.number().int().min(1000), 300000),
   PROJECT_DOMAIN_DIAGNOSTICS_STALE_MS: envInteger(z.number().int().min(1000), 1800000),

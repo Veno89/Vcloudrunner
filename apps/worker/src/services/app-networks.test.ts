@@ -18,7 +18,7 @@ function createHarness(options: { existing?: Array<{ name: string; subnets: stri
     },
     findContainerByLabels: async (labels: Record<string, string>) => labels['com.docker.compose.service']!,
     connectToNetwork: async (network: string, container: string, aliases: string[]) => { calls.push(`connect ${container} ${aliases.join()}`.trim()); }
-  } as never);
+  } as never, async (projectId: string) => projectId === 'legacy');
   return { service, calls };
 }
 
@@ -40,4 +40,10 @@ test('a complete network is left alone', async () => {
   const { service, calls } = createHarness({ existing: [{ name, subnets: [], containerIds: ['caddy', 'apps-postgres'] }] });
   await service.ensure('p1');
   assert.deepEqual(calls, []);
+});
+
+test('only a project with a database of an early version reaches the platform database server', async () => {
+  const { service, calls } = createHarness({ existing: [{ name: projectNetworkName('legacy'), subnets: [], containerIds: ['caddy', 'apps-postgres'] }] });
+  await service.ensure('legacy');
+  assert.deepEqual(calls, ['connect postgres postgres']);
 });

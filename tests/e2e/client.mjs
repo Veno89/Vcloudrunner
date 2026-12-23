@@ -28,7 +28,7 @@ export function request(port, host, path = '/', options = {}) {
 
 export class Platform {
   constructor({ dashboardPort, appsPort, helperToken }) {
-    Object.assign(this, { dashboardPort, appsPort, helperToken, token: null, userId: null, folders: new Map() });
+    Object.assign(this, { dashboardPort, appsPort, helperToken, token: null, userId: null, imports: Promise.resolve() });
   }
 
   async api(method, path, body) {
@@ -55,8 +55,15 @@ export class Platform {
     return request(this.dashboardPort, 'localhost', `/agent/v1${path}`, { method, body, headers: { authorization: `Bearer ${this.helperToken}`, 'content-type': type, ...extra } });
   }
 
+  /** One at a time, because there is only one folder helper on a computer. */
+  importFolder(...input) {
+    const result = this.imports.then(() => this.deliverFolder(...input));
+    this.imports = result.catch(() => undefined);
+    return result;
+  }
+
   /** Imports a folder: asks for it like the dashboard, and delivers it like the folder helper. */
-  async importFolder(folder, input = {}, entries = null) {
+  async deliverFolder(folder, input = {}, entries = null) {
     // The first call makes the helper known to the platform, and its answer is the task itself.
     const waiting = this.helper('POST', '/poll', '{}');
     await sleep(150);

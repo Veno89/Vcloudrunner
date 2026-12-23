@@ -192,6 +192,7 @@ export interface DeploymentJobPayload {
   deploymentId: string;
   projectId: string;
   projectSlug: string;
+  projectName?: string;
   correlationId?: string;
   source: DeploymentSource;
   serviceName?: string;

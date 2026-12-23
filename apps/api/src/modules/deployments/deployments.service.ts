@@ -21,6 +21,7 @@ import {
   DeploymentQueueUnavailableError,
   DeploymentRollbackNotAllowedError,
   InvalidProjectServiceError,
+  NotEnoughDiskSpaceError,
   ProjectNotFoundError,
   ProjectSourceMissingError
 } from '../../server/domain-errors.js';
@@ -73,6 +74,8 @@ function isSingleActiveDeploymentUniqueViolation(error: unknown) {
   });
 }
 
+const MIN_FREE_DISK_BYTES = 2 * 1024 ** 3;
+
 function createDefaultProjectDomainHost(projectSlug: string) {
   return `${projectSlug}.${env.PLATFORM_DOMAIN}`;
 }
@@ -110,6 +113,8 @@ interface DeploymentsServiceDependencies {
   cryptoService?: CryptoService;
   projectDatabasesService?: Pick<ProjectDatabasesService, 'listInjectedEnvironmentForProjectService'>;
   githubTokenProvider?: { getInstallationForProject(installationId: number | null): Promise<string | null> };
+  /** Free space on the disk of this computer, which containers cannot see. Null when unknown. */
+  getFreeDiskBytes?: () => number | null;
 }
 
 export class DeploymentsService {
@@ -120,6 +125,7 @@ export class DeploymentsService {
   private readonly cryptoService: CryptoService;
   private readonly projectDatabasesService: Pick<ProjectDatabasesService, 'listInjectedEnvironmentForProjectService'>;
   private readonly runtime: WorkerRuntime;
+  private readonly getFreeDiskBytes: () => number | null;
   private readonly githubTokenProvider: { getInstallationForProject(installationId: number | null): Promise<string | null> };
 
   constructor(
@@ -136,12 +142,17 @@ export class DeploymentsService {
       listInjectedEnvironmentForProjectService: async () => ({})
     };
     this.runtime = dependencies.runtime ?? new WorkerRuntimeClient();
+    this.getFreeDiskBytes = dependencies.getFreeDiskBytes ?? (() => null);
     this.githubTokenProvider = dependencies.githubTokenProvider ?? {
       getInstallationForProject: async () => null
     };
   }
 
   async createDeployment(input: CreateDeploymentRequest) {
+    const freeDiskBytes = input.builtImage ? null : this.getFreeDiskBytes();
+    if (freeDiskBytes !== null && freeDiskBytes < MIN_FREE_DISK_BYTES) {
+      throw new NotEnoughDiskSpaceError(freeDiskBytes);
+    }
     const project = await this.projectsRepository.findById(input.projectId);
     if (!project) {
       throw new ProjectNotFoundError();
@@ -241,6 +252,7 @@ export class DeploymentsService {
         deploymentId: deployment.id,
         projectId: project.id,
         projectSlug: project.slug,
+        projectName: project.name,
         correlationId: input.correlationId,
         source,
         serviceName: selectedService.name,

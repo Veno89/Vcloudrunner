@@ -117,6 +117,29 @@ export interface RuntimeOverview {
   apps: RuntimeAppState[];
 }
 
+/** What uses the disk. Everything except the build cache belongs to this platform. */
+export interface StorageUsage {
+  /** Stored versions of applications, without what they share with each other. */
+  versions: { count: number; bytes: number };
+  /** The part of `versions` that nothing refers to any more. */
+  leftovers: { count: number; bytes: number };
+  platformBytes: number;
+  databaseBytes: number;
+  sourceCopyBytes: number;
+  backupBytes: number;
+  buildCacheBytes: number;
+  files: Array<{
+    volume: string;
+    projectId: string;
+    projectName: string | null;
+    service: string;
+    bytes: number;
+    createdAt: string | null;
+    /** False for files that were kept when their project was deleted. */
+    projectExists: boolean;
+  }>;
+}
+
 /** Resource use of the computer itself, reported by the folder helper. */
 export interface HostMetrics {
   computerName: string;
@@ -133,6 +156,7 @@ export const DOCKER_LABELS = {
   managed: 'vcloudrunner.managed',
   role: 'vcloudrunner.role',
   projectId: 'vcloudrunner.project-id',
+  projectName: 'vcloudrunner.project-name',
   service: 'vcloudrunner.service',
   deploymentId: 'vcloudrunner.deployment-id'
 } as const;

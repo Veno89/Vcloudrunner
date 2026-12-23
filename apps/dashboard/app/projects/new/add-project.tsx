@@ -5,9 +5,12 @@ import { useRouter } from 'next/navigation';
 import { Box, FolderOpen, GitBranch, Loader2 } from 'lucide-react';
 
 import { launchProject } from '@/app/hosting-actions';
+import { GitHubRepoPicker } from '@/components/github-repo-picker';
 import { Notice } from '@/components/notice';
 import { TextField } from '@/components/service-fields';
 import { Button } from '@/components/ui/button';
+import type { GitHubInstallation } from '@/lib/api/github';
+import type { CapacitySource } from '@/lib/capacity';
 import type { FolderImport, LaunchRequest } from '@/lib/hosting';
 import { describeImport, useFolderImport } from '@/lib/use-folder-import';
 import { cn } from '@/lib/utils';
@@ -21,13 +24,18 @@ const SOURCES: Array<{ id: Source; label: string; description: string; icon: typ
   { id: 'image', label: 'Docker image', description: 'A program somebody already packaged.', icon: Box }
 ];
 
-export function AddProject({ folderHelperConnected, dockerMemoryBytes }: { folderHelperConnected: boolean; dockerMemoryBytes: number | null }) {
+export interface GitHubConnection {
+  installations: GitHubInstallation[];
+  installUrl: string | null;
+}
+
+export function AddProject({ folderHelperConnected, capacity, github }: { folderHelperConnected: boolean; capacity: CapacitySource; github: GitHubConnection | null }) {
   const [source, setSource] = useState<Source>('folder');
   const [review, setReview] = useState<FolderImport | null>(null);
   const folder = useFolderImport(setReview);
 
   if (review) {
-    return <ReviewForm key={review.id} source={review} dockerMemoryBytes={dockerMemoryBytes} onBack={() => setReview(null)} />;
+    return <ReviewForm key={review.id} source={review} capacity={capacity} onBack={() => setReview(null)} />;
   }
 
   return (
@@ -61,7 +69,7 @@ export function AddProject({ folderHelperConnected, dockerMemoryBytes }: { folde
             </div>
           )}
         </section>
-      ) : source === 'git' ? <GitForm /> : <ImageForm />}
+      ) : source === 'git' ? <GitForm github={github} /> : <ImageForm />}
     </div>
   );
 }
@@ -93,12 +101,13 @@ function SubmitRow({ pending, error }: { pending: boolean; error: string | null 
   );
 }
 
-function GitForm() {
+function GitForm({ github }: { github: GitHubConnection | null }) {
   const { launch, error, pending } = useLaunch();
   const [url, setUrl] = useState('');
   const [branch, setBranch] = useState('main');
   const [name, setName] = useState('');
   const [folder, setFolder] = useState('');
+  const [repository, setRepository] = useState<{ fullName: string; installationId: number } | null>(null);
   const suggestedName = url.split('/').filter(Boolean).at(-1)?.replace(/\.git$/, '') ?? '';
 
   return (
@@ -108,13 +117,23 @@ function GitForm() {
         event.preventDefault();
         launch({
           name: name.trim() || suggestedName || 'My project',
-          source: { type: 'git', repositoryUrl: url.trim(), branch: branch.trim() || 'main' },
+          source: { type: 'git', repositoryUrl: url.trim(), branch: branch.trim() || 'main', ...(repository ? { githubInstallationId: repository.installationId } : {}) },
           services: [{ name: 'app', kind: 'web', exposure: 'public', sourceRoot: folder.trim().replace(/^\/+|\/+$/g, '') || '.' }],
           settings: [], databases: []
         });
       }}
     >
-      <TextField label="Address of the repository" type="url" value={url} onChange={setUrl} placeholder="https://github.com/name/project" required hint="For private repositories, connect GitHub under Settings first." />
+      {github ? (
+        <fieldset>
+          <legend className="field-label">Your repositories on GitHub</legend>
+          <GitHubRepoPicker
+            installations={github.installations} installUrl={github.installUrl} selected={repository}
+            onClear={() => { setRepository(null); setUrl(''); }}
+            onSelect={(repo, installationId) => { setRepository({ fullName: repo.fullName, installationId }); setUrl(repo.cloneUrl); setBranch(repo.defaultBranch); }}
+          />
+        </fieldset>
+      ) : null}
+      {repository ? null : <TextField label={github ? 'Or the address of a repository' : 'Address of the repository'} type="url" value={url} onChange={setUrl} placeholder="https://github.com/name/project" required hint="Public repositories work without an account." />}
       <div className="grid gap-4 sm:grid-cols-2">
         <TextField label="Branch" value={branch} onChange={setBranch} />
         <TextField label="Name" value={name} onChange={setName} placeholder={suggestedName || 'My project'} />

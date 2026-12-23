@@ -1,4 +1,4 @@
-import type { RuntimeOverview } from '@vcloudrunner/shared-types';
+import type { RuntimeOverview, StorageUsage } from '@vcloudrunner/shared-types';
 import { deriveInternalToken } from '@vcloudrunner/shared-types/sealed';
 
 import { env } from '../config/env.js';
@@ -7,6 +7,8 @@ import { RuntimeActionRejectedError, RuntimeUnavailableError } from '../server/d
 const DEFAULT_TIMEOUT_MS = 15_000;
 /** Starting waits for the application to answer, and stopping for it to finish its work. */
 const ACTION_TIMEOUT_MS = 180_000;
+/** Docker measures every volume, which takes a while when there are many files. */
+const STORAGE_TIMEOUT_MS = 55_000;
 
 export interface RuntimeLogLine {
   timestamp: string;
@@ -20,6 +22,9 @@ export interface WorkerRuntime {
   restart(deploymentId: string): Promise<void>;
   readLogs(deploymentId: string, options: { tail: number; since?: number }): Promise<RuntimeLogLine[]>;
   syncRoutes(): Promise<void>;
+  getStorageUsage(): Promise<StorageUsage>;
+  cleanUpStorage(): Promise<{ versions: number; networks: number; copies: number }>;
+  removeLeftoverFiles(volumeName: string): Promise<void>;
   removeProject(projectId: string, options: { deleteData: boolean }): Promise<void>;
 }
 
@@ -74,6 +79,18 @@ export class WorkerRuntimeClient implements WorkerRuntime {
     const query = new URLSearchParams({ tail: String(options.tail), ...(options.since ? { since: String(options.since) } : {}) });
     const { lines } = await this.request<{ lines: RuntimeLogLine[] }>('GET', `/runtime/deployments/${deploymentId}/logs?${query}`);
     return lines;
+  }
+
+  getStorageUsage() {
+    return this.request<StorageUsage>('GET', '/runtime/storage', STORAGE_TIMEOUT_MS);
+  }
+
+  cleanUpStorage() {
+    return this.request<{ versions: number; networks: number; copies: number }>('POST', '/runtime/storage/cleanup', STORAGE_TIMEOUT_MS);
+  }
+
+  async removeLeftoverFiles(volumeName: string) {
+    await this.request('DELETE', `/runtime/leftover-files/${volumeName}`);
   }
 
   async syncRoutes() {

@@ -4,10 +4,13 @@ import { FolderOpen, GitBranch, Package } from 'lucide-react';
 import { CopyButton } from '@/components/copy-button';
 import { DeploymentProgress } from '@/components/deployment-progress';
 import { FailurePanel } from '@/components/failure-panel';
+import { ResourceHistory } from '@/components/resource-history';
 import { StatusIndicator } from '@/components/status-indicator';
 import { getServiceStatus, hasFailedUpdate, isInProgress } from '@/lib/app-state';
 import { formatAgo, formatBytes, formatPercent } from '@/lib/format';
 import type { HostedProject, HostedService } from '@/lib/hosting';
+import { hostingApi } from '@/lib/hosting-api';
+import type { ResourceSample } from '@/lib/resource-series';
 import { fetchLatestDeploymentLogs } from '@/lib/logs-data';
 import { loadProject } from '@/lib/project-data';
 
@@ -30,6 +33,7 @@ export default async function ProjectOverviewPage({ params }: { params: { id: st
     .filter((service) => service.latest?.status === 'failed' && (!service.current || hasFailedUpdate(service)))
     .map(async (service) => ({ service, output: await lastOutput(project.id, service.latest!.id) })));
   const inProgress = project.services.filter(isInProgress);
+  const history = await hostingApi<ResourceSample[]>('GET', `/projects/${project.id}/resource-history?hours=24`).catch(() => null);
 
   return (
     <div className="space-y-7">
@@ -56,6 +60,13 @@ export default async function ProjectOverviewPage({ params }: { params: { id: st
           {project.services.map((service) => <ServiceRow key={service.name} service={service} single={project.services.length === 1} />)}
         </ul>
       </section>
+
+      {history && project.services.some((service) => service.current) ? (
+        <section aria-labelledby="usage" className="space-y-2.5">
+          <h2 id="usage" className="text-sm font-semibold">Last 24 hours</h2>
+          <ResourceHistory samples={history} />
+        </section>
+      ) : null}
 
       <div className="grid gap-7 md:grid-cols-2">
         <Addresses project={project} />

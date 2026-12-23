@@ -7,6 +7,8 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
+  real,
   text,
   timestamp,
   uniqueIndex,
@@ -246,6 +248,15 @@ export const sourceSnapshots = pgTable('source_snapshots', {
 }, (table) => ({
   sourceSnapshotsProjectIdIdx: index('source_snapshots_project_id_idx').on(table.projectId),
   sourceSnapshotsUserIdIdx: index('source_snapshots_user_id_idx').on(table.userId)
+}));
+
+export const resourceSamples = pgTable('resource_samples', {
+  projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  sampledAt: timestamp('sampled_at', { withTimezone: true }).defaultNow().notNull(),
+  cpuPercent: real('cpu_percent'),
+  memoryBytes: bigint('memory_bytes', { mode: 'number' }).notNull()
+}, (table) => ({
+  resourceSamplesPk: primaryKey({ columns: [table.projectId, table.sampledAt], name: 'resource_samples_pk' })
 }));
 
 export const deployments = pgTable('deployments', {

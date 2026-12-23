@@ -31,7 +31,9 @@ test('createDeploymentWorker wires the deployment queue, processor, and worker o
   assert.equal(worker.handler, processor);
   assert.deepEqual(worker.options, {
     connection,
-    concurrency: 4
+    concurrency: 4,
+    stalledInterval: 10_000,
+    maxStalledCount: 3
   });
 });
 
@@ -55,6 +57,8 @@ test('createDeploymentWorker uses the configured Redis connection when no overri
   assert.equal(worker.handler, processor);
   assert.deepEqual(worker.options, {
     connection: parseRedisConnectionOptions(env.REDIS_URL),
-    concurrency: 2
+    concurrency: 2,
+    stalledInterval: 10_000,
+    maxStalledCount: 3
   });
 });

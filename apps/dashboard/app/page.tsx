@@ -54,7 +54,7 @@ export default async function OverviewPage() {
         </Notice>
       ) : null}
       {freeDisk !== null && freeDisk < 10 * 1024 ** 3 ? (
-        <Notice level="warning" title="Little disk space is left">Deployments may fail. Free up space on this computer, or delete projects you no longer need.</Notice>
+        <Notice level="warning" title="Little disk space is left" actions={<Button asChild size="sm" variant="outline"><Link href="/settings/storage">Show what uses it</Link></Button>}>Deployments may fail. Free up space on this computer, or delete projects you no longer need.</Notice>
       ) : null}
 
       {overview.projects.length === 0 ? <FirstProject /> : (

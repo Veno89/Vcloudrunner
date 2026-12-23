@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ChevronRight, KeyRound, User } from 'lucide-react';
+import { ChevronRight, HardDrive, KeyRound, User } from 'lucide-react';
 
 import { PageHeader } from '@/components/page-header';
 import { PageLayout } from '@/components/page-layout';
@@ -14,6 +14,7 @@ export const metadata: Metadata = { title: 'Settings' };
 
 const LINKS = [
   { href: '/settings/account', label: 'Account', description: 'Name, email and password', icon: User },
+  { href: '/settings/storage', label: 'Disk space', description: 'What uses the disk, and what can be removed', icon: HardDrive },
   { href: '/settings/tokens', label: 'API tokens', description: 'Access for scripts and other programs', icon: KeyRound }
 ];
 

@@ -466,6 +466,18 @@ export class FolderImportNotReadyError extends DomainError {
   }
 }
 
+export class PlatformOwnerRequiredError extends DomainError {
+  constructor() {
+    super('PLATFORM_OWNER_REQUIRED', 'Only the owner of this server can do this.', 403);
+  }
+}
+
+export class NotEnoughDiskSpaceError extends DomainError {
+  constructor(freeBytes: number) {
+    super('NOT_ENOUGH_DISK_SPACE', `Only ${Math.round(freeBytes / 1024 ** 2)} MB are free on this computer. A deployment needs at least 2 GB. Free up space and try again.`, 409);
+  }
+}
+
 export class NoNetworkPortAvailableError extends DomainError {
   constructor() {
     super('NO_NETWORK_PORT_AVAILABLE', 'All addresses for the home network are in use. Set another application back to "This computer only" first.', 409);

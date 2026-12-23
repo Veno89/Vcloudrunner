@@ -123,3 +123,10 @@ warnings, and no way to use a project that is not on GitHub.
   and failure explanations; versions, logs, storage, access and configuration per project. Removed:
   the landing page with plans, the guided tour, and the separate status, logs, deployments and
   environment pages, whose content moved into the overview and the projects.
+- **Phase 4**: done. `tests/e2e` proves static sites, Vite, Next.js, Node APIs, WebSockets, PostgreSQL,
+  several services, storage and broken updates against a real installation. Veno Foundry, Kvarterio
+  and the Everlasting Oblivion client deploy without changes. Optional HTTPS on this computer and
+  verified database connections for projects that insist on them.
+- **Phase 5**: done. Tested: a memory-hungry application is stopped alone, a killed deployment
+  service continues its build, and the proxy, the platform database and the queue may restart.
+  Resource history, disk usage, daily removal of leftovers, warnings before a deployment.

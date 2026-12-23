@@ -26,6 +26,14 @@ export async function controlProject(projectId: string, action: 'start' | 'stop'
   return run(() => hostingApi<{ services: string[] }>('POST', `/projects/${projectId}/control`, { action, ...(serviceName ? { serviceName } : {}) }, CONTROL_TIMEOUT_MS));
 }
 
+export async function cleanUpStorage() {
+  return run(() => hostingApi<{ versions: number; networks: number; copies: number }>('POST', '/platform/storage/cleanup', undefined, 60_000));
+}
+
+export async function removeLeftoverFiles(volume: string) {
+  return run(() => hostingApi<undefined>('DELETE', `/platform/leftover-files/${encodeURIComponent(volume)}`));
+}
+
 /** Builds the project again from its Git branch, image, or the stored copy of its folder. */
 export async function deployProject(projectId: string, noCache = false) {
   return run(() => hostingApi<unknown>('POST', `/projects/${projectId}/deployments/all`, { noCache }));

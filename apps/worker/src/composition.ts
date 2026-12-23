@@ -16,6 +16,8 @@ import { RuntimeControl } from './services/runtime-control.js';
 import { RuntimeReconciler } from './services/runtime-reconciler.js';
 import { DockerContainerRuntimeManager } from './services/runtime/docker-container-runtime-manager.js';
 import { DockerImageBuilder } from './services/runtime/docker-image-builder.js';
+import { ResourceHistory } from './services/resource-history.js';
+import { StorageMaintenance } from './services/storage-maintenance.js';
 import { VersionRetention } from './services/version-retention.js';
 import { createDeploymentJobProcessor } from './workers/deployment-job-processor.js';
 
@@ -27,7 +29,7 @@ export function composeWorker() {
   const stateService = createDeploymentStateService({ pool });
 
   const runtime = new DockerContainerRuntimeManager(docker);
-  const networks = new AppNetworks(runtime);
+  const networks = new AppNetworks(runtime, (projectId) => repository.usesPlatformDatabase(projectId));
   const readiness = new ReadinessProbe(runtime, networks);
   const imageBuilder = new DockerImageBuilder();
   const ingress = new CaddyIngressManager(() => repository.listAppRoutes());
@@ -35,6 +37,8 @@ export function composeWorker() {
   const runner = new DeploymentRunner(imageBuilder, runtime, networks, readiness, databaseTls);
   const retention = new VersionRetention(repository, imageBuilder, runtime, networks, docker);
   const control = new RuntimeControl(repository, runtime, networks, readiness, ingress, docker);
+  const storage = new StorageMaintenance(docker, repository, imageBuilder, networks);
+  const history = new ResourceHistory(() => control.sampleProjects(), (samples, keepDays) => repository.addResourceSamples(samples, keepDays));
   const reconciler = new RuntimeReconciler(
     {
       listDeploymentContainers: () => repository.listDeploymentContainers(),
@@ -55,7 +59,13 @@ export function composeWorker() {
       if (databaseServer && await databaseTls.apply(databaseServer)) {
         logger.info('the application database server has a new certificate');
       }
-      return reconciler.reconcile();
+      const result = await reconciler.reconcile();
+      for (const housekeeping of [history.recordIfDue(), storage.cleanUpDaily()]) {
+        await housekeeping.catch((error: unknown) => {
+          logger.warn('housekeeping failed', { message: error instanceof Error ? error.message : String(error) });
+        });
+      }
+      return result;
     },
     processDeployment: createDeploymentJobProcessor({
       runtimeExecutor: runner,
@@ -67,6 +77,7 @@ export function composeWorker() {
     }),
     internalApi: createInternalApi({
       control,
+      storage,
       syncRoutes: () => ingress.syncRoutes(),
       removeProject: async (projectId, options) => {
         await retention.removeProject(projectId, options);

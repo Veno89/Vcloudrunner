@@ -3,7 +3,11 @@
 //
 //   node tests/e2e/run.mjs                    all tests
 //   node tests/e2e/run.mjs static database    only some of them
+//
+// Independent tests run side by side. Set DEPLOYMENT_CONCURRENCY=3 in the settings of a test
+// installation to let their builds overlap as well.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -160,6 +164,60 @@ const tests = {
     assert.equal((await platform.open(app.slug)).status, 200, 'the previous version keeps running');
   },
 
+  async memory() {
+    // The hungry application is stopped by its own limit. Its neighbour does not notice.
+    const neighbour = await deploy('node-api', { name: 'neighbour' });
+    const hungry = await deploy('node-api', { name: 'hungry', settings: [{ key: 'NODE_OPTIONS', from: 'value', value: '--max-old-space-size=4096' }] });
+    await update(hungry.id, 'node-api', (name, content) => (name === 'server.js' ? `${content}\nconst kept = [];\napp.get('/eat', () => { for (;;) kept.push(Buffer.alloc(50_000_000, 1)); });\n` : content));
+    await platform.open(hungry.slug, '/eat').catch(() => null);
+    assert.equal((await platform.open(neighbour.slug)).status, 200);
+    await eventually(async () => assert.equal((await platform.open(hungry.slug)).status, 200));
+    const { projects } = await platform.api('GET', `/overview?projectId=${hungry.id}`);
+    assert.ok(projects[0].services[0].runtime.restartCount >= 1);
+
+    const [latest] = await update(hungry.id, 'node-api', (name, content) => (name === 'server.js' ? 'const kept = []; for (;;) kept.push(Buffer.alloc(50_000_000, 1));' : content));
+    assert.equal(latest.errorCode, 'DEPLOYMENT_OUT_OF_MEMORY');
+    assert.equal((await platform.open(hungry.slug)).status, 200, 'the version before still runs');
+  },
+
+  async housekeeping() {
+    const app = await deploy('storage-app', { name: 'Housekeeping å' });
+    await platform.open(app.slug, '/write');
+    await assert.rejects(platform.api('DELETE', '/platform/leftover-files/vcloudrunner-data-unknown'), { status: 404 });
+    const before = await platform.api('GET', '/platform/storage');
+    const own = before.files.find((file) => file.projectId === app.id);
+    assert.equal(own.projectExists, true);
+    assert.ok(before.versions.bytes > 0);
+    await assert.rejects(platform.api('DELETE', `/platform/leftover-files/${own.volume}`), { code: 'FILES_IN_USE' });
+
+    // Deleting a project keeps its files unless a person asks for more.
+    await platform.api('DELETE', `/projects/${app.id}`);
+    created.splice(created.indexOf(app.id), 1);
+    await platform.api('POST', '/platform/storage/cleanup');
+    const kept = (await platform.api('GET', '/platform/storage')).files.find((file) => file.volume === own.volume);
+    assert.deepEqual([kept.projectExists, kept.projectName], [false, 'e2e Housekeeping å']);
+    await platform.api('DELETE', `/platform/leftover-files/${own.volume}`);
+    assert.ok(!(await platform.api('GET', '/platform/storage')).files.some((file) => file.volume === own.volume));
+  },
+
+  async interruptions() {
+    const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' });
+    const app = await deploy('node-api', { name: 'interrupted' });
+    // The deployment service disappears in the middle of a build, as in a power cut.
+    const pending = update(app.id, 'node-api', (name, content) => (name === 'server.js' ? content.replace('version: 1', 'version: 2') : content));
+    await eventually(async () => assert.equal((await platform.deployments(app.id))[0].status, 'building'));
+    docker('restart', '--time', '0', 'vcloudrunner-worker-1');
+    assert.equal((await platform.open(app.slug)).status, 200, 'the application does not depend on it');
+    const [latest] = await pending;
+    assert.equal(latest.status, 'running', `${latest.errorCode}: ${latest.errorMessage}`);
+    assert.equal(JSON.parse((await platform.open(app.slug)).text).version, 2);
+
+    // The proxy loses its memory, and the database restarts.
+    docker('restart', '--time', '1', 'vcloudrunner-caddy-1', 'vcloudrunner-postgres-1', 'vcloudrunner-redis-1');
+    await eventually(async () => assert.equal((await platform.open(app.slug)).status, 200), 60);
+    await eventually(async () => assert.equal((await platform.api('GET', `/overview?projectId=${app.id}`)).projects.length, 1), 60);
+  },
+
   async refusals() {
     await assert.rejects(platform.api('POST', '/auth/register', { name: 'x', email: 'other@example.com', password: 'long enough password' }), { code: 'REGISTRATION_CLOSED' });
     assert.equal((await request(platform.dashboardPort, 'evil.example.com')).status, 421);
@@ -170,6 +228,17 @@ const tests = {
     assert.deepEqual([secrets.fileCount, secrets.report.privateFiles], [1, ['.env', 'key.pem']]);
   }
 };
+
+async function eventually(check, seconds = 30) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await check();
+    } catch (error) {
+      if (attempt >= seconds * 2) throw error;
+      await new Promise((done) => setTimeout(done, 500));
+    }
+  }
+}
 
 /** A WebSocket client that can choose the host name, which the built-in one cannot. */
 async function openSocket(port, host) {
@@ -186,6 +255,8 @@ async function openSocket(port, host) {
   };
 }
 
+/** These restart parts of the platform, or clean up what others may be about to use. */
+const ALONE = new Set(['interruptions', 'housekeeping']);
 const selected = process.argv.slice(2).length > 0 ? process.argv.slice(2) : Object.keys(tests);
 let failures = 0;
 
@@ -195,16 +266,22 @@ for (const { id, name } of (await platform.api('GET', '/overview')).projects) {
   if (name.startsWith('e2e ')) await platform.api('DELETE', `/projects/${id}?deleteData=true`);
 }
 try {
-  for (const name of selected) {
+  const run = async (name) => {
     const started = Date.now();
     try {
+      if (!tests[name]) throw new Error('there is no such test');
       await tests[name]();
       console.log(`ok    ${name} (${Math.round((Date.now() - started) / 1000)} s)`);
     } catch (error) {
       failures += 1;
       console.log(`FAIL  ${name} (${Math.round((Date.now() - started) / 1000)} s): ${error.message}`);
     }
-  }
+  };
+  const waiting = selected.filter((name) => !ALONE.has(name));
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let name = waiting.shift(); name; name = waiting.shift()) await run(name);
+  }));
+  for (const name of selected.filter((item) => ALONE.has(item))) await run(name);
 } finally {
   for (const id of created) {
     await platform.api('DELETE', `/projects/${id}?deleteData=true`).catch((error) => console.log(`could not remove ${id}: ${error.message}`));

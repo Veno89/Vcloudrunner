@@ -1,9 +1,8 @@
-import { statfs } from 'node:fs/promises';
-
 import type Docker from 'dockerode';
 import type { ContainerRunState, RuntimeAppState, RuntimeOverview } from '@vcloudrunner/shared-types';
 
 import { env } from '../config/env.js';
+import { readDockerDisk } from './disk-space.js';
 import type { AppNetworks } from './app-networks.js';
 import type { DeploymentContainerRow } from './deployment-state.repository.js';
 import type { IngressManager } from './ingress/ingress-manager.js';
@@ -53,6 +52,7 @@ function runState(details: ContainerDetails | null): ContainerRunState {
 export class RuntimeControl {
   private overview: { at: number; value: Promise<RuntimeOverview> } | null = null;
   private readonly samples = new Map<string, CpuSample>();
+  private readonly historySamples = new Map<string, CpuSample>();
 
   constructor(
     private readonly state: ControlState,
@@ -181,7 +181,7 @@ export class RuntimeControl {
       };
     }));
 
-    const disk = await statfs(env.DOCKER_DATA_PROBE_PATH || env.WORK_DIR).catch(() => null);
+    const disk = await readDockerDisk();
 
     return {
       system: {
@@ -190,22 +190,37 @@ export class RuntimeControl {
           cpuPercent: apps.reduce((sum, app) => sum + (app.cpuPercent ?? 0), 0),
           memoryBytes: apps.reduce((sum, app) => sum + (app.memoryBytes ?? 0), 0)
         },
-        disk: disk ? { totalBytes: disk.blocks * disk.bsize, freeBytes: disk.bavail * disk.bsize } : null,
+        disk,
         sampledAt: new Date().toISOString()
       },
       apps
     };
   }
 
+  /** Totals per project. Has its own reference points, so opening the dashboard does not skew it. */
+  async sampleProjects() {
+    const totals = new Map<string, { projectId: string; cpuPercent: number | null; memoryBytes: number }>();
+    for (const row of await this.state.listDeploymentContainers()) {
+      const usage = row.status === 'running' ? await this.usage(row.container_id, this.historySamples) : null;
+      if (usage) {
+        const total = totals.get(row.project_id) ?? { projectId: row.project_id, cpuPercent: null, memoryBytes: 0 };
+        total.memoryBytes += usage.memoryBytes;
+        total.cpuPercent = usage.cpuPercent === null ? total.cpuPercent : (total.cpuPercent ?? 0) + usage.cpuPercent;
+        totals.set(row.project_id, total);
+      }
+    }
+    return [...totals.values()];
+  }
+
   /** CPU use since the previous measurement, as a share of all processors Docker may use. */
-  private async usage(containerId: string) {
+  private async usage(containerId: string, samples = this.samples) {
     try {
       const stats = await this.docker.getContainer(containerId).stats({ stream: false, 'one-shot': true });
       const sample = { total: stats.cpu_stats.cpu_usage.total_usage, system: stats.cpu_stats.system_cpu_usage };
-      const previous = this.samples.get(containerId);
-      this.samples.set(containerId, sample);
-      if (this.samples.size > 500) {
-        this.samples.clear();
+      const previous = samples.get(containerId);
+      samples.set(containerId, sample);
+      if (samples.size > 500) {
+        samples.clear();
       }
 
       // The page cache is given back when needed, so it is not counted as used.
