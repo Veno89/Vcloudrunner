@@ -10,7 +10,7 @@ const projectIdParamsSchema = z.object({
 });
 
 const upsertBodySchema = z.object({
-  key: z.string().min(1).max(255).regex(/^[A-Z0-9_]+$/),
+  key: z.string().min(1).max(255).regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
   value: z.string().max(5000)
 });
 

@@ -1,463 +1,139 @@
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
-import { getPrimaryProjectService } from '@vcloudrunner/shared-types';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { DashboardUnavailableState } from '@/components/dashboard-unavailable-state';
-import { DemoModeBanner } from '@/components/demo-mode-banner';
-import { DeploymentStatusBadges } from '@/components/deployment-status-badges';
-import { ProjectSubnav } from '@/components/project-subnav';
-import { FormSubmitButton } from '@/components/form-submit-button';
-import { ActionToast } from '@/components/action-toast';
-import { PageLayout } from '@/components/page-layout';
-import { ProjectTourClient } from '@/components/onboarding/project-tour-client';
-import { ProjectOverviewMetrics } from '@/components/project-overview-metrics';
-import { ProjectServiceRuntimeCard } from '@/components/project-service-runtime-card';
-import {
-  apiAuthToken,
-  fetchProjectDatabases,
-  fetchProjectDomains,
-  fetchProjectsForCurrentUser,
-  fetchDeploymentsForProject,
-  fetchEnvironmentVariables,
-  fetchDeploymentLogs,
-  resolveViewerContext,
-} from '@/lib/api';
-import { getDashboardRequestAuth } from '@/lib/dashboard-session';
-import {
-  describeDashboardLiveDataFailure,
-  formatRelativeTime,
-  hasRequestedCancellation,
-  logLevelTextClassName,
-  truncateUuid
-} from '@/lib/helpers';
-import {
-  composeProjectStatus,
-  createProjectServiceStatuses,
-  formatProjectServiceStatusBreakdown
-} from '@/lib/project-service-status';
-import { summarizeProjectDomains } from '@/lib/project-domains';
-import { summarizeProjectDatabases } from '@/lib/project-databases';
-import { deployAllServicesAction } from '@/app/deployments/actions';
+import { FolderOpen, GitBranch, Package } from 'lucide-react';
 
-interface ProjectDetailPageProps {
-  params: {
-    id: string;
-  };
-  searchParams?: {
-    status?: 'success' | 'error';
-    message?: string;
-  };
+import { CopyButton } from '@/components/copy-button';
+import { DeploymentProgress } from '@/components/deployment-progress';
+import { FailurePanel } from '@/components/failure-panel';
+import { StatusIndicator } from '@/components/status-indicator';
+import { getServiceStatus, hasFailedUpdate, isInProgress } from '@/lib/app-state';
+import { formatAgo, formatBytes, formatPercent } from '@/lib/format';
+import type { HostedProject, HostedService } from '@/lib/hosting';
+import { fetchLatestDeploymentLogs } from '@/lib/logs-data';
+import { loadProject } from '@/lib/project-data';
+
+export const dynamic = 'force-dynamic';
+
+const FAILURE_LINES = 60;
+
+async function lastOutput(projectId: string, deploymentId: string): Promise<string[]> {
+  const logs = await fetchLatestDeploymentLogs(projectId, deploymentId, FAILURE_LINES).catch(() => []);
+  return logs.map((line) => line.message);
 }
 
-
-export default async function ProjectDetailPage({ params, searchParams }: ProjectDetailPageProps) {
-  const requestAuth = getDashboardRequestAuth();
-  const { viewer, error: viewerContextError } = await resolveViewerContext();
-
-  if (!viewer) {
-    return (
-      <PageLayout>
-        <DashboardUnavailableState
-          requestAuth={requestAuth}
-          {...(viewerContextError ? { error: viewerContextError } : {})}
-          redirectTo={`/projects/${params.id}`}
-        />
-      </PageLayout>
-    );
+export default async function ProjectOverviewPage({ params }: { params: { id: string } }) {
+  const { project } = await loadProject(params.id);
+  if (!project) {
+    return null;
   }
 
-  try {
-    const projects = await fetchProjectsForCurrentUser();
-    const project = projects.find((item) => item.id === params.id);
+  const failures = await Promise.all(project.services
+    .filter((service) => service.latest?.status === 'failed' && (!service.current || hasFailedUpdate(service)))
+    .map(async (service) => ({ service, output: await lastOutput(project.id, service.latest!.id) })));
+  const inProgress = project.services.filter(isInProgress);
 
-    if (!project) {
-      notFound();
-    }
-
-    const [deploymentsResult, environmentVariablesResult, projectDomainsResult, projectDatabasesResult] = await Promise.allSettled([
-      fetchDeploymentsForProject(project.id),
-      fetchEnvironmentVariables(project.id),
-      fetchProjectDomains(project.id),
-      fetchProjectDatabases(project.id),
-    ]);
-    const deployments =
-      deploymentsResult.status === 'fulfilled' ? deploymentsResult.value : [];
-    const environmentVariables =
-      environmentVariablesResult.status === 'fulfilled' ? environmentVariablesResult.value : [];
-    const projectDomains =
-      projectDomainsResult.status === 'fulfilled' ? projectDomainsResult.value : [];
-    const projectDatabases =
-      projectDatabasesResult.status === 'fulfilled' ? projectDatabasesResult.value : [];
-    const deploymentReadErrorMessage =
-      deploymentsResult.status === 'rejected'
-        ? describeDashboardLiveDataFailure({
-            error: deploymentsResult.reason,
-            hasDemoUserId: Boolean(viewer.userId),
-            hasApiAuthToken: Boolean(apiAuthToken)
-          })
-        : null;
-    const environmentReadErrorMessage =
-      environmentVariablesResult.status === 'rejected'
-        ? describeDashboardLiveDataFailure({
-            error: environmentVariablesResult.reason,
-            hasDemoUserId: Boolean(viewer.userId),
-            hasApiAuthToken: Boolean(apiAuthToken)
-          })
-        : null;
-
-    const projectDomainsReadErrorMessage =
-      projectDomainsResult.status === 'rejected'
-        ? describeDashboardLiveDataFailure({
-            error: projectDomainsResult.reason,
-            hasDemoUserId: Boolean(viewer.userId),
-            hasApiAuthToken: Boolean(apiAuthToken)
-          })
-        : null;
-    const projectDatabasesReadErrorMessage =
-      projectDatabasesResult.status === 'rejected'
-        ? describeDashboardLiveDataFailure({
-            error: projectDatabasesResult.reason,
-            hasDemoUserId: Boolean(viewer.userId),
-            hasApiAuthToken: Boolean(apiAuthToken)
-          })
-        : null;
-    const partialOutageDetail = [
-      deploymentReadErrorMessage ? `Deployment history unavailable. ${deploymentReadErrorMessage}` : null,
-      environmentReadErrorMessage ? `Environment variables unavailable. ${environmentReadErrorMessage}` : null,
-      projectDomainsReadErrorMessage ? `Project domains unavailable. ${projectDomainsReadErrorMessage}` : null,
-      projectDatabasesReadErrorMessage ? `Managed databases unavailable. ${projectDatabasesReadErrorMessage}` : null
-    ]
-      .filter((message): message is string => Boolean(message))
-      .join(' ');
-
-    const sortedDeployments = deployments
-      .slice()
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    const primaryService = getPrimaryProjectService(project.services);
-    const routeSummary = summarizeProjectDomains({
-      project,
-      domains: projectDomains,
-      domainsUnavailable: Boolean(projectDomainsReadErrorMessage)
-    });
-    const databaseSummary = summarizeProjectDatabases({
-      databases: projectDatabases,
-      databasesUnavailable: Boolean(projectDatabasesReadErrorMessage)
-    });
-    const serviceStatuses = createProjectServiceStatuses(project.services, sortedDeployments);
-    const serviceStatusesByName = new Map(
-      serviceStatuses.map((serviceStatus) => [serviceStatus.service.name, serviceStatus])
-    );
-    const composedProjectStatus = composeProjectStatus(serviceStatuses);
-    const composedServiceStatusBreakdown = formatProjectServiceStatusBreakdown(serviceStatuses);
-
-    const latestDeployment = sortedDeployments[0] ?? null;
-    const domainCount = projectDomainsReadErrorMessage ? null : Math.max(projectDomains.length, 1);
-    const latestDeploymentRelative = latestDeployment ? formatRelativeTime(latestDeployment.createdAt) : null;
-    const publicServiceCount = project.services.filter((service) => service.exposure === 'public').length;
-    let latestLogs: Array<{ level: string; message: string; timestamp: string }> = [];
-    let latestLogsErrorMessage: string | null = null;
-
-    if (latestDeployment) {
-      try {
-        latestLogs = await fetchDeploymentLogs(project.id, latestDeployment.id, 20);
-      } catch (error) {
-        latestLogsErrorMessage = describeDashboardLiveDataFailure({
-          error,
-          hasDemoUserId: Boolean(viewer.userId),
-          hasApiAuthToken: Boolean(apiAuthToken)
-        });
-      }
-    }
-
-    return (
-      <PageLayout>
-        <div className="rounded-[2rem] border border-white/10 bg-slate-950/60 p-6 shadow-[0_24px_64px_rgba(2,6,23,0.22)] backdrop-blur-xl lg:p-7">
-          <div className="flex items-center gap-3 text-sm text-slate-400">
-            <Link href="/projects" className="hover:text-white">
-              Projects
-            </Link>
-            <span>/</span>
-            <span className="text-slate-200">{project.name}</span>
+  return (
+    <div className="space-y-7">
+      {inProgress.map((service) => (
+        <section key={service.name} className="grid gap-6 rounded-lg border bg-card px-5 py-4 sm:grid-cols-[auto_minmax(0,1fr)]">
+          <div className="space-y-3">
+            <h2 className="font-semibold">{service.current ? 'Updating' : 'Deploying'}{project.services.length > 1 ? ` ${service.name}` : ''}</h2>
+            <DeploymentProgress deployment={service.latest!} />
           </div>
-
-          <div className="mt-5 flex flex-wrap items-start justify-between gap-4">
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <h1 className="font-display text-3xl font-semibold tracking-tight text-white">{project.name}</h1>
-                <p className="text-sm leading-7 text-slate-400">{project.gitRepositoryUrl}</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="font-mono text-xs text-sky-200">{routeSummary.host}</p>
-                <Badge variant={routeSummary.variant} className="border-white/10">
-                  {routeSummary.label}
-                </Badge>
-                <Badge variant={composedProjectStatus.variant} className="border-white/10">
-                  {composedProjectStatus.label}
-                </Badge>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="rounded-[1.5rem] border border-white/10 bg-white/[0.04] px-4 py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Services</p>
-                  <p className="pt-2 text-2xl font-semibold text-white">{project.services.length}</p>
-                  <p className="pt-1 text-xs text-slate-500">
-                    {publicServiceCount} public / {Math.max(project.services.length - publicServiceCount, 0)} internal
-                  </p>
-                </div>
-                <div className="rounded-[1.5rem] border border-white/10 bg-white/[0.04] px-4 py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Primary Service</p>
-                  <p className="pt-2 text-lg font-semibold text-white">{primaryService.name}</p>
-                  <p className="pt-1 text-xs text-slate-500">Current public entry point</p>
-                </div>
-                <div className="rounded-[1.5rem] border border-white/10 bg-white/[0.04] px-4 py-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Default Branch</p>
-                  <p className="pt-2 font-mono text-sm text-slate-100">{project.defaultBranch}</p>
-                  <p className="pt-1 text-xs text-slate-500">Source branch used for new deploys</p>
-                </div>
-              </div>
-            </div>
-            <Button asChild variant="outline" className="border-white/10 bg-white/[0.03] text-slate-100 hover:bg-white/[0.08]">
-              <Link href="/projects">Back to Projects</Link>
-            </Button>
+          <div className="self-end text-sm text-muted-foreground sm:text-right">
+            {service.current?.status === 'running' ? <p>The current version keeps running until the new one is ready.</p> : null}
+            <Link href={`/deployments/${service.latest!.id}`} className="text-primary hover:underline">Show build output</Link>
           </div>
-        </div>
-        <ProjectSubnav projectId={project.id} />
-        <ProjectTourClient />
+        </section>
+      ))}
 
-        {partialOutageDetail ? (
-          <DemoModeBanner title="Partial outage" detail={partialOutageDetail}>
-            Some project detail panels are temporarily unavailable, but the project page is still live.
-          </DemoModeBanner>
-        ) : null}
+      {failures.map(({ service, output }) => (
+        <FailurePanel key={service.name} project={project} deployment={service.latest!} output={output} previousVersionRuns={service.current?.status === 'running'} />
+      ))}
 
-        <ActionToast
-          status={searchParams?.status}
-          message={searchParams?.message}
-          fallbackErrorMessage="Project action failed."
-        />
+      <section aria-labelledby="services" className="space-y-2.5">
+        <h2 id="services" className="text-sm font-semibold">{project.services.length > 1 ? 'Services' : 'Application'}</h2>
+        <ul className="divide-y rounded-lg border bg-card">
+          {project.services.map((service) => <ServiceRow key={service.name} service={service} single={project.services.length === 1} />)}
+        </ul>
+      </section>
 
-        <ProjectOverviewMetrics
-          statusLabel={composedProjectStatus.label}
-          statusVariant={composedProjectStatus.variant}
-          statusBreakdown={composedServiceStatusBreakdown}
-          deploymentCount={deploymentReadErrorMessage ? null : sortedDeployments.length}
-          latestDeploymentRelative={latestDeploymentRelative}
-          domainCount={domainCount}
-          primaryHost={routeSummary.host}
-          routeLabel={routeSummary.label}
-          routeVariant={routeSummary.variant}
-        />
+      <div className="grid gap-7 md:grid-cols-2">
+        <Addresses project={project} />
+        <Source project={project} />
+      </div>
+    </div>
+  );
+}
 
-        <div className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
-          <Card className="rounded-[2rem] border-white/10 bg-slate-950/60 shadow-[0_24px_64px_rgba(2,6,23,0.22)] backdrop-blur-xl">
-            <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-white/10">
-              <div className="space-y-1">
-                <CardTitle className="text-base text-white">Services</CardTitle>
-                <p className="text-sm leading-7 text-slate-400">
-                  Operational details stay here. Lower-frequency configuration counts move to the side.
-                </p>
-              </div>
-              {project.services.length > 1 && (
-                <form action={deployAllServicesAction}>
-                  <input type="hidden" name="projectId" value={project.id} />
-                  <input type="hidden" name="returnPath" value={`/projects/${project.id}`} />
-                  <FormSubmitButton
-                    idleText="Deploy All"
-                    pendingText="Deploying..."
-                    variant="outline"
-                    size="sm"
-                    className="border-white/10 bg-white/[0.03] text-slate-100 hover:bg-white/[0.08]"
-                  />
-                </form>
-              )}
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="rounded-[1.5rem] border border-white/10 bg-white/[0.04] p-4 text-sm leading-7 text-slate-400">
-                Project environment variables remain shared at the project level. Deployments also receive generated
-                <span className="font-mono text-slate-100"> VCLOUDRUNNER_SERVICE_* </span>
-                discovery variables plus a stable internal host per service on the worker network.
-              </div>
+function ServiceRow({ service, single }: { service: HostedService; single: boolean }) {
+  const { runtime } = service;
+  const share = runtime?.memoryBytes && runtime.memoryLimitBytes ? Math.min(1, runtime.memoryBytes / runtime.memoryLimitBytes) : null;
 
-              <div className="space-y-3">
-                {project.services.map((service) => (
-                  <ProjectServiceRuntimeCard
-                    key={service.name}
-                    projectId={project.id}
-                    projectName={project.name}
-                    projectSlug={project.slug}
-                    service={service}
-                    primaryServiceName={primaryService.name}
-                    deploymentHistoryUnavailable={Boolean(deploymentReadErrorMessage)}
-                    serviceStatus={serviceStatusesByName.get(service.name) ?? null}
-                  />
-                ))}
-              </div>
-            </CardContent>
-          </Card>
+  return (
+    <li className="grid items-center gap-x-6 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_8.5rem_minmax(0,1.6fr)]">
+      <div className="min-w-0">
+        <p className="truncate font-medium">{single ? service.framework ?? 'Application' : service.name}</p>
+        <p className="text-xs text-muted-foreground">{service.kind === 'worker' ? 'Background worker' : service.exposure === 'internal' ? 'Only reachable by this project' : 'Web'}{!single && service.framework ? `, ${service.framework}` : ''}</p>
+      </div>
+      <StatusIndicator status={getServiceStatus(service)} />
+      <div className="tabular flex flex-wrap items-center gap-x-6 gap-y-1 text-sm">
+        <span className="text-muted-foreground">CPU <span className="text-foreground">{formatPercent(runtime?.cpuPercent)}</span></span>
+        <span className="flex items-center gap-2 text-muted-foreground">
+          Memory <span className="text-foreground">{formatBytes(runtime?.memoryBytes)}</span>
+          {share !== null ? (
+            <span className="h-1.5 w-20 overflow-hidden rounded-full bg-muted" role="meter" aria-label="Memory used of its limit" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} title={`${Math.round(share * 100)}% of the limit of ${formatBytes(runtime?.memoryLimitBytes)}`}>
+              <span className={share > 0.9 ? 'block h-full bg-warning' : 'block h-full bg-primary'} style={{ width: `${Math.max(2, share * 100)}%` }} />
+            </span>
+          ) : null}
+        </span>
+        <span className="text-muted-foreground">Deployed <span className="text-foreground">{formatAgo(service.current?.createdAt)}</span></span>
+        {runtime && runtime.restartCount > 0 ? <span className="text-warning">Restarted {runtime.restartCount} {runtime.restartCount === 1 ? 'time' : 'times'}</span> : null}
+      </div>
+    </li>
+  );
+}
 
-          <div className="space-y-4">
-            <Card className="rounded-[2rem] border-white/10 bg-slate-950/60 shadow-[0_24px_64px_rgba(2,6,23,0.22)] backdrop-blur-xl">
-              <CardHeader className="border-b border-white/10">
-                <CardTitle className="text-base text-white">Configuration Snapshot</CardTitle>
-              </CardHeader>
-              <CardContent className="grid gap-3">
-                <div className="rounded-[1.5rem] border border-white/10 bg-white/[0.04] p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">
-                    Environment Variables
-                  </p>
-                  {environmentReadErrorMessage ? (
-                    <div className="pt-2 space-y-1">
-                      <p className="text-2xl font-semibold text-white">Unavailable</p>
-                      <p className="text-xs text-slate-500">Environment variables could not be loaded.</p>
-                    </div>
-                  ) : (
-                    <div className="pt-2 space-y-1">
-                      <p className="text-2xl font-semibold text-white">{environmentVariables.length}</p>
-                      <p className="text-xs text-slate-500">
-                        Project-wide configuration shared across services.
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="rounded-[1.5rem] border border-white/10 bg-white/[0.04] p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">
-                    Managed Databases
-                  </p>
-                  {projectDatabasesReadErrorMessage ? (
-                    <div className="pt-2 space-y-1">
-                      <p className="text-2xl font-semibold text-white">Unavailable</p>
-                      <p className="text-xs text-slate-500">Managed databases could not be loaded.</p>
-                    </div>
-                  ) : (
-                    <div className="pt-2 space-y-2">
-                      <p className="text-2xl font-semibold text-white">{projectDatabases.length}</p>
-                      <Badge variant={databaseSummary.variant} className="w-fit border-white/10">
-                        {databaseSummary.label}
-                      </Badge>
-                    </div>
-                  )}
-                </div>
-
-                <div className="rounded-[1.5rem] border border-white/10 bg-white/[0.04] p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">
-                    Administrative controls
-                  </p>
-                  <p className="pt-2 text-sm leading-7 text-slate-400">
-                    Ownership, access management, and destructive project actions now live under Settings and Members so this overview can stay operational.
-                  </p>
-                  <div className="pt-3">
-                    <Button asChild variant="outline" size="sm" className="border-white/10 bg-white/[0.03] text-slate-100 hover:bg-white/[0.08]">
-                      <Link href={`/projects/${project.id}/settings`}>Open Settings</Link>
-                    </Button>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="rounded-[2rem] border-white/10 bg-slate-950/60 shadow-[0_24px_64px_rgba(2,6,23,0.22)] backdrop-blur-xl">
-              <CardHeader className="border-b border-white/10">
-                <CardTitle className="text-base text-white">Recent Deployments</CardTitle>
-              </CardHeader>
-              <CardContent>
-                {deploymentReadErrorMessage ? (
-                  <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-foreground">
-                    <p className="font-medium text-destructive">Recent deployments unavailable</p>
-                    <p className="mt-1 text-xs">{deploymentReadErrorMessage}</p>
-                  </div>
-                ) : sortedDeployments.length === 0 ? (
-                  <p className="text-sm text-slate-400">No deployments yet for this project.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {sortedDeployments.slice(0, 8).map((deployment) => (
-                      <div
-                        key={deployment.id}
-                        className="flex items-center justify-between rounded-[1.5rem] border border-white/10 bg-white/[0.04] px-3 py-3"
-                      >
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-mono text-xs text-slate-100">{truncateUuid(deployment.id)}</p>
-                            <Badge variant="outline" className="border-white/10 text-slate-200">{deployment.serviceName ?? 'app'}</Badge>
-                          </div>
-                          <p className="text-xs text-slate-500" title={new Date(deployment.createdAt).toLocaleString()}>
-                            {formatRelativeTime(deployment.createdAt)}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <DeploymentStatusBadges
-                            status={deployment.status}
-                            cancellationRequested={hasRequestedCancellation(deployment.metadata)}
-                          />
-                          <Button asChild size="sm" variant="outline" className="border-white/10 bg-white/[0.03] text-slate-100 hover:bg-white/[0.08]">
-                            <Link href={`/deployments/${deployment.id}`}>View</Link>
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-
-        <Card className="rounded-[2rem] border-white/10 bg-slate-950/60 shadow-[0_24px_64px_rgba(2,6,23,0.22)] backdrop-blur-xl">
-          <CardHeader className="border-b border-white/10">
-            <CardTitle className="text-sm text-white">Latest Deployment Logs</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {deploymentReadErrorMessage ? (
-              <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-foreground">
-                <p className="font-medium text-destructive">Latest logs unavailable</p>
-                <p className="mt-1 text-xs">{deploymentReadErrorMessage}</p>
-              </div>
-            ) : latestDeployment ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span>Deployment {truncateUuid(latestDeployment.id)}</span>
-                  <Button asChild variant="ghost" size="sm" className="text-slate-300 hover:bg-white/10 hover:text-white">
-                    <Link href={`/projects/${project.id}/logs?logsDeploymentId=${latestDeployment.id}`}>Open full logs</Link>
-                  </Button>
-                </div>
-                {latestLogsErrorMessage ? (
-                  <div className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-xs text-foreground">
-                    <p className="font-medium text-destructive">Latest logs unavailable</p>
-                    <p className="mt-1">{latestLogsErrorMessage}</p>
-                  </div>
-                ) : null}
-                <div className="max-h-72 overflow-auto rounded-[1.5rem] border border-white/10 bg-slate-950/70 p-3 font-mono text-xs">
-                  {latestLogsErrorMessage ? (
-                    <p className="text-slate-500">Open the full logs view after restoring live log access.</p>
-                  ) : latestLogs.length === 0 ? (
-                    <p className="text-slate-500">No logs captured yet.</p>
-                  ) : (
-                    latestLogs.map((log, index) => (
-                      <p key={`${log.timestamp}-${index}`} className="mb-1 whitespace-pre-wrap break-words">
-                        <span className="text-slate-500">[{log.timestamp}]</span>{' '}
-                        <span className={logLevelTextClassName(log.level)}>{log.level.toUpperCase()}</span> {log.message}
-                      </p>
-                    ))
-                  )}
-                </div>
-              </div>
-            ) : (
-              <p className="text-sm text-slate-400">Trigger a deployment to see logs.</p>
-            )}
-          </CardContent>
-        </Card>
-      </PageLayout>
-    );
-  } catch (error) {
-    return (
-      <PageLayout>
-        <DashboardUnavailableState
-          title="Project data unavailable"
-          requestAuth={requestAuth}
-          error={error}
-          redirectTo={`/projects/${params.id}`}
-        />
-      </PageLayout>
-    );
+function Addresses({ project }: { project: HostedProject }) {
+  const { local, network, public: domains } = project.addresses;
+  if (!local) {
+    return null;
   }
+  const rows = [
+    { label: 'On this computer', urls: [local] },
+    ...(project.visibility === 'network' ? [{ label: 'On your home network', urls: network }] : []),
+    ...(project.visibility === 'public' ? [{ label: 'On the internet', urls: domains }] : [])
+  ];
+
+  return (
+    <section aria-labelledby="addresses" className="space-y-2.5">
+      <h2 id="addresses" className="text-sm font-semibold">Addresses</h2>
+      <dl className="space-y-2 text-sm">
+        {rows.map((row) => (
+          <div key={row.label}>
+            <dt className="text-xs text-muted-foreground">{row.label}</dt>
+            {row.urls.length > 0
+              ? row.urls.map((url) => <dd key={url} className="flex items-center gap-1"><a href={url} target="_blank" rel="noreferrer" className="truncate text-primary hover:underline">{url}</a><CopyButton value={url} /></dd>)
+              : <dd className="text-muted-foreground">{project.visibility === 'network' ? 'The address of this computer is not known yet. Check that the folder helper is running.' : 'Add a domain under Access.'}</dd>}
+          </div>
+        ))}
+      </dl>
+      {project.visibility === 'local' ? <p className="text-sm text-muted-foreground">Nobody else can open it. <Link href={`/projects/${project.id}/access`} className="text-primary hover:underline">Change who has access</Link></p> : null}
+    </section>
+  );
+}
+
+function Source({ project }: { project: HostedProject }) {
+  const Icon = project.sourceType === 'folder' ? FolderOpen : project.sourceType === 'git' ? GitBranch : Package;
+  const label = { folder: 'Folder on this computer', git: 'Git repository', image: 'Docker image' }[project.sourceType];
+
+  return (
+    <section aria-labelledby="source" className="space-y-2.5">
+      <h2 id="source" className="text-sm font-semibold">Source</h2>
+      <div className="flex gap-2.5 text-sm">
+        <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <div className="min-w-0"><p className="text-xs text-muted-foreground">{label}</p><p className="break-words">{project.sourceLabel}</p></div>
+      </div>
+      {project.sourceType === 'folder' ? <p className="text-sm text-muted-foreground">Changes in this folder are published when you choose Update. The application keeps running if the folder is moved or its drive is removed.</p> : null}
+    </section>
+  );
 }

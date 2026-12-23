@@ -12,12 +12,12 @@ export type ProcessRunner = (file: string, args: string[], options?: ProcessRunO
 
 export class ProcessFailedError extends Error {
   constructor(public readonly exitCode: number | null, public readonly lastLines: string[], command: string) {
-    super(`${command} failed${exitCode === null ? '' : ` with exit code ${exitCode}`}${lastLines.length > 0 ? `: ${lastLines.join('\n')}` : ''}`);
+    super(`${command} failed${exitCode === null ? '' : ` with exit code ${exitCode}`}${lastLines.length > 0 ? `: ${lastLines.slice(-40).join('\n')}` : ''}`);
     this.name = 'ProcessFailedError';
   }
 }
 
-const LINES_KEPT_FOR_ERRORS = 40;
+const LINES_KEPT_FOR_ERRORS = 300;
 const KILL_GRACE_MS = 5_000;
 
 /** Runs a program without a shell and streams its output, so its size is unlimited. */

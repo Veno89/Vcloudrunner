@@ -1,0 +1,85 @@
+import type {
+  DeploymentStage,
+  DeploymentStatus,
+  HostMetrics,
+  ProjectServiceDefinition,
+  ProjectSourceType,
+  ProjectVisibility,
+  RuntimeAppState,
+  RuntimeSystemState
+} from '@vcloudrunner/shared-types';
+import type { ProjectAnalysis } from '@vcloudrunner/project-analyzer';
+
+export interface DeploymentSummary {
+  id: string;
+  status: DeploymentStatus;
+  stage: DeploymentStage | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  canRollBack: boolean;
+}
+
+export interface HostedService {
+  name: string;
+  kind: 'web' | 'worker';
+  exposure: 'public' | 'internal';
+  framework: string | null;
+  current: DeploymentSummary | null;
+  latest: DeploymentSummary | null;
+  runtime: RuntimeAppState | null;
+}
+
+export interface HostedProject {
+  id: string;
+  name: string;
+  slug: string;
+  sourceType: ProjectSourceType;
+  sourceLabel: string;
+  sourceFolderKnown: boolean;
+  visibility: ProjectVisibility;
+  addresses: { local: string | null; network: string[]; public: string[] };
+  services: HostedService[];
+  createdAt: string;
+}
+
+export interface PlatformOverview {
+  host: HostMetrics | null;
+  folderHelperConnected: boolean;
+  system: RuntimeSystemState | null;
+  projects: HostedProject[];
+}
+
+export type FolderImportStatus = 'pending' | 'choosing' | 'receiving' | 'ready' | 'cancelled' | 'failed';
+
+export interface FolderImport {
+  id: string;
+  projectId: string | null;
+  status: FolderImportStatus;
+  folderName: string | null;
+  folderPath: string | null;
+  fileCount: number;
+  sizeBytes: number;
+  analysis: ProjectAnalysis | null;
+  report: { ignoredFiles: number; withheldFiles: number; privateFiles: string[]; unreadableFiles: number } | null;
+  existingProjects: Array<{ id: string; name: string }>;
+  folderSettings: Array<{ key: string; pointsToThisComputer: boolean }>;
+  error: { code: string; message: string } | null;
+}
+
+export type LaunchSetting =
+  | { key: string; from: 'value'; value: string }
+  | { key: string; from: 'generated' | 'folder' | 'app-url' };
+
+export interface LaunchRequest {
+  name: string;
+  source:
+    | { type: 'folder'; importId: string }
+    | { type: 'git'; repositoryUrl: string; branch: string; githubInstallationId?: number }
+    | { type: 'image'; image: string };
+  services: ProjectServiceDefinition[];
+  settings: LaunchSetting[];
+  databases: Array<{ name: string; envKey: string; serviceNames: string[] }>;
+}

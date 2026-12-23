@@ -4,8 +4,8 @@ import { z } from 'zod';
 import type { HostMetrics } from '@vcloudrunner/shared-types';
 
 import { UnauthorizedError } from '../../server/domain-errors.js';
-import type { WorkerRuntime } from '../../services/worker-runtime.client.js';
 import { ensureProjectAccess, requireActor, requireScope } from '../auth/auth-utils.js';
+import type { OverviewServiceReader } from '../overview/overview.service.js';
 import { projectServicesSchema } from '../projects/project-services.schema.js';
 import type { ProjectsService } from '../projects/projects.service.js';
 import type { FolderImportsService } from './folder-imports.service.js';
@@ -56,12 +56,12 @@ export interface SourcesRoutesDependencies {
   launchService: ProjectLaunchService;
   agent: HostAgentService;
   projectsService: ProjectsService;
-  runtime: Pick<WorkerRuntime, 'getOverview'>;
+  overview: OverviewServiceReader;
 }
 
 /** Routes used by the dashboard. */
 export const createSourcesRoutes = (dependencies: SourcesRoutesDependencies): FastifyPluginAsync => async (app) => {
-  const { folderImports, launchService, agent, projectsService, runtime } = dependencies;
+  const { folderImports, launchService, projectsService, overview } = dependencies;
 
   app.post('/folder-imports', async (request, reply) => {
     const actor = requireActor(request);
@@ -105,12 +105,11 @@ export const createSourcesRoutes = (dependencies: SourcesRoutesDependencies): Fa
     return { data: await launchService.setVisibility(projectId, visibilitySchema.parse(request.body).visibility) };
   });
 
-  app.get('/system', async (request) => {
+  app.get('/overview', async (request) => {
     const actor = requireActor(request);
     requireScope(actor, 'projects:read');
-    // The overview has to work while a part of the platform is down.
-    const overview = await runtime.getOverview().catch(() => null);
-    return { data: { host: agent.getHostMetrics(), folderHelperConnected: agent.isConnected(), runtime: overview } };
+    const { projectId } = z.object({ projectId: z.string().uuid().optional() }).parse(request.query);
+    return { data: await overview.read(actor.userId, projectId) };
   });
 };
 

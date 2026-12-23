@@ -40,7 +40,8 @@ function queryInteger<T extends z.ZodNumber>(schema: T, defaultValue: number) {
 
 const querySchema = z.object({
   after: z.string().datetime().optional(),
-  limit: queryInteger(z.number().int().min(1).max(1000), 200)
+  limit: queryInteger(z.number().int().min(1).max(1000), 200),
+  latest: z.enum(['true', 'false']).transform((value) => value === 'true').optional()
 });
 
 const streamQuerySchema = z.object({
@@ -61,11 +62,11 @@ export const createLogsRoutes = (
   app.get('/projects/:projectId/deployments/:deploymentId/logs', async (request) => {
     const actor = requireActor(request);
     const { projectId, deploymentId } = paramsSchema.parse(request.params);
-    const { after, limit } = querySchema.parse(request.query);
+    const { after, limit, latest } = querySchema.parse(request.query);
 
     requireScope(actor, 'logs:read');
     await ensureProjectAccess(projectsService, { projectId, actor });
-    const data = await logsService.list(projectId, deploymentId, after, limit);
+    const data = await logsService.list(projectId, deploymentId, after, limit, latest);
     return { data };
   });
 

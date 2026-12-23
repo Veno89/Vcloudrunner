@@ -1,27 +1,18 @@
-export type DashboardPlan = 'free' | 'pro';
-
 export function normalizeDashboardRedirectTarget(
   value: string | null | undefined,
-  fallback = '/settings/account'
+  fallback = '/'
 ): string {
   if (typeof value !== 'string') {
     return fallback;
   }
 
   const normalized = value.trim();
-  if (!normalized.startsWith('/') || normalized.startsWith('//')) {
+  // Browsers read "/\\" like "//", which would lead to another website.
+  if (!normalized.startsWith('/') || normalized.startsWith('//') || normalized.includes('\\')) {
     return fallback;
   }
 
   return normalized;
-}
-
-export function normalizeDashboardPlan(
-  value: string | null | undefined,
-  fallback: DashboardPlan = 'free'
-): DashboardPlan {
-  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  return normalized === 'pro' ? 'pro' : fallback;
 }
 
 export function buildDashboardSignInHref(input?: {
@@ -44,16 +35,11 @@ export function buildDashboardSignInHref(input?: {
 
 export function buildDashboardRegisterHref(input?: {
   redirectTo?: string | null;
-  plan?: DashboardPlan | null;
 }): string {
   const params = new URLSearchParams();
 
   if (input?.redirectTo) {
     params.set('redirectTo', input.redirectTo);
-  }
-
-  if (input?.plan) {
-    params.set('plan', normalizeDashboardPlan(input.plan));
   }
 
   const query = params.toString();

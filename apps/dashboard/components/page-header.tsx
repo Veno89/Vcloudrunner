@@ -3,18 +3,17 @@ import type { ReactNode } from 'react';
 interface PageHeaderProps {
   title: string;
   description?: ReactNode;
+  actions?: ReactNode;
 }
 
-export function PageHeader({ title, description }: PageHeaderProps) {
+export function PageHeader({ title, description, actions }: PageHeaderProps) {
   return (
-    <header className="space-y-3">
-      <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-slate-400">
-        Dashboard workspace
-      </p>
-      <div className="space-y-2">
-        <h1 className="font-display text-3xl font-semibold tracking-tight text-white sm:text-4xl">{title}</h1>
-        {description ? <p className="max-w-3xl text-sm leading-7 text-slate-400">{description}</p> : null}
+    <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      <div className="min-w-0">
+        <h1 className="text-[1.375rem] font-semibold leading-tight tracking-tight">{title}</h1>
+        {description ? <div className="mt-1 max-w-prose text-sm text-muted-foreground">{description}</div> : null}
       </div>
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </header>
   );
 }

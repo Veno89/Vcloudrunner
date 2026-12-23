@@ -1,8 +1,11 @@
 import type {
+  DeploymentStage,
   DeploymentStatus,
   ProjectServiceDefinition,
   ProjectServiceExposure,
-  ProjectServiceKind
+  ProjectServiceKind,
+  ProjectSourceType,
+  ProjectVisibility
 } from '@vcloudrunner/shared-types';
 
 export interface ApiProject {
@@ -10,7 +13,10 @@ export interface ApiProject {
   userId: string;
   name: string;
   slug: string;
-  gitRepositoryUrl: string;
+  gitRepositoryUrl: string | null;
+  sourceType: ProjectSourceType;
+  sourceImage: string | null;
+  visibility: ProjectVisibility;
   defaultBranch: string;
   services: ProjectServiceDefinition[];
   githubInstallationId?: number | null;
@@ -468,6 +474,10 @@ export interface ApiDeployment {
   startedAt?: string | null;
   finishedAt?: string | null;
   runtimeUrl?: string | null;
+  stage?: DeploymentStage | null;
+  imageTag?: string | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
   metadata?: Record<string, unknown> | null;
 }
 

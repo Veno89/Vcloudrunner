@@ -43,11 +43,7 @@ export async function signInWithCredentialsAction(formData: FormData) {
     setDashboardSessionToken(result.token);
     revalidatePath('/', 'layout');
 
-    if (redirectTo !== '/settings/account') {
-      redirect(redirectTo);
-    }
-
-    redirect(`/settings/account?status=success&message=${encodeURIComponent(`Signed in as ${result.viewer.user?.name ?? result.viewer.user?.email ?? result.viewer.userId}`)}`);
+    redirect(redirectTo);
   } catch (error) {
     if (error && typeof error === 'object' && 'digest' in error) {
       throw error;

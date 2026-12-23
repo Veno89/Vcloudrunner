@@ -13,7 +13,6 @@ import { DeploymentStatusBadges } from '@/components/deployment-status-badges';
 import { EmptyState } from '@/components/empty-state';
 import { FormSubmitButton } from '@/components/form-submit-button';
 import { PageLayout } from '@/components/page-layout';
-import { ProjectSubnav } from '@/components/project-subnav';
 import {
   apiAuthToken,
   fetchProjectDomains,
@@ -711,8 +710,6 @@ export default async function ProjectDomainsPage({ params, searchParams }: Proje
             />
           </form>
         </div>
-
-        <ProjectSubnav projectId={project.id} />
 
         {domainReadErrorMessage ? (
           <DemoModeBanner title="Partial outage" detail={domainReadErrorMessage}>

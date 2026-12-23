@@ -1,135 +1,76 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { DashboardUnavailableState } from '@/components/dashboard-unavailable-state';
+import { ChevronRight, KeyRound, User } from 'lucide-react';
+
 import { PageHeader } from '@/components/page-header';
 import { PageLayout } from '@/components/page-layout';
-import { SettingsSubnav } from '@/components/settings-subnav';
-import { OnboardingSettingsClient } from '@/components/onboarding/onboarding-settings-client';
-import {
-  resolveViewerContext
-} from '@/lib/api';
-import { getDashboardRequestAuth } from '@/lib/dashboard-session';
-import { getViewerAuthSourceDetails } from '@/lib/viewer-auth';
+import { Button } from '@/components/ui/button';
+import { fetchGitHubInstallUrl, fetchGitHubInstallations, fetchGitHubStatus } from '@/lib/api/github';
+import { formatBytes } from '@/lib/format';
+import { loadOverview } from '@/lib/page-data';
+
+export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Settings' };
+
+const LINKS = [
+  { href: '/settings/account', label: 'Account', description: 'Name, email and password', icon: User },
+  { href: '/settings/tokens', label: 'API tokens', description: 'Access for scripts and other programs', icon: KeyRound }
+];
+
+const MENU_ACTIONS: Array<[string, string]> = [
+  ['Repair', 'Rebuilds Vcloudrunner and picks free ports. Keeps applications, data and settings.'],
+  ['Update', 'Downloads the newest version after saving a safety copy.'],
+  ['Start automatically', 'Brings everything back after you sign in to Windows.'],
+  ['Save diagnostic information', 'Collects details for troubleshooting, without passwords.']
+];
 
 export default async function SettingsPage() {
-  const requestAuth = getDashboardRequestAuth();
-  const { viewer, error: viewerContextError } = await resolveViewerContext();
-  const hasSessionCookie = requestAuth.tokenSource === 'session-cookie';
-
-  if (!viewer) {
-    return (
-      <PageLayout>
-        <PageHeader
-          title="Settings"
-          description="Manage account and platform-level configuration."
-        />
-
-        <SettingsSubnav active="overview" />
-
-        <DashboardUnavailableState
-          title="Settings unavailable"
-          requestAuth={requestAuth}
-          {...(viewerContextError ? { error: viewerContextError } : {})}
-          redirectTo="/settings"
-        />
-      </PageLayout>
-    );
-  }
-
-  const sessionSource = getViewerAuthSourceDetails(viewer.authSource);
-  const resolvedIdentity = viewer.user?.name ?? viewer.user?.email ?? viewer.userId;
-  const accountCtaHref = '/settings/account';
-  const accountCtaLabel = viewer.user
-    ? 'Open Account'
-    : 'Complete Account Setup';
+  const [{ overview }, github] = await Promise.all([
+    loadOverview('/settings'),
+    (async () => {
+      const { configured } = await fetchGitHubStatus();
+      return configured ? { installations: await fetchGitHubInstallations(), installUrl: await fetchGitHubInstallUrl() } : null;
+    })().catch(() => null)
+  ]);
 
   return (
-    <PageLayout>
-      <PageHeader
-        title="Settings"
-        description="Manage account and platform-level configuration."
-      />
+    <PageLayout className="max-w-3xl space-y-9">
+      <PageHeader title="Settings" />
 
-      <SettingsSubnav active="overview" />
+      <ul className="divide-y rounded-lg border bg-card">
+        {LINKS.map(({ href, label, description, icon: Icon }) => (
+          <li key={href}>
+            <Link href={href} className="flex items-center gap-3 px-4 py-3 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+              <Icon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+              <span className="flex-1"><span className="block font-medium">{label}</span><span className="block text-sm text-muted-foreground">{description}</span></span>
+              <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            </Link>
+          </li>
+        ))}
+      </ul>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Account & Session</CardTitle>
-            <CardDescription>
-              {viewer.user
-                ? 'The dashboard now resolves this actor live from the API instead of assuming a hardcoded demo user.'
-                : 'This actor is authenticated, but account setup still needs to create the persisted user profile behind it.'}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="success">resolved</Badge>
-              <Badge variant={viewer.role === 'admin' ? 'warning' : 'info'}>
-                {viewer.role}
-              </Badge>
-              <Badge variant={sessionSource.variant}>{sessionSource.label}</Badge>
-            </div>
-            <div className="space-y-1 text-sm">
-              <p className="text-muted-foreground">Current actor</p>
-              <p className="font-medium text-foreground">{resolvedIdentity}</p>
-              {viewer.user?.email ? (
-                <p className="text-xs text-muted-foreground">{viewer.user.email}</p>
-              ) : (
-                <p className="font-mono text-xs text-muted-foreground">{viewer.userId}</p>
-              )}
-            </div>
-            <p className="text-sm text-muted-foreground">{sessionSource.description}</p>
-            <div className="flex flex-wrap gap-2">
-              <Button asChild>
-                <Link href={accountCtaHref}>{accountCtaLabel}</Link>
-              </Button>
-              {!hasSessionCookie ? (
-                <Button asChild variant="outline">
-                  <Link href="/sign-in">Create Session</Link>
-                </Button>
-              ) : null}
-            </div>
-          </CardContent>
-        </Card>
+      {github ? (
+        <section aria-labelledby="github" className="space-y-2.5">
+          <h2 id="github" className="text-base font-semibold">GitHub</h2>
+          <p className="text-sm text-muted-foreground">{github.installations.length > 0 ? `Connected: ${github.installations.map((item) => item.accountLogin).join(', ')}.` : 'Connect GitHub to deploy private repositories.'}</p>
+          <Button asChild variant="outline" size="sm"><a href={github.installUrl}>{github.installations.length > 0 ? 'Change access' : 'Connect GitHub'}</a></Button>
+        </section>
+      ) : null}
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">API Tokens</CardTitle>
-            <CardDescription>
-              {viewer.user
-                ? 'Manage the token lifecycle for the currently resolved viewer.'
-                : 'Complete account setup before moving into normal DB-backed token management.'}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              {viewer.user
-                ? 'Create, rotate, and revoke DB-backed API tokens for this account. These tokens are the preferred live auth path once you move past bootstrap or local dev-auth flows.'
-                : 'DB-backed tokens belong to persisted users. Finish account setup first so this authenticated actor can move out of bootstrap/dev identity and into the normal token lifecycle.'}
-            </p>
-            <Button asChild variant="outline">
-              <Link href={viewer.user ? '/settings/tokens' : '/settings/account'}>
-                {viewer.user ? 'Open Tokens' : 'Finish Account Setup'}
-              </Link>
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      <section aria-labelledby="computer" className="space-y-2.5">
+        <h2 id="computer" className="text-base font-semibold">This computer</h2>
+        <dl className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
+          <dt className="text-muted-foreground">Folder helper</dt><dd>{overview?.folderHelperConnected ? 'Running' : 'Not running. Start Vcloudrunner from its shortcut.'}</dd>
+          <dt className="text-muted-foreground">Docker</dt><dd>{overview?.system ? `${overview.system.docker.version}, up to ${formatBytes(overview.system.docker.memoryBytes)} memory and ${overview.system.docker.cpus} processors` : 'Does not answer'}</dd>
+          {overview?.host ? <><dt className="text-muted-foreground">Windows</dt><dd>{overview.host.computerName}, {overview.host.operatingSystem}, {formatBytes(overview.host.memoryTotalBytes)} memory</dd></> : null}
+        </dl>
+      </section>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Tours & Guidance</CardTitle>
-          <CardDescription>
-            Replay guided tours or reset all onboarding prompts and tooltips.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <OnboardingSettingsClient />
-        </CardContent>
-      </Card>
+      <section aria-labelledby="menu" className="space-y-2.5">
+        <h2 id="menu" className="text-base font-semibold">In the Vcloudrunner menu on this computer</h2>
+        <p className="text-sm text-muted-foreground">These actions change the server itself, so they are not available in the browser. Open &quot;Vcloudrunner - More actions&quot; in the Start menu.</p>
+        <dl className="space-y-2 text-sm">{MENU_ACTIONS.map(([name, text]) => <div key={name}><dt className="font-medium">{name}</dt><dd className="text-muted-foreground">{text}</dd></div>)}</dl>
+      </section>
     </PageLayout>
   );
 }

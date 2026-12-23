@@ -13,7 +13,6 @@ import { DemoModeBanner } from '@/components/demo-mode-banner';
 import { EmptyState } from '@/components/empty-state';
 import { FormSubmitButton } from '@/components/form-submit-button';
 import { PageLayout } from '@/components/page-layout';
-import { ProjectSubnav } from '@/components/project-subnav';
 import {
   apiAuthToken,
   fetchProjectDatabases,
@@ -223,8 +222,6 @@ export default async function ProjectDatabasesPage({ params, searchParams }: Pro
             <Link href={`/projects/${project.id}`}>Back to Project</Link>
           </Button>
         </div>
-
-        <ProjectSubnav projectId={project.id} />
 
         <ActionToast
           status={searchParams?.status}

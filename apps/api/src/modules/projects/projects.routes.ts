@@ -24,7 +24,7 @@ const createProjectSchema = z.object({
 });
 
 const updateProjectSchema = z.object({
-  name: z.string().min(3).max(64).optional(),
+  name: z.string().trim().min(1).max(64).optional(),
   gitRepositoryUrl: z.string().url().optional(),
   defaultBranch: z.string().min(1).max(255).optional(),
   services: projectServicesSchema.optional()

@@ -13,7 +13,6 @@ import { PageHeader } from '@/components/page-header';
 import { EmptyState } from '@/components/empty-state';
 import { DemoModeBanner } from '@/components/demo-mode-banner';
 import { DashboardUnavailableState } from '@/components/dashboard-unavailable-state';
-import { SettingsSubnav } from '@/components/settings-subnav';
 import { PageLayout } from '@/components/page-layout';
 import {
   fetchApiTokensForUser,
@@ -22,7 +21,6 @@ import {
 import { getDashboardRequestAuth } from '@/lib/dashboard-session';
 import { describeDashboardLiveDataFailure } from '@/lib/helpers';
 import { createApiTokenAction, revokeApiTokenAction, rotateApiTokenAction } from '@/app/tokens/actions';
-import { TokenScopesTip, TokenRotateTip, TokenExpirationTip } from '@/components/onboarding/token-tips';
 
 const scopeGroups: Array<{ label: string; description: string; scopes: string[] }> = [
   {
@@ -107,8 +105,6 @@ export async function TokenManagementPage({ searchParams }: TokenManagementPageP
         description="Create and manage API tokens for programmatic access."
       />
 
-      <SettingsSubnav active="tokens" />
-
       <ActionToast
         status={searchParams?.status}
         message={searchParams?.message}
@@ -190,14 +186,12 @@ export async function TokenManagementPage({ searchParams }: TokenManagementPageP
                           type="datetime-local"
                           name="expiresAt"
                         />
-                        <TokenExpirationTip />
                       </div>
                       <FormSubmitButton idleText="Create Token" pendingText="Creating..." />
                     </div>
                     <fieldset>
                       <legend className="mb-2 flex items-center gap-1 text-xs font-medium text-muted-foreground">
                         Scopes (leave unchecked for default)
-                        <TokenScopesTip />
                       </legend>
                       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         {scopeGroups.map((group) => (
@@ -295,7 +289,6 @@ export async function TokenManagementPage({ searchParams }: TokenManagementPageP
                               pendingLabel="Rotating..."
                             />
                           </form>
-                          <TokenRotateTip />
                           <form action={revokeApiTokenAction}>
                             <input type="hidden" name="tokenId" value={token.id} readOnly />
                             <ConfirmSubmitButton

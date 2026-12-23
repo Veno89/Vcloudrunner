@@ -5,7 +5,6 @@ import { redirect } from 'next/navigation';
 import { registerWithCredentials } from '@/lib/api';
 import {
   buildDashboardRegisterHref,
-  normalizeDashboardPlan,
   normalizeDashboardRedirectTarget
 } from '@/lib/dashboard-auth-navigation';
 import { setDashboardSessionToken } from '@/lib/dashboard-session';
@@ -15,12 +14,10 @@ function redirectWithMessage(
   message: string,
   options?: {
     redirectTo?: string;
-    plan?: 'free' | 'pro';
   }
 ) {
   const href = buildDashboardRegisterHref({
-    redirectTo: options?.redirectTo,
-    plan: options?.plan
+    redirectTo: options?.redirectTo
   });
   const joiner = href.includes('?') ? '&' : '?';
   redirect(`${href}${joiner}status=${status}&message=${encodeURIComponent(message)}`);
@@ -31,33 +28,22 @@ export async function registerAction(formData: FormData) {
   const email = typeof formData.get('email') === 'string' ? String(formData.get('email')).trim() : '';
   const password = typeof formData.get('password') === 'string' ? String(formData.get('password')) : '';
   const confirmPassword = typeof formData.get('confirmPassword') === 'string' ? String(formData.get('confirmPassword')) : '';
-  const plan = normalizeDashboardPlan(
-    typeof formData.get('plan') === 'string' ? String(formData.get('plan')) : null
-  );
   const redirectTo = normalizeDashboardRedirectTarget(
     typeof formData.get('redirectTo') === 'string' ? String(formData.get('redirectTo')) : null
   );
 
-  if (plan === 'pro') {
-    redirectWithMessage('error', 'Pro checkout is not live yet. Start with the Free plan for now.', {
-      redirectTo,
-      plan
-    });
-    return;
-  }
-
   if (!name || !email || !password) {
-    redirectWithMessage('error', 'All fields are required.', { redirectTo, plan });
+    redirectWithMessage('error', 'Fill in all fields.', { redirectTo });
     return;
   }
 
   if (password.length < 8) {
-    redirectWithMessage('error', 'Password must be at least 8 characters.', { redirectTo, plan });
+    redirectWithMessage('error', 'Use a password with at least 8 characters.', { redirectTo });
     return;
   }
 
   if (password !== confirmPassword) {
-    redirectWithMessage('error', 'Passwords do not match.', { redirectTo, plan });
+    redirectWithMessage('error', 'The two passwords are different.', { redirectTo });
     return;
   }
 
@@ -67,11 +53,7 @@ export async function registerAction(formData: FormData) {
     setDashboardSessionToken(result.token);
     revalidatePath('/', 'layout');
 
-    if (redirectTo !== '/settings/account') {
-      redirect(redirectTo);
-    }
-
-    redirect(`/settings/account?status=success&message=${encodeURIComponent('Account created successfully.')}`);
+    redirect(redirectTo);
   } catch (error) {
     if (error && typeof error === 'object' && 'digest' in error) {
       throw error;
@@ -81,11 +63,12 @@ export async function registerAction(formData: FormData) {
 
     if (statusCode === 409) {
       redirectWithMessage('error', 'An account with this email already exists. Try signing in instead.', {
-        redirectTo,
-        plan
+        redirectTo
       });
+    } else if (statusCode === 403) {
+      redirectWithMessage('error', 'This server already has an owner. Sign in with that account.', { redirectTo });
     } else {
-      redirectWithMessage('error', 'Registration failed. Please try again.', { redirectTo, plan });
+      redirectWithMessage('error', 'The account could not be created. Try again.', { redirectTo });
     }
   }
 }

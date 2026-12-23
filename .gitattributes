@@ -13,3 +13,7 @@
 *.ttf binary
 *.eot binary
 *.pdf binary
+
+# Windows starts these files directly and expects its own line endings.
+*.cmd text eol=crlf
+*.bat text eol=crlf

@@ -20,6 +20,7 @@ import { logger } from '../../logger/logger.js';
 import { DeploymentFailure } from '../../workers/deployment-errors.js';
 import { normalizeDeploymentSourceRoot, resolveDeploymentProjectPath } from '../deployment-source-root.js';
 import { ProcessFailedError, runProcess, type ProcessRunner } from '../process-runner.js';
+import { summarizeBuildError } from '../build-error-summary.js';
 import { extractSnapshot } from '../snapshot-extractor.js';
 import type { DeploymentImageBuilder, PreparedImage } from './deployment-image-builder.js';
 import type { RuntimeExecutionHooks } from './runtime-executor.js';
@@ -315,12 +316,7 @@ export class DockerImageBuilder implements DeploymentImageBuilder {
           throw new DeploymentFailure('DEPLOYMENT_DISK_FULL', 'The disk is full, so the application could not be built.', false);
         }
         const temporary = /(ETIMEDOUT|ECONNRESET|EAI_AGAIN|TLS handshake timeout|i\/o timeout|429 Too Many Requests|failed to resolve source metadata)/i.test(text);
-        const lastError = error.lastLines
-          .map((line) => line.replace(/^#\d+\s+(?:[\d.]+\s+)?/, '').trim())
-          .filter((line) => /\berr(or)?\b|not found|cannot|failed/i.test(line) && !/^(ERROR: failed to (build|solve)|-+|>)/.test(line))
-          .slice(-3)
-          .join('\n');
-        throw new DeploymentFailure('DEPLOYMENT_BUILD_FAILED', lastError || 'The application could not be built.', temporary);
+        throw new DeploymentFailure('DEPLOYMENT_BUILD_FAILED', summarizeBuildError(error.lastLines) || 'The application could not be built.', temporary);
       }
       throw error;
     }

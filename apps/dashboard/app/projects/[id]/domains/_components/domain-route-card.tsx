@@ -3,7 +3,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DeploymentStatusBadges } from '@/components/deployment-status-badges';
 import { FormSubmitButton } from '@/components/form-submit-button';
-import { DomainVerifyTip } from '@/components/onboarding/domain-tips';
 import type { ApiProjectDomain } from '@/lib/api';
 import {
   removeProjectDomainAction,
@@ -574,7 +573,6 @@ export function DomainRouteCard({
                   variant="outline"
                 />
               </form>
-              <DomainVerifyTip />
             </>
           ) : null}
           {domain.runtimeUrl ? (

@@ -4,76 +4,98 @@
 
 @layer base {
   :root {
-    --background: 219 47% 8%;
-    --foreground: 210 40% 98%;
-    --card: 222 31% 12%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222 34% 11%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 219 24% 19%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 220 20% 18%;
-    --muted-foreground: 215 18% 70%;
-    --accent: 219 24% 20%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --success: 160 84% 39%;
-    --success-foreground: 160 100% 97%;
-    --warning: 38 92% 50%;
-    --warning-foreground: 48 100% 96%;
-    --info: 199 89% 48%;
-    --info-foreground: 199 100% 95%;
-    --border: 218 24% 24%;
-    --input: 218 24% 24%;
-    --ring: 212.7 26.8% 83.9%;
-    --radius: 0.9rem;
+    --background: 217 52% 8%;
+    --foreground: 214 38% 94%;
+    --card: 216 46% 11%;
+    --card-foreground: 214 38% 94%;
+    --popover: 216 44% 13%;
+    --popover-foreground: 214 38% 94%;
+    --primary: 204 88% 66%;
+    --primary-foreground: 217 60% 9%;
+    --secondary: 216 38% 17%;
+    --secondary-foreground: 214 38% 94%;
+    --muted: 216 38% 15%;
+    --muted-foreground: 215 24% 67%;
+    --accent: 216 38% 18%;
+    --accent-foreground: 214 38% 94%;
+    --destructive: 3 72% 52%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 48% 54%;
+    --success-foreground: 152 60% 82%;
+    --warning: 40 78% 61%;
+    --warning-foreground: 42 90% 82%;
+    --danger: 4 82% 70%;
+    --danger-foreground: 6 90% 86%;
+    --info: 204 88% 66%;
+    --info-foreground: 204 90% 86%;
+    --border: 216 36% 21%;
+    --input: 216 32% 28%;
+    --ring: 204 88% 66%;
+    --radius: 0.5rem;
   }
-}
 
-@layer base {
   * {
     @apply border-border;
   }
+
+  html {
+    color-scheme: dark;
+  }
+
   body {
     @apply bg-background text-foreground;
-    background-image:
-      radial-gradient(circle at top left, rgba(56, 189, 248, 0.14), transparent 28%),
-      radial-gradient(circle at top right, rgba(250, 204, 21, 0.12), transparent 24%),
-      linear-gradient(180deg, #07101d 0%, #050913 55%, #04070f 100%);
-    font-family: "Aptos", "Trebuchet MS", "Segoe UI", sans-serif;
+    /* Windows 11 ships this family with optical sizes. Nothing has to be downloaded. */
+    font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    text-wrap: balance;
+  }
+
+  summary {
+    cursor: pointer;
   }
 
   ::selection {
     background-color: hsl(var(--info) / 0.35);
-    color: hsl(var(--foreground));
   }
 }
 
-@layer utilities {
+@layer components {
+  /* Kept for pages that still use the names of the earlier design. */
   .font-display {
-    font-family: "Aptos Display", "Aptos", "Trebuchet MS", "Segoe UI", sans-serif;
+    font-family: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
   }
 
-  .glass-panel {
-    @apply border border-white/10 bg-slate-950/55 backdrop-blur-xl;
-  }
-
+  .glass-panel,
   .glass-panel-strong {
-    @apply border border-white/10 bg-slate-950/70 backdrop-blur-xl;
+    @apply border bg-card;
   }
 
-  .status-signal-success {
-    @apply bg-emerald-400 shadow-[0_0_20px_rgba(52,211,153,0.75)];
+  .field-label {
+    @apply mb-1.5 block text-sm font-medium;
   }
 
-  .status-signal-warning {
-    @apply bg-amber-300 shadow-[0_0_20px_rgba(252,211,77,0.75)];
+  .field-hint {
+    @apply mt-1.5 text-xs text-muted-foreground;
   }
 
-  .status-signal-destructive {
-    @apply bg-rose-400 shadow-[0_0_20px_rgba(251,113,133,0.75)];
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

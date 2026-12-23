@@ -118,3 +118,8 @@ warnings, and no way to use a project that is not on GitHub.
   server; owner-only sign-up; readiness checks, replace-then-retire, real rollback, start/stop,
   build and runtime logs, reconciliation after restarts. The folder helper and the import, analysis
   and launch API are included as well.
+- **Phase 2**: done. Choose a folder, review, deploy, open, update, change folder, roll back.
+- **Phase 3**: done. Overview, projects, databases and settings; guided review; plain-English status
+  and failure explanations; versions, logs, storage, access and configuration per project. Removed:
+  the landing page with plans, the guided tour, and the separate status, logs, deployments and
+  environment pages, whose content moved into the overview and the projects.

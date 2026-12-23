@@ -15,7 +15,7 @@ export class LogsService {
     this.deploymentsRepository = new DeploymentsRepository(db);
   }
 
-  async list(projectId: string, deploymentId: string, after: string | undefined, limit: number) {
+  async list(projectId: string, deploymentId: string, after: string | undefined, limit: number, latest = false) {
     const project = await this.projectsRepository.findById(projectId);
     if (!project) {
       throw new ProjectNotFoundError();
@@ -26,7 +26,7 @@ export class LogsService {
       throw new DeploymentNotFoundError();
     }
 
-    return this.logsRepository.listByDeployment({ deploymentId, after, limit });
+    return this.logsRepository.listByDeployment({ deploymentId, after, limit, ...(latest ? { latest } : {}) });
   }
 
   async export(projectId: string, deploymentId: string, from?: string, to?: string) {

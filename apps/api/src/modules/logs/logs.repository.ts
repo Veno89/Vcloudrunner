@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 
 import type { DbClient } from '../../db/client.js';
 import { deploymentLogs } from '../../db/schema.js';
@@ -7,6 +7,8 @@ interface ListLogsInput {
   deploymentId: string;
   after?: string;
   limit: number;
+  /** Return the newest lines instead of the oldest ones. */
+  latest?: boolean;
 }
 
 interface ExportLogsInput {
@@ -26,11 +28,15 @@ export class LogsRepository {
       )
       : eq(deploymentLogs.deploymentId, input.deploymentId);
 
-    return this.db.query.deploymentLogs.findMany({
+    const rows = await this.db.query.deploymentLogs.findMany({
       where: whereClause,
-      orderBy: [asc(deploymentLogs.timestamp)],
+      orderBy: input.latest
+        ? [desc(deploymentLogs.timestamp), desc(deploymentLogs.id)]
+        : [asc(deploymentLogs.timestamp), asc(deploymentLogs.id)],
       limit: input.limit
     });
+
+    return input.latest ? rows.reverse() : rows;
   }
 
   async listForExport(input: ExportLogsInput) {

@@ -98,7 +98,7 @@ export class EnvironmentService {
         value = value.slice(1, -1);
       }
 
-      if (!/^[A-Z0-9_]+$/.test(key)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
         skipped++;
         continue;
       }
