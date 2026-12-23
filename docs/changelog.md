@@ -4,6 +4,31 @@ Reverse-chronological summary of all major additions and changes.
 
 ---
 
+## 2026-12-23
+
+### Personal hosting on Windows
+- Launcher for Windows with checks, installation, start, repair, update, diagnostics and removal
+- Projects from a folder: native folder window, filtered copies, analysis, review, one-click deployment
+- New dashboard for everyday use, with explanations for failures
+- Separate network per project, separate database server for applications, dashboard only on this computer
+- New versions have to answer before they are used; going back restarts the stored version
+- Encrypted backups with test restore, copies on another drive, restore as a separate copy, moving to a
+  new computer
+- Home-network and internet access per application, with a check of domains
+- Scheduled tasks, automatic updates from Git, Windows notifications, resource history, disk usage
+- PostgreSQL and Redis per project
+- Next.js 16, React 19, Fastify 5, Drizzle 0.45, BullMQ 6
+
+### Removed or replaced
+- Landing page with plans, guided tour, and the pages status, logs, deployments and environment. Their
+  content moved to the overview and the projects.
+- Pages for members and invitations. The dashboard can only be opened on this computer, so other people
+  could not use them. The API still supports them.
+- Registration for everybody. The first account owns the installation (`ALLOW_REGISTRATION` changes that).
+- Addresses such as `name.apps.platform.example.com`. Applications are at `name.localhost`.
+
+---
+
 ## 2026-04-02
 
 ### Auth/Team Basics

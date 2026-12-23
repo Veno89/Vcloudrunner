@@ -1,0 +1,84 @@
+# When something does not work
+
+First steps that solve most problems:
+
+1. Read what the dashboard says. For failed deployments it explains the reason and what to do.
+2. Start menu, **Vcloudrunner - More actions**, **Check the installation**.
+3. In the same menu, **Repair**. It keeps applications, data and settings.
+
+## Installing and starting
+
+| What you see | What to do |
+|---|---|
+| "WSL is not installed or is an old version" | Open PowerShell as administrator, enter `wsl --install` (or `wsl --update`) and restart the computer |
+| "Docker Desktop is not running" | Start Docker Desktop from the Start menu and wait until it says that the engine is running |
+| Docker Desktop reports that virtualization is off | It is switched on in the BIOS/UEFI of the computer. Search for the name of your computer and "enable virtualization" |
+| "Docker Desktop is set to Windows containers" | Right-click the Docker icon near the clock, choose **Switch to Linux containers** |
+| "A network port is in use" | Choose **Repair**. Vcloudrunner takes another port. The addresses then contain a number, such as `http://shop.localhost:8080` |
+| "Data of an earlier installation exists, but its settings file is missing" | Put your copy of `vcloudrunner.env` back, or see [After a broken disk](backups.md#after-a-broken-disk). New keys would make the old data unreadable, so Vcloudrunner does not create them |
+| "The download was interrupted" | Check the internet connection and start again. Finished parts are kept |
+| The desktop shortcut does nothing after you moved the program folder | Double-click **Vcloudrunner.cmd** in the new place once and choose **Repair** |
+
+## Folders
+
+| What you see | What to do |
+|---|---|
+| "The folder helper is not running" | Double-click **Vcloudrunner** on the desktop. The helper opens the folder window and copies the files |
+| No window opens after **Choose folder** | It may be behind the browser. Minimise other windows, or press Alt+Tab |
+| "No supported type of application was found" | Choose the folder that directly contains `package.json`, `index.html` or a `Dockerfile` |
+| "The folder does not exist any more" | Choose it again in the menu (⋯) with **Change folder and update** |
+| "This is a whole drive" | Choose the folder of one project |
+
+## Deploying
+
+| What you see | What to do |
+|---|---|
+| "A setting is missing" | Add the named setting under **Settings**, then try again |
+| "A file or package is missing", but it works on your computer | Linux distinguishes `Header.jsx` and `header.jsx`. Compare the capitals in the import with the file name |
+| "The list of installed packages is out of date" | Run `npm install` in the project folder and update |
+| "The build ran out of memory" | Stop other applications, or [give Docker more memory](guide.md#memory-and-disk-space) |
+| "The application needs more memory" | Raise the limit under **Configuration** |
+| "The application did not start correctly" | Read its last messages. Often a setting is wrong or the port differs. Applications should listen on the port in the setting `PORT` and on all addresses (`0.0.0.0`), not only on `localhost` |
+| "A change to the database failed" | A migration stopped. The message names it. The old version keeps running |
+| An update shows the old content | Reload the page with Ctrl+F5. If that does not help, **Rebuild without cache** |
+
+## Opening an application
+
+| What you see | What to do |
+|---|---|
+| "This site can't be reached" for `http://name.localhost` | Use Chrome, Edge or Firefox. Some other programs do not know these addresses |
+| "… is not running" | Start it in the dashboard |
+| "No application here" | The project was renamed or deleted. Open it from the dashboard |
+| A warning about the certificate for `https://name.localhost` | "More actions", **Trust secure addresses**, then restart the browser |
+| A phone cannot open the address | Same Wi-Fi? No guest network? Home network switched on in "More actions"? Connection set to **Private network** in Windows? |
+| It worked yesterday, and today the phone cannot find it | The router gave your computer another address. The current one is shown under **Access** |
+| Signing in works on the computer, but not on the phone | The application only allows sign-in over a secure connection. Use the internet access instead |
+
+## Internet access
+
+| What **Check** says | What to do |
+|---|---|
+| The domain does not lead anywhere yet | Add it to the tunnel at Cloudflare. New entries can take some minutes |
+| No connection to this computer | Is the tunnel on? Is the service at Cloudflare `http://caddy:8081`? |
+| Leads to something else | Is the project set to **Internet**? Is there an old entry for the domain at Cloudflare? |
+| The tunnel stays at "starting" | Create a new token at Cloudflare. Choose **Internet access** twice: once to switch it off, once to enter the new token |
+
+## Backups
+
+| What you see | What to do |
+|---|---|
+| "The backup folder is not available" | Connect the drive. The copy is made within 15 minutes, or choose **Copy now** in the backup |
+| "This password does not open the backup" | It is the recovery password that was set when this backup was made, not your sign-in password. Changing it only affects newer backups |
+| "Made without a recovery password" | Only the installation that made it can open it |
+| "Do not rely on this backup" | Make a new one. If it happens again, check the disk of the computer |
+
+## After a restart
+
+Sign in to Windows and give it a few minutes. Docker Desktop has to start first. If applications stay
+off, double-click **Vcloudrunner**. To avoid that, switch on the automatic start.
+
+## Asking for help
+
+"More actions", **Save diagnostic information**, creates a text file with the state of all parts.
+Passwords and keys of this installation are removed. Look through it before you give it to somebody:
+it contains the name of your computer, of folders and of projects.

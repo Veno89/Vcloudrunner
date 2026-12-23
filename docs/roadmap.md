@@ -1,5 +1,8 @@
 # Vcloudrunner Product Roadmap
 
+> **Historical.** This document describes an earlier stage. The current state is in the
+> [plan and progress](personal-hosting-plan.md) and the [architecture](architecture.md).
+
 Last updated: 2026-03-22
 
 ## What This Roadmap Is

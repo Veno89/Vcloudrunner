@@ -393,6 +393,23 @@ Indexes: `(database_id, requested_at)`, `(project_id, created_at)`, `backup_arti
 
 ---
 
+### Tables added for personal hosting (migrations 0033 to 0037)
+
+| Table | Content |
+|---|---|
+| `source_snapshots` | Copies of project folders: state, size, analysis, sealed values of the `.env` file until the project is created |
+| `resource_samples` | Memory and processor per project, every 5 minutes, kept for 14 days |
+| `platform_settings` | Settings of the installation by key: `backups`, `backup-copies`, `notifications` |
+| `backups` | Backups with contents (without secrets), sealed key and description, result of the check, state of the copy |
+| `backup_restores` | Restores and the projects they created |
+| `scheduled_requests` | Scheduled tasks: address, time, name of the setting with the secret, last result |
+
+New columns: `projects.source_type`, `source_folder_id`, `source_folder_path`, `source_image`, `visibility`,
+`network_port`, `local_https`, `auto_deploy*`; `deployments.stage`, `image_tag`, `source_snapshot_id`,
+`error_code`, `error_message` and the status `superseded`; `project_databases.env_key`, `verify_tls`.
+
+---
+
 ## Notes
 
 - All primary keys are UUID v4 with random defaults.
@@ -410,7 +427,8 @@ Indexes: `(database_id, requested_at)`, `(project_id, created_at)`, `backup_arti
 ## Migration Workflow
 
 - Migration history lives under `apps/api/drizzle/` as SQL files + Drizzle metadata.
-- Apply migrations: `npm --workspace @vcloudrunner/api run db:migrate`
+- The API applies them when it starts (`AUTO_MIGRATE=true` in Compose). By hand: `npm --workspace @vcloudrunner/api run db:migrate`
+- Never change a migration that was released.
 - Generate new migration: update `apps/api/src/db/schema.ts`, then `npm --workspace @vcloudrunner/api run db:generate`
 - Commit the generated SQL + meta changes.
 - `db:push` is useful for local experiments but is not the canonical reproducible path.

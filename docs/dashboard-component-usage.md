@@ -1,5 +1,8 @@
 # Dashboard Component Usage Guidelines
 
+> **Historical.** This document describes an earlier stage. The current state is in the
+> [plan and progress](personal-hosting-plan.md) and the [architecture](architecture.md).
+
 This guide defines how shared dashboard UI primitives should be used so new screens remain visually and behaviorally consistent.
 
 ## Layout and Structure

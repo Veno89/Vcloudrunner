@@ -1,79 +1,107 @@
-# Vcloudrunner MVP Architecture
+# Architecture
 
-## Guiding Constraints
+One computer, Docker Compose, no orchestration framework. The decisions behind this and their reasons
+are in the [plan](personal-hosting-plan.md#decisions).
 
-- Single-node deployment for MVP (one physical machine).
-- No Kubernetes or orchestration frameworks in MVP.
-- All core services run locally using Docker Compose.
-- Architecture remains modular so each service can later move to independent hosts.
+## Parts
 
-## Core Services (MVP)
+```
+ Browser ──▶ 127.0.0.1:8000 ─┐                          ┌─▶ dashboard (Next.js)
+ Browser ──▶ 127.0.0.1:80/443┤                          ├─▶ api (Fastify) ──▶ postgres, redis
+ Phone ────▶ :8100-8129 ─────┼─▶ caddy ─────────────────┤          │ queue        │ internal API
+ Cloudflare ─▶ cloudflared ──┘   │                      │          ▼              ▼
+                                 │                      │        worker ──▶ Docker
+                                 └─▶ project networks ──┴─▶ applications ──▶ apps-postgres
+ Windows: folder helper ──▶ /agent/v1/* (outgoing calls only)
+```
 
-1. **API Service** (`apps/api`)
-   - project/deployment/env/log APIs with minimal bearer-token ownership boundary (`Authorization` + token claims)
-   - deployment record creation
-   - queue publishing
-   - centralized error handling: all `DomainError` subclasses carry a `statusCode` and are automatically mapped to HTTP responses by the error-handler plugin (routes throw, plugin catches)
-   - graceful shutdown via SIGTERM/SIGINT (drains connections, closes Redis/queue)
-   - dev auth bypass gated by explicit `ENABLE_DEV_AUTH` flag (default false)
-2. **Worker Service** (`apps/worker`)
-   - deployment execution pipeline (`clone -> build -> run`)
-   - applies runtime limits (port/memory/cpu) from deployment payload defaults or overrides
-   - route update calls to Caddy Admin API
-   - deployment status/log/container/domain updates
-   - bounded deployment-log retention (per-deployment cap + time-window pruning)
-   - provider-aware archive upload auth/signing (S3 SigV4, GCS OAuth bearer, Azure SharedKey)
-   - failure-class-aware retry behavior (retry transient failures, short-circuit non-retryable failures)
-3. **Reverse Proxy** (`caddy`)
-   - local routing for `platform`, `api`, and app subdomains
-   - dynamic route updates from worker
-4. **Database** (`postgres`)
-   - source of truth for projects, deployments, env vars, domains, logs metadata
-5. **Queue** (`redis` + BullMQ)
-   - asynchronous deployment jobs with retry support
-6. **Tunnel Connector** (`cloudflared`, optional compose profile)
-   - secure outbound tunnel from local machine to Cloudflare edge
+| Part | Task |
+|---|---|
+| `windows/` | Launcher (PowerShell 5.1) and folder helper (C# 5, compiled when it starts). Settings are in `%LOCALAPPDATA%\Vcloudrunner` |
+| `apps/dashboard` | User interface. Talks to the API on the server side only |
+| `apps/api` | Accounts, projects, settings, launch, backups, schedules. Has no access to Docker. Applies migrations when it starts |
+| `apps/worker` | The only service with the Docker socket: builds, starts, routes, measures, copies data |
+| `packages/project-analyzer` | Works out what a folder contains and writes the Dockerfile. Reads files, never runs them |
+| `packages/shared-types` | Types, sealing of secrets, names of containers, networks and volumes |
+| `postgres` | Data of the platform |
+| `apps-postgres` | Databases of applications, a separate server |
 
-## Runtime Layout (Single Node)
+## Listeners
 
-Host machine runs Docker Engine with:
+Caddy has separate listeners, so opening one can never expose another. The worker renders the whole
+configuration from the database and loads it through a Unix socket. It checks every few seconds
+whether Caddy still runs it, and everything every 30 seconds.
 
-- api
-- worker
-- postgres
-- redis
-- caddy
-- cloudflared (optional profile for external ingress)
-- deployed app containers (created by worker)
+| Port in Caddy | Published as | Serves |
+|---|---|---|
+| 8000 | `127.0.0.1:8000` | Dashboard, API tokens (`api.localhost`), folder helper |
+| 8080, 8443 | `127.0.0.1:80`, `:443` | All applications as `<name>.localhost` |
+| 8100-8129 | this computer only, until home-network access is on | One application each |
+| 8081 | not published | Public applications by their domain. The only one the tunnel may use |
+| 8082 | not published | Scheduled requests of the API, with a token |
 
-## Operational Notes
+Listeners for this computer refuse requests that come from the networks of hosted applications.
 
-- `api` and `worker` are containerized with dedicated Dockerfiles (build once, run many).
-- Compose health checks gate startup for `postgres`, `redis`, and `api` dependencies.
-- Worker mounts Docker socket for single-node runtime container control.
-- Worker run path includes stale-container pre-cleanup and failed-run cleanup attempts (container/image/workspace) to reduce leaked local resources.
-- Compose now pins its default Docker network name to `vcloudrunner-platform` so worker-started runtime containers can optionally join the same shared network as the control-plane services when features like managed Postgres need stable in-cluster connectivity.
-- Managed Postgres groundwork currently provisions logical databases and users through API-side Postgres admin access, then injects generated connection variables into linked services during deploy creation.
+## Isolation
 
-## Ingress Flow
+- One Docker network per project (`10.213.x.0/24`). Only Caddy and `apps-postgres` are connected to it.
+  A project with a database of an early version is also connected to `postgres`, where that database is.
+- Applications have no published ports, limits for memory, processor and processes, no new privileges
+  and reduced capabilities. Generated images run as an unprivileged user.
+- Known limit: applications can reach the internet, the home network and, through Docker Desktop,
+  programs that listen on the computer. The dashboard is one of them. It requires a sign-in and limits
+  attempts.
 
-`Internet -> Cloudflare Edge -> cloudflared -> caddy -> api/app containers`
+## Secrets
 
-## Future Migration Compatibility
+- `ENCRYPTION_KEY` seals settings, database passwords, queued jobs and requests between API and worker
+  (AES-256-GCM). Tokens between parts are derived from it.
+- Build secrets are mounted while building and do not become part of an image, except settings that a
+  framework builds into the website.
+- Values that look like secrets are masked in logs.
 
-- CI workflow runs workspace lint/typecheck/build on pushes and pull requests (baseline quality gate).
+## Deployment
 
+See [deployment flow](deployment-flow.md).
 
+## Backups
 
-- Worker is stateless and queue-driven (scale out by adding workers later).
-- API remains control-plane only (no build/runtime coupling).
-- Caddy integration encapsulated in worker service for easier proxy replacement.
+One file: a readable header, then a compressed tar archive in blocks of 1 MB, each sealed with
+AES-256-GCM and bound to its position. The data key is stored twice in the header: sealed with a key
+derived from `ENCRYPTION_KEY`, and sealed with a key derived from the recovery password (scrypt). See
+`apps/worker/src/services/backup/archive.ts` for the exact format.
 
+The API decides what belongs in a backup and creates the project of a restore. The worker copies: dumps
+with the tools of the database server, files through a container that is never started, folder copies
+from its volume. Both sides exchange short tasks that are asked for repeatedly, so nothing depends on a
+long connection.
 
-## UI Status
+## GitHub
 
-- `apps/dashboard` now has a Next.js scaffold with project/deployment overview shells.
-- Dashboard now has read/create integration for projects, basic deploy trigger action, environment variable editor CRUD for selected project, and a deployment logs viewer with deployment selector plus polling and SSE-based live streaming.
-- Dashboard API token panel supports list/create/revoke/rotate operations and one-time plaintext token reveal on create/rotate for safe copy workflows.
+Private repositories need a GitHub App of your own, because the platform is not a hosted service:
 
-- dashboard is now included in compose runtime and served via `platform.example.com` through Caddy.
+1. On GitHub: Settings, Developer settings, GitHub Apps, New GitHub App. Permission *Contents: read*, no
+   webhook, callback and setup address `http://localhost:8000/github/callback`.
+2. Generate a private key and a client secret.
+3. Add `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and
+   `GITHUB_APP_PRIVATE_KEY` (one line, line breaks as `\n`) to
+   `%LOCALAPPDATA%\Vcloudrunner\vcloudrunner.env` and restart.
+
+## Settings of the platform
+
+The launcher creates `vcloudrunner.env`. Useful optional values:
+
+| Name | Meaning |
+|---|---|
+| `DEPLOYMENT_CONCURRENCY` | Builds at the same time, 1 by default |
+| `ALLOW_REGISTRATION` | `true` lets further people register |
+| `LOG_LEVEL` | `debug` for more details |
+| `VCR_DASHBOARD_PORT`, `VCR_APPS_PORT`, `VCR_APPS_HTTPS_PORT` | Ports on this computer |
+
+All variables with their defaults are in `apps/api/src/config/env-core.ts` and
+`apps/worker/src/config/env-core.ts`.
+
+## API
+
+Everything the dashboard does is available as an API at `http://api.localhost:8000/v1`, with a token
+from Settings, API tokens.

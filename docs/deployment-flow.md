@@ -1,34 +1,24 @@
-# Deployment Flow
+# Deployment flow
 
-Canonical single-node MVP pipeline:
+1. **Source.** For a folder, the helper sends a compressed copy. The API filters it (ignore rules,
+   private files, unsafe entries), stores it as a snapshot and analyses it. Git and image projects start
+   with step 2.
+2. **Queue.** The API creates a deployment per service and puts a job with sealed settings into the
+   queue. A service can only have one active deployment.
+3. **Room.** Below 2 GB of free disk space the job is refused.
+4. **Image.** The worker unpacks or clones, detects the type if necessary, writes a Dockerfile unless the
+   project uses its own, and builds with BuildKit. Finished images are only downloaded.
+5. **Start.** The new container joins the network of its project. A service with stored files stops its
+   old version first. A command such as `prisma migrate deploy` runs before the application starts.
+6. **Check.** The application has to answer. A container that stops, restarts or runs out of memory fails
+   the deployment. The old version keeps running, or is started again.
+7. **Switch.** Caddy leads to the new container, then the database records it as the current version, then
+   the old container is stopped and removed.
+8. **Keep.** The last three versions stay available. Going back starts the stored image. Nothing is built,
+   and the database is not changed.
 
-1. User triggers deployment.
-2. API creates deployment record (`queued`) and computes runtime config defaults.
-3. API resolves and decrypts project env vars for the job payload; if that preparation fails after record creation, the deployment is marked `failed` before the original error is returned.
-4. API publishes deployment job to BullMQ (Redis).
-5. Worker consumes job.
-6. Worker clones repository.
-7. Worker builds Docker image.
-8. Worker starts Docker container with env vars and runtime limits (memory/cpu/non-root user).
-9. Worker writes container metadata to Postgres.
-10. Worker updates Caddy route for `*.apps.platform.example.com` host.
-11. Worker stores logs and updates deployment state (`running` or `failed`).
-12. Worker retry policy applies exponential backoff for transient failures and marks non-retryable errors immediately failed.
-13. Dashboard can consume logs via list endpoint and live SSE stream endpoint.
-14. Worker retention policy prunes old logs by age and per-deployment cap.
-15. Optional archive upload sweeps can ship archived logs to object storage using provider-native auth/signing flows (S3 SigV4, GCS bearer OAuth, Azure SharedKey).
+If the worker or the computer stops in between, the job continues after about 30 seconds. Every 30
+seconds the worker compares Docker with the database: it starts what should run, removes containers of
+replaced versions, and never starts what a person stopped.
 
-Cancellation path:
-
-1. API accepts cancellation only for `queued` and `building` deployments.
-2. API records cancellation metadata before attempting queue removal.
-3. For queued deployments, the API first tries BullMQ direct `jobId` removal and then scans queued job states to clean up racey or legacy duplicate entries when possible.
-4. If any queued entry can still be removed, the API tries to mark the deployment `stopped` immediately.
-5. If queue removal succeeded but that final stop-state write fails, the API best-effort marks the deployment `failed` before rethrowing the original error so the project is not left with a stranded active deployment.
-6. If queue removal races entirely or the job is already in worker hands, the API still returns a stable "requested" response and the worker cooperatively stops before activation.
-
-Ingress path for end-users:
-
-`Cloudflare -> cloudflared -> caddy -> deployed container`
-
-This flow is intentionally single-node and avoids Kubernetes/service-mesh complexity in MVP.
+Cancelling works while a deployment waits or builds.

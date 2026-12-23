@@ -130,3 +130,18 @@ warnings, and no way to use a project that is not on GitHub.
 - **Phase 5**: done. Tested: a memory-hungry application is stopped alone, a killed deployment
   service continues its build, and the proxy, the platform database and the queue may restart.
   Resource history, disk usage, daily removal of leftovers, warnings before a deployment.
+- **Phase 6**: done. Encrypted backups with a test restore of every database, schedule with catch-up,
+  retention, copies in a folder of the person, restore as a separate project, recovery password. Moving
+  to an installation with new keys was tested with Kvarterio: 55 tables and all rights arrived.
+- **Phase 7**: done, except for a connected tunnel, which needs an account and a domain. Home-network
+  access was checked through a real network address: one opened application answers, nothing else does.
+- **Phase 8**: done. Scheduled requests (with the three cron addresses of Kvarterio), automatic updates from
+  Git, Windows notifications, Redis per project, current versions of the frameworks, documentation.
+
+### Open
+
+- Everything in [Windows verification](windows-verification.md).
+- zod 4 (the installed version 3 has a known problem with very large requests, which the API limits to 1 MB).
+- The server part of Everlasting Oblivion needs UDP, which neither the proxy nor a tunnel carries.
+- Python projects are detected, but were not tested end to end.
+

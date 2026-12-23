@@ -1,5 +1,8 @@
 # Onboarding, Tutorial & Tooltip System — Implementation Plan
 
+> **Historical.** This document describes an earlier stage. The current state is in the
+> [plan and progress](personal-hosting-plan.md) and the [architecture](architecture.md).
+
 ## Problem Statement
 
 New Vcloudrunner users register, sign in, and land on an empty `/projects` page with a single line: "Create your first project to start deployments." There is no guided flow, no feature discovery, no tooltips, and no progressive disclosure. Non-power-users have no way to learn the platform's capabilities (multi-service composition, health checks, managed databases, environment import/export, domain management, log streaming) without reading the README or experimenting blindly.

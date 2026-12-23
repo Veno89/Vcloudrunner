@@ -1,5 +1,8 @@
 ﻿# Vcloudrunner MVP Progress Tracker
 
+> **Historical.** This document describes an earlier stage. The current state is in the
+> [plan and progress](personal-hosting-plan.md) and the [architecture](architecture.md).
+
 Last updated: 2026-04-02 (Auth/Team Basics — email+password login, registration, middleware)
 
 ## Legend
