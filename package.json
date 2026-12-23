@@ -7,10 +7,11 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run --workspaces build",
+    "build:packages": "npm run build -w @vcloudrunner/shared-types && npm run build -w @vcloudrunner/project-analyzer",
+    "build": "npm run build:packages && npm run --workspaces build",
     "lint": "npm run --workspaces lint",
-    "typecheck": "npm run --workspaces typecheck",
-    "test": "npm run --workspaces --if-present test",
+    "typecheck": "npm run build:packages && npm run --workspaces typecheck",
+    "test": "npm run build:packages && npm run --workspaces --if-present test",
     "dev:api": "npm --workspace @vcloudrunner/api run dev",
     "dev:worker": "npm --workspace @vcloudrunner/worker run dev",
     "dev:dashboard": "npm --workspace @vcloudrunner/dashboard run dev",
