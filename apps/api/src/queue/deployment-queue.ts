@@ -12,20 +12,27 @@ type StopQueueLike = Pick<Queue<DeploymentStopJobPayload, unknown, 'stop'>, 'add
   & Partial<Pick<Queue<DeploymentStopJobPayload, unknown, 'stop'>, 'close'>>;
 
 export class DeploymentQueue {
-  private readonly queue: QueueLike;
-  private readonly stopQueue: StopQueueLike;
+  private queueInstance?: QueueLike;
+  private stopQueueInstance?: StopQueueLike;
 
   constructor(queue?: QueueLike, stopQueue?: StopQueueLike) {
-    this.queue =
-      queue ??
-      new Queue<DeploymentJobPayload, unknown, 'deploy'>(QUEUE_NAMES.deployment, {
-        connection: redisConnection
-      });
-    this.stopQueue =
-      stopQueue ??
-      new Queue<DeploymentStopJobPayload, unknown, 'stop'>(QUEUE_NAMES.deploymentStop, {
-        connection: redisConnection
-      });
+    this.queueInstance = queue;
+    this.stopQueueInstance = stopQueue;
+  }
+
+  // Default queues open a Redis connection, so they are only created on first use.
+  private get queue(): QueueLike {
+    this.queueInstance ??= new Queue<DeploymentJobPayload, unknown, 'deploy'>(QUEUE_NAMES.deployment, {
+      connection: redisConnection
+    });
+    return this.queueInstance;
+  }
+
+  private get stopQueue(): StopQueueLike {
+    this.stopQueueInstance ??= new Queue<DeploymentStopJobPayload, unknown, 'stop'>(QUEUE_NAMES.deploymentStop, {
+      connection: redisConnection
+    });
+    return this.stopQueueInstance;
   }
 
   enqueue(payload: DeploymentJobPayload) {
@@ -98,7 +105,7 @@ export class DeploymentQueue {
   }
 
   async close() {
-    await this.queue.close?.();
-    await this.stopQueue.close?.();
+    await this.queueInstance?.close?.();
+    await this.stopQueueInstance?.close?.();
   }
 }

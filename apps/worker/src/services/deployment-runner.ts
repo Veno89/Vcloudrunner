@@ -151,7 +151,7 @@ export class DeploymentRunner {
         repoDir: workspace.repoDir,
         imageTag,
         sourceRoot,
-        gitAccessToken: job.gitAccessToken
+        ...(job.gitAccessToken ? { gitAccessToken: job.gitAccessToken } : {})
       });
       imageBuilt = true;
 

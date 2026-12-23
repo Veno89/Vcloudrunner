@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import { createDefaultProjectServices } from '@vcloudrunner/shared-types';
+
+// Backup schedules are compared with fixed 2026 fixture dates, so the clock is pinned.
+mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-29T12:15:00.000Z') });
 
 process.env.DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/vcloudrunner';
 process.env.REDIS_URL = 'redis://localhost:6379';

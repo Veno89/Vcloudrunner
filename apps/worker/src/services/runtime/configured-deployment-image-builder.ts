@@ -19,7 +19,7 @@ export class ConfiguredDeploymentImageBuilder implements DeploymentImageBuilder 
       gitRepositoryUrl: input.gitRepositoryUrl,
       branch: input.branch,
       repoDir: input.repoDir,
-      gitAccessToken: input.gitAccessToken
+      ...(input.gitAccessToken ? { gitAccessToken: input.gitAccessToken } : {})
     });
 
     const buildResult = await this.buildSystemResolver.detect(input.repoDir, { sourceRoot });

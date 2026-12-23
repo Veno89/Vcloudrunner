@@ -136,6 +136,8 @@ export class DeploymentsService {
       throw new InvalidProjectServiceError(input.serviceName ?? 'unknown');
     }
 
+    const healthCheck = (input.runtime?.healthCheck ?? selectedService.runtime?.healthCheck) as HealthCheckConfig | undefined;
+    const restartPolicy = (input.runtime?.restartPolicy ?? selectedService.runtime?.restartPolicy) as RestartPolicyName | undefined;
     const runtime: DeploymentRuntimeConfig = {
       containerPort:
         input.runtime?.containerPort
@@ -149,10 +151,8 @@ export class DeploymentsService {
         input.runtime?.cpuMillicores
         ?? selectedService.runtime?.cpuMillicores
         ?? env.DEPLOYMENT_DEFAULT_CPU_MILLICORES,
-      healthCheck:
-        (input.runtime?.healthCheck ?? selectedService.runtime?.healthCheck) as HealthCheckConfig | undefined,
-      restartPolicy:
-        (input.runtime?.restartPolicy ?? selectedService.runtime?.restartPolicy) as RestartPolicyName | undefined
+      ...(healthCheck ? { healthCheck } : {}),
+      ...(restartPolicy ? { restartPolicy } : {})
     };
 
     let deployment;

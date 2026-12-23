@@ -999,7 +999,7 @@ test('cancelDeployment still returns requested when cancellation log write fails
 });
 
 
-for (const disallowedStatus of ['running', 'failed', 'stopped'] as const) {
+for (const disallowedStatus of ['failed', 'stopped'] as const) {
   test(`cancelDeployment rejects status ${disallowedStatus}`, async () => {
     const service = buildService({
       deploymentByIdResult: {

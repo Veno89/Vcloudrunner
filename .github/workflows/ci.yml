@@ -19,7 +19,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Build shared types first
         run: npm --workspace @vcloudrunner/shared-types run build
@@ -29,6 +29,9 @@ jobs:
 
       - name: Typecheck workspaces
         run: npm run typecheck
+
+      - name: Test workspaces
+        run: npm test
 
       - name: Build workspaces
         run: npm run build

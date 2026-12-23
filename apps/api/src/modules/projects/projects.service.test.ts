@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import {
   createDefaultProjectServices,
   type ProjectServiceDefinition
 } from '@vcloudrunner/shared-types';
+
+// Certificate fixtures use fixed 2026 dates, so the clock is pinned to keep them meaningful.
+mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-29T12:00:00.000Z') });
 
 process.env.DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/vcloudrunner';
 process.env.REDIS_URL = 'redis://localhost:6379';
