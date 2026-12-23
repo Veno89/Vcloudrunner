@@ -283,6 +283,36 @@ const tests = {
     }
   },
 
+  async access() {
+    const app = await deploy('node-api', { name: 'access' });
+    const visibility = (value) => platform.api('PUT', `/projects/${app.id}/visibility`, { visibility: value });
+    const fromTunnel = (host, path = '/') => {
+      // What a visitor gets who arrives through the tunnel, which can only reach this listener.
+      try {
+        return execFileSync('docker', ['exec', 'vcloudrunner-caddy-1', 'wget', '-qO-', '--header', `Host: ${host}`, `http://127.0.0.1:8081${path}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch {
+        return null;
+      }
+    };
+    const answers = (port) => request(port, '192.168.1.10', '/', { timeout: 3_000 }).then((response) => response.status, () => 'closed');
+
+    const { networkPort } = await visibility('network');
+    await eventually(async () => assert.equal(await answers(networkPort), 200));
+    await visibility('local');
+    await eventually(async () => assert.notEqual(await answers(networkPort), 200));
+
+    await platform.api('POST', `/projects/${app.id}/domains`, { host: 'e2e.example.com' });
+    assert.equal(fromTunnel('e2e.example.com'), null, 'a domain alone publishes nothing');
+    await visibility('public');
+    await eventually(async () => assert.match(fromTunnel('e2e.example.com') ?? '', /version/));
+    assert.match(fromTunnel('e2e.example.com', '/.well-known/vcloudrunner-check'), /^[0-9a-f]{32}$/);
+    for (const host of ['localhost', 'api.localhost', `${app.slug}.localhost`, 'other.example.com']) {
+      assert.equal(fromTunnel(host), null, `${host} must not be reachable from the internet`);
+    }
+    await visibility('local');
+    await eventually(async () => assert.equal(fromTunnel('e2e.example.com'), null));
+  },
+
   async refusals() {
     await assert.rejects(platform.api('POST', '/auth/register', { name: 'x', email: 'other@example.com', password: 'long enough password' }), { code: 'REGISTRATION_CLOSED' });
     assert.equal((await request(platform.dashboardPort, 'evil.example.com')).status, 421);

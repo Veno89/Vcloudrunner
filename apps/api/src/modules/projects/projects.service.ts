@@ -451,6 +451,14 @@ export class ProjectsService {
     return verifiedDomain;
   }
 
+  async getDomainHost(projectId: string, domainId: string): Promise<string> {
+    const record = await this.domainsRepository.findDomainById(projectId, domainId);
+    if (!record) {
+      throw new ProjectDomainNotFoundError();
+    }
+    return record.host;
+  }
+
   async removeProjectDomain(input: {
     projectId: string;
     domainId: string;

@@ -92,6 +92,16 @@ export interface RuntimeAppState {
   memoryLimitBytes: number | null;
 }
 
+/** Which doors to other devices are really open at the moment. */
+export interface AccessState {
+  homeNetwork: boolean;
+  tunnel: 'off' | 'connecting' | 'connected';
+}
+
+/** The proxy answers here with a value that proves that a domain leads to this installation. */
+export const DOMAIN_CHECK_PATH = '/.well-known/vcloudrunner-check';
+export type DomainCheckResult = 'works' | 'no-address' | 'no-answer' | 'no-certificate' | 'tunnel-down' | 'elsewhere';
+
 export interface RuntimeSystemState {
   docker: {
     version: string;
@@ -109,6 +119,7 @@ export interface RuntimeSystemState {
     totalBytes: number;
     freeBytes: number;
   } | null;
+  access: AccessState;
   sampledAt: string;
 }
 

@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react';
 import { Globe2, House, Laptop, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { ProjectVisibility } from '@vcloudrunner/shared-types';
+import type { AccessState, ProjectVisibility } from '@vcloudrunner/shared-types';
 
 import { setProjectVisibility } from '@/app/hosting-actions';
 import { CopyButton } from '@/components/copy-button';
@@ -23,9 +23,10 @@ interface VisibilityFormProps {
   visibility: ProjectVisibility;
   networkAddresses: string[];
   hostKnown: boolean;
+  access: AccessState | null;
 }
 
-export function VisibilityForm({ projectId, projectName, visibility, networkAddresses, hostKnown }: VisibilityFormProps) {
+export function VisibilityForm({ projectId, projectName, visibility, networkAddresses, hostKnown, access }: VisibilityFormProps) {
   const [selected, setSelected] = useState(visibility);
   const [pending, startTransition] = useTransition();
 
@@ -52,18 +53,20 @@ export function VisibilityForm({ projectId, projectName, visibility, networkAddr
       </div>
 
       {selected === 'network' ? (
-        <Notice title="Before other devices can connect">
-          <ol className="list-decimal space-y-1 pl-4">
-            <li>Open the Vcloudrunner menu on this computer and turn on home-network access. This is needed once.</li>
-            <li>In Windows Settings, your Wi-Fi has to be set to &quot;Private network&quot;.</li>
-          </ol>
+        <Notice level={access && !access.homeNetwork ? 'warning' : 'info'} title={access?.homeNetwork ? 'Home-network access is turned on' : 'Home-network access is still turned off'}>
+          {access?.homeNetwork ? <p>If a device cannot connect, set your Wi-Fi to &quot;Private network&quot; in Windows Settings, and allow Docker Desktop when Windows Security asks.</p> : (
+            <ol className="list-decimal space-y-1 pl-4">
+              <li>Open &quot;Vcloudrunner - More actions&quot; in the Start menu of this computer and choose Home network. This is needed once.</li>
+              <li>In Windows Settings, your Wi-Fi has to be set to &quot;Private network&quot;.</li>
+            </ol>
+          )}
           {visibility === 'network' && networkAddresses.length > 0 ? networkAddresses.map((address) => <p key={address} className="mt-2 flex items-center gap-1 text-foreground">{address}<CopyButton value={address} /></p>) : null}
           {visibility === 'network' && !hostKnown ? <p className="mt-2">The address appears here once the folder helper reports the network of this computer.</p> : null}
         </Notice>
       ) : null}
       {selected === 'public' ? (
         <Notice level="warning" title="Everyone on the internet will be able to open it">
-          <p>You need your own domain and a free Cloudflare account. The tunnel works without changing your router, also when your provider shares one address between customers. It carries websites and WebSocket connections, but not other kinds of game traffic such as UDP. The dashboard and your databases are never published.</p>
+          <p>Everything the application shows without a sign-in becomes public, so check that it has a sign-in where it needs one. The dashboard, your databases and your other applications are never published. The steps are below.</p>
         </Notice>
       ) : null}
 

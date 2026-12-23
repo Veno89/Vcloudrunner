@@ -4,7 +4,8 @@ import { createConfiguredWorkerLifecycle } from './configured-worker-lifecycle.f
 import { logger } from './logger/logger.js';
 import { createDeploymentWorker } from './workers/deployment.worker.factory.js';
 
-const { stateService, reconcile, processDeployment, internalApi } = composeWorker();
+const { stateService, reconcile, watchProxy, processDeployment, internalApi } = composeWorker();
+const stopWatchingProxy = watchProxy();
 
 const deploymentWorker = createDeploymentWorker({
   processor: processDeployment,
@@ -16,6 +17,7 @@ const lifecycle = createConfiguredWorkerLifecycle({
   createStateService: () => stateService,
   reconcile,
   closeWorker: async () => {
+    stopWatchingProxy();
     internalApi.closeAllConnections();
     await new Promise((resolve) => internalApi.close(resolve));
     await deploymentWorker.close();

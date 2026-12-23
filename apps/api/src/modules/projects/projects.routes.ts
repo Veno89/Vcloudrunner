@@ -11,6 +11,7 @@ import {
   requireScope
 } from '../auth/auth-utils.js';
 import { projectServicesSchema } from './project-services.schema.js';
+import { checkDomain } from './domain-check.js';
 import type { ProjectsService } from './projects.service.js';
 
 const createProjectSchema = z.object({
@@ -232,6 +233,14 @@ export const createProjectsRoutes = (
     });
 
     return reply.code(204).send();
+  });
+
+  app.post('/projects/:projectId/domains/:domainId/check', async (request) => {
+    const actor = requireActor(request);
+    const { projectId, domainId } = projectDomainByIdParamsSchema.parse(request.params);
+    requireScope(actor, 'projects:read');
+    await ensureProjectAccess(projectsService, { projectId, actor });
+    return { data: { result: await checkDomain(await projectsService.getDomainHost(projectId, domainId)) } };
   });
 
   app.post('/projects/:projectId/domains/:domainId/verify', async (request) => {

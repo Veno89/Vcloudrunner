@@ -145,7 +145,7 @@ function Uninstall-Vcr {
     $filter = @('--filter', 'label=vcloudrunner.managed=true')
     $containers = @((Invoke-VcrTool 'docker' (@('ps', '--all', '--quiet') + $filter)).Output -split "`r?`n" | Where-Object { $_ })
     if ($containers.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('rm', '--force') + $containers) 180) }
-    $down = @('down', '--remove-orphans')
+    $down = @('--profile', 'tunnel', 'down', '--remove-orphans')
     if ($deleteData) { $down += '--volumes' }
     [void](Invoke-VcrCompose $down 180)
     $networks = @((Invoke-VcrTool 'docker' (@('network', 'ls', '--quiet') + $filter)).Output -split "`r?`n" | Where-Object { $_ })
@@ -156,6 +156,7 @@ function Uninstall-Vcr {
         if ($volumes.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('volume', 'rm') + $volumes) 60) }
         Remove-Item -LiteralPath (Get-VcrHome) -Recurse -Force -ErrorAction SilentlyContinue
         Write-VcrOk 'Removed, including all data. You can delete the program folder now.'
+        Write-VcrStep 'Backups that were copied to a folder of yours are still there.'
         return
     }
     Write-VcrOk 'Removed. Data and settings are kept, so installing again brings everything back.'

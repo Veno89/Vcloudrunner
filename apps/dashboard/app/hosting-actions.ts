@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import type { ProjectServiceDefinition, ProjectVisibility } from '@vcloudrunner/shared-types';
+import type { DomainCheckResult, ProjectServiceDefinition, ProjectVisibility } from '@vcloudrunner/shared-types';
 
 import { HostingApiError, hostingApi } from '@/lib/hosting-api';
 import type { FolderImport, LaunchRequest } from '@/lib/hosting';
@@ -64,6 +64,18 @@ export async function cancelProjectDeployment(projectId: string, deploymentId: s
 
 export async function setProjectVisibility(projectId: string, visibility: ProjectVisibility) {
   return run(() => hostingApi<unknown>('PUT', `/projects/${projectId}/visibility`, { visibility }));
+}
+
+export async function addDomain(projectId: string, host: string) {
+  return run(() => hostingApi<unknown>('POST', `/projects/${projectId}/domains`, { host }));
+}
+
+export async function removeDomain(projectId: string, domainId: string) {
+  return run(() => hostingApi<undefined>('DELETE', `/projects/${projectId}/domains/${domainId}`));
+}
+
+export async function checkDomainAction(projectId: string, domainId: string) {
+  return run(() => hostingApi<{ result: DomainCheckResult }>('POST', `/projects/${projectId}/domains/${domainId}/check`, undefined, 25_000));
 }
 
 export async function saveProjectServices(projectId: string, services: ProjectServiceDefinition[], name?: string) {

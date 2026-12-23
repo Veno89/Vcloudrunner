@@ -1,5 +1,7 @@
 import { request } from 'node:http';
 
+import { deriveInternalToken } from '@vcloudrunner/shared-types/sealed';
+
 import { env } from '../../config/env.js';
 import { renderCaddyConfig, upstreamFor, type AppRoute } from './caddy-config.js';
 import type { ActivatingVersion, IngressManager } from './ingress-manager.js';
@@ -41,6 +43,7 @@ export const requestCaddyAdmin: CaddyAdminRequest = (method, path, body) =>
 
 export class CaddyIngressManager implements IngressManager {
   private queue: Promise<void> = Promise.resolve();
+  private loadedId: string | null = null;
 
   constructor(
     private readonly loadApps: () => Promise<AppRoute[]>,
@@ -54,6 +57,18 @@ export class CaddyIngressManager implements IngressManager {
     return next;
   }
 
+  /**
+   * True when the proxy runs without the configuration it was given, which happens when its
+   * container was restarted or created again. Cheap enough to ask every few seconds.
+   */
+  async hasLostRoutes(): Promise<boolean> {
+    if (!this.loadedId) {
+      return false;
+    }
+    const answer = await this.admin('GET', `/id/${this.loadedId}/@id`).catch(() => null);
+    return answer !== null && answer.status !== 200;
+  }
+
   private async apply(activating?: ActivatingVersion) {
     const apps = await this.loadApps();
     const { config, id } = renderCaddyConfig({
@@ -64,11 +79,13 @@ export class CaddyIngressManager implements IngressManager {
       dashboardUpstream: env.DASHBOARD_UPSTREAM,
       apiUpstream: env.API_UPSTREAM,
       platformDomain: env.PLATFORM_DOMAIN,
+      domainCheckToken: deriveInternalToken(env.ENCRYPTION_KEY, 'domain-check').slice(0, 32),
       httpsPort: env.APPS_PUBLIC_HTTPS_PORT
     });
 
     const current = await this.admin('GET', `/id/${id}/@id`);
     if (current.status === 200) {
+      this.loadedId = id;
       return;
     }
 
@@ -76,5 +93,6 @@ export class CaddyIngressManager implements IngressManager {
     if (response.status !== 200) {
       throw new Error(`CADDY_CONFIG_REJECTED: ${response.status} ${response.body.slice(0, 500)}`);
     }
+    this.loadedId = id;
   }
 }

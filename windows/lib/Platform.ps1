@@ -90,6 +90,14 @@ function Start-VcrServices {
     Stop-WithProblem 'Not every part of Vcloudrunner started.' 'Choose Repair. If that does not help, choose Diagnostics to collect the details.'
 }
 
+function Start-VcrTunnel($Config) {
+    # Started after everything else and without waiting: a problem with the tunnel must not keep
+    # applications on this computer from running.
+    if (-not $Config.Contains('CLOUDFLARED_TOKEN') -or -not $Config['CLOUDFLARED_TOKEN']) { return }
+    $result = Invoke-VcrCompose @('--profile', 'tunnel', 'up', '--detach', '--no-deps', 'cloudflared') 300
+    if ($result.ExitCode -ne 0) { Write-VcrNote 'The tunnel for internet access could not be started. Everything else works.' }
+}
+
 function Test-VcrDashboard([string]$Port) {
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
         try {
@@ -132,6 +140,7 @@ function Start-Vcr([switch]$Rebuild) {
     if ($Rebuild -or -not (Test-VcrImagesPresent)) { Build-VcrPlatform }
     Start-VcrServices
     if (-not (Test-VcrDashboard $config['VCR_DASHBOARD_PORT'])) { Stop-WithProblem 'The dashboard does not answer.' 'Choose Repair.' }
+    Start-VcrTunnel $config
     Start-VcrAgent
     Write-VcrOk "Vcloudrunner is ready at $(Get-VcrDashboardUrl)"
 }
@@ -152,7 +161,7 @@ function Stop-Vcr {
         Write-VcrStep "Stopping $($apps.Count) application(s). They start again together with Vcloudrunner."
         [void](Invoke-VcrTool 'docker' (@('stop', '--timeout', '30') + $apps) 180)
     }
-    $result = Invoke-VcrCompose @('stop') 180
+    $result = Invoke-VcrCompose @('--profile', 'tunnel', 'stop') 180
     if ($result.ExitCode -ne 0) { Stop-WithProblem 'Some services could not be stopped.' 'Quit Docker Desktop to stop everything.' }
     Write-VcrOk 'Stopped. Your applications, databases and settings are kept.'
 }

@@ -10,7 +10,7 @@ const app: AppRoute = {
 
 function render(apps: AppRoute[]) {
   const { config, id } = renderCaddyConfig({
-    apps, adminSocket: '/run/admin.sock', dashboardUpstream: 'dashboard:3001', apiUpstream: 'api:4000', platformDomain: 'localhost', httpsPort: 443
+    apps, adminSocket: '/run/admin.sock', dashboardUpstream: 'dashboard:3001', apiUpstream: 'api:4000', platformDomain: 'localhost', httpsPort: 443, domainCheckToken: 'check-token'
   });
   const servers = (config as { apps: { http: { servers: Record<string, { listen: string[]; routes: unknown[] }> } } }).apps.http.servers;
   return { config, id, servers, text: (name: string) => JSON.stringify(servers[name]) };
@@ -73,4 +73,9 @@ test('an application with local HTTPS is redirected and gets its own certificate
   assert.deepEqual(servers['local-https']?.listen, [':8443']);
   assert.match(text('local-https'), /abc123:3000/);
   assert.equal(render([app]).servers['local-https'], undefined);
+});
+
+test('public domains prove which installation they lead to, and only while they are public', () => {
+  assert.match(render([{ ...app, visibility: 'public' }]).text('public'), /check-token/);
+  assert.doesNotMatch(render([app]).text('public'), /check-token|shop\.example\.com/);
 });

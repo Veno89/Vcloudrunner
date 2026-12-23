@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import type { ProjectVisibility } from '@vcloudrunner/shared-types';
+import { DOMAIN_CHECK_PATH, type ProjectVisibility } from '@vcloudrunner/shared-types';
 
 /** One project as the proxy sees it. `upstream` is null while the application is not running. */
 export interface AppRoute {
@@ -21,6 +21,7 @@ export function upstreamFor(containerId: string, port: number) {
 }
 
 export interface CaddyConfigInput {
+  domainCheckToken: string;
   apps: AppRoute[];
   adminSocket: string;
   dashboardUpstream: string;
@@ -107,6 +108,7 @@ export function renderCaddyConfig(input: CaddyConfigInput): { config: Json; id: 
     flush_interval: -1
   });
 
+  const publicHosts = input.apps.filter((app) => app.visibility === 'public').flatMap((app) => app.publicHosts);
   const servers: Record<string, Json> = {
     // Only names for this computer are accepted, which stops DNS-rebinding attacks from websites.
     dashboard: server(`:${DASHBOARD_PORT}`, [
@@ -122,6 +124,9 @@ export function renderCaddyConfig(input: CaddyConfigInput): { config: Json; id: 
       { handle: [messagePage(404, 'No application here', 'This address does not belong to an application on this computer.')] }
     ]),
     public: server(`:${PUBLIC_APPS_PORT}`, [
+      ...(publicHosts.length > 0
+        ? [{ match: [{ host: publicHosts, path: [DOMAIN_CHECK_PATH] }], handle: [{ handler: 'static_response', status_code: 200, body: input.domainCheckToken }], terminal: true }]
+        : []),
       ...input.apps
         .filter((app) => app.visibility === 'public' && app.publicHosts.length > 0)
         .map((app) => hostRoute(app.publicHosts, appHandlers(app, { plainHttp: false }))),

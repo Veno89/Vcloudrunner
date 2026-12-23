@@ -1,10 +1,21 @@
 import Link from 'next/link';
+import { CircleCheck, CircleDashed } from 'lucide-react';
+import type { AccessState } from '@vcloudrunner/shared-types';
 
+import { CopyButton } from '@/components/copy-button';
+import { DomainManager } from '@/components/domain-manager';
 import { LocalHttpsForm } from '@/components/local-https-form';
 import { VisibilityForm } from '@/components/visibility-form';
+import { hostingApi } from '@/lib/hosting-api';
 import { loadProject } from '@/lib/project-data';
 
 export const dynamic = 'force-dynamic';
+
+const TUNNEL: Record<AccessState['tunnel'], { text: string; done: boolean }> = {
+  off: { text: 'The tunnel is off.', done: false },
+  connecting: { text: 'The tunnel is starting, or cannot reach Cloudflare. If this stays, turn it on again with a new token.', done: false },
+  connected: { text: 'The tunnel is connected.', done: true }
+};
 
 export default async function AccessPage({ params }: { params: { id: string } }) {
   const { project, overview } = await loadProject(params.id);
@@ -15,15 +26,39 @@ export default async function AccessPage({ params }: { params: { id: string } })
     return <p className="text-sm text-muted-foreground">This project has no web page, so it has no address. Its services are only reachable by each other.</p>;
   }
 
+  const access = overview?.system?.access ?? null;
+  const localHost = new URL(project.addresses.local).hostname;
+  const domains = (await hostingApi<Array<{ id: string; host: string }>>('GET', `/projects/${project.id}/domains`).catch(() => [])).filter((domain) => domain.host !== localHost && !domain.host.endsWith('.localhost'));
+
   return (
-    <div className="max-w-2xl space-y-6">
-      <VisibilityForm projectId={project.id} projectName={project.name} visibility={project.visibility} networkAddresses={project.addresses.network} hostKnown={Boolean(overview?.host)} />
-      <LocalHttpsForm projectId={project.id} enabled={project.localHttps} />
-      <section className="space-y-1.5">
-        <h2 className="text-sm font-semibold">Own domains</h2>
-        <p className="text-sm text-muted-foreground">Connect an address such as www.example.com. It is only used while the application is visible on the internet.</p>
-        <Link href={`/projects/${project.id}/domains`} className="text-sm text-primary hover:underline">Manage domains</Link>
+    <div className="max-w-2xl space-y-8">
+      <VisibilityForm key={project.visibility} projectId={project.id} projectName={project.name} visibility={project.visibility} networkAddresses={project.addresses.network} hostKnown={Boolean(overview?.host)} access={access} />
+
+      <section aria-labelledby="internet" className="space-y-3">
+        <h2 id="internet" className="text-sm font-semibold">Own domain on the internet</h2>
+        {project.visibility === 'public' ? <Steps tunnel={access?.tunnel ?? 'off'} /> : <p className="text-sm text-muted-foreground">Domains are used while the application is set to &quot;Internet&quot;. You can prepare them now.</p>}
+        <DomainManager projectId={project.id} domains={domains} />
+        {domains.length > 0 ? <Link href={`/projects/${project.id}/domains`} className="text-sm text-primary hover:underline">Technical details of the domains</Link> : null}
       </section>
+
+      <LocalHttpsForm projectId={project.id} enabled={project.localHttps} />
+    </div>
+  );
+}
+
+function Steps({ tunnel }: { tunnel: AccessState['tunnel'] }) {
+  const state = TUNNEL[tunnel];
+  const Icon = state.done ? CircleCheck : CircleDashed;
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="flex items-center gap-2"><Icon className={`h-4 w-4 ${state.done ? 'text-success' : 'text-warning'}`} aria-hidden="true" />{state.text}</p>
+      <ol className="list-decimal space-y-2 pl-5 text-muted-foreground">
+        <li>Create a free account at Cloudflare and add your domain there.</li>
+        <li>In the Cloudflare dashboard, create a tunnel. Copy the long token from the install command it shows. On this computer, open &quot;Vcloudrunner - More actions&quot;, choose Internet access and paste the token.</li>
+        <li>Add a public hostname to the tunnel, for example www.example.com. Choose the type HTTP and enter this address: <span className="inline-flex items-center gap-1 text-foreground"><code className="rounded bg-muted px-1 py-0.5">caddy:8081</code><CopyButton value="caddy:8081" /></span></li>
+        <li>Add the same domain below and choose Check.</li>
+      </ol>
+      <p className="text-muted-foreground">Your router does not have to be changed. The tunnel carries websites and WebSocket connections, but no other game traffic such as UDP.</p>
     </div>
   );
 }

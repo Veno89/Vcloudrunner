@@ -102,6 +102,17 @@ function Test-VcrPorts($Config) {
     return New-VcrCheck 'ports' 'Network ports' 'ok' 'Free'
 }
 
+function Test-VcrHomeNetwork($Config) {
+    # Only reads the settings of Windows. Changing them is up to the person.
+    if (-not $Config.Contains('VCR_NETWORK_BIND') -or $Config['VCR_NETWORK_BIND'] -eq '127.0.0.1' -or -not $script:VcrIsWindows) { return $null }
+    try { $public = @(Get-NetConnectionProfile -ErrorAction Stop | Where-Object { $_.NetworkCategory -eq 'Public' }) }
+    catch { return $null }
+    if ($public.Count -gt 0) {
+        return New-VcrCheck 'network' 'Home network' 'warning' "Windows treats `"$($public[0].Name)`" as a public network, so other devices are usually blocked." 'If this is your home network, open Settings > Network & internet, choose the connection and select Private network.'
+    }
+    return New-VcrCheck 'network' 'Home network' 'ok' 'Set to private'
+}
+
 function Test-VcrProxyRunning {
     $result = Invoke-VcrTool 'docker' @('ps', '--quiet', '--filter', "label=com.docker.compose.project=$($script:VcrComposeProject)", '--filter', 'label=com.docker.compose.service=caddy')
     return $result.ExitCode -eq 0 -and $result.Output.Trim() -ne ''
@@ -112,6 +123,8 @@ function Get-VcrChecks {
     $info = $(if ($checks[2].Status -eq 'ok') { Get-VcrDockerInfo } else { $null })
     $checks += @((Test-VcrDockerEngine $info), (Test-VcrMemory $info), (Test-VcrDisk))
     if ($info) { $checks += Test-VcrPorts (Read-VcrEnvFile (Get-VcrConfigPath)) }
+    $network = Test-VcrHomeNetwork (Read-VcrEnvFile (Get-VcrConfigPath))
+    if ($network) { $checks += $network }
     return $checks
 }
 

@@ -2,6 +2,7 @@ import Docker from 'dockerode';
 
 import { env } from './config/env.js';
 import { logger } from './logger/logger.js';
+import { AccessStateReader } from './services/access-state.js';
 import { AppNetworks } from './services/app-networks.js';
 import { BackupTasks } from './services/backup/backup-tasks.js';
 import { DatabaseCopies } from './services/backup/database-copies.js';
@@ -24,6 +25,8 @@ import { StorageMaintenance } from './services/storage-maintenance.js';
 import { VersionRetention } from './services/version-retention.js';
 import { createDeploymentJobProcessor } from './workers/deployment-job-processor.js';
 
+const PROXY_CHECK_MS = 2_500;
+
 /** Creates every service of the worker once and connects them. */
 export function composeWorker() {
   const docker = new Docker({ socketPath: env.DOCKER_SOCKET_PATH });
@@ -39,7 +42,7 @@ export function composeWorker() {
   const databaseTls = new DatabaseTls(runtime, env.TLS_DIR);
   const runner = new DeploymentRunner(imageBuilder, runtime, networks, readiness, databaseTls);
   const retention = new VersionRetention(repository, imageBuilder, runtime, networks, docker);
-  const control = new RuntimeControl(repository, runtime, networks, readiness, ingress, docker);
+  const control = new RuntimeControl(repository, runtime, networks, readiness, ingress, docker, new AccessStateReader(docker, runtime));
   const storage = new StorageMaintenance(docker, repository, imageBuilder, networks);
   const history = new ResourceHistory(() => control.sampleProjects(), (samples, keepDays) => repository.addResourceSamples(samples, keepDays));
   const fileCopies = new FileCopies(docker, runtime);
@@ -58,21 +61,34 @@ export function composeWorker() {
     fileCopies.paused
   );
 
+  const reconcile = async () => {
+    const databaseServer = await networks.findDatabaseContainer();
+    if (databaseServer && await databaseTls.apply(databaseServer)) {
+      logger.info('the application database server has a new certificate');
+    }
+    const result = await reconciler.reconcile();
+    for (const housekeeping of [history.recordIfDue(), storage.cleanUpDaily()]) {
+      await housekeeping.catch((error: unknown) => {
+        logger.warn('housekeeping failed', { message: error instanceof Error ? error.message : String(error) });
+      });
+    }
+    return result;
+  };
+
+  /** Repairs the addresses soon after the proxy was restarted, instead of at the next full check. */
+  const watchProxy = () => {
+    const timer = setInterval(() => {
+      ingress.hasLostRoutes()
+        .then((lost) => (lost ? reconcile() : undefined))
+        .catch((error: unknown) => logger.warn('addresses could not be restored yet', { message: error instanceof Error ? error.message : String(error) }));
+    }, PROXY_CHECK_MS);
+    return () => clearInterval(timer);
+  };
+
   return {
     stateService,
-    reconcile: async () => {
-      const databaseServer = await networks.findDatabaseContainer();
-      if (databaseServer && await databaseTls.apply(databaseServer)) {
-        logger.info('the application database server has a new certificate');
-      }
-      const result = await reconciler.reconcile();
-      for (const housekeeping of [history.recordIfDue(), storage.cleanUpDaily()]) {
-        await housekeeping.catch((error: unknown) => {
-          logger.warn('housekeeping failed', { message: error instanceof Error ? error.message : String(error) });
-        });
-      }
-      return result;
-    },
+    reconcile,
+    watchProxy,
     processDeployment: createDeploymentJobProcessor({
       runtimeExecutor: runner,
       stateService,

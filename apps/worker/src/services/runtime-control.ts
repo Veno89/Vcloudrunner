@@ -3,6 +3,7 @@ import type { ContainerRunState, RuntimeAppState, RuntimeOverview } from '@vclou
 
 import { env } from '../config/env.js';
 import { readDockerDisk } from './disk-space.js';
+import type { AccessStateReader } from './access-state.js';
 import type { AppNetworks } from './app-networks.js';
 import type { DeploymentContainerRow } from './deployment-state.repository.js';
 import type { IngressManager } from './ingress/ingress-manager.js';
@@ -60,7 +61,8 @@ export class RuntimeControl {
     private readonly networks: AppNetworks,
     private readonly readiness: Pick<ReadinessProbe, 'waitUntilReady'>,
     private readonly ingress: IngressManager,
-    private readonly docker: Docker
+    private readonly docker: Docker,
+    private readonly access: Pick<AccessStateReader, 'read'>
   ) {}
 
   private async requireContainer(deploymentId: string) {
@@ -181,7 +183,7 @@ export class RuntimeControl {
       };
     }));
 
-    const disk = await readDockerDisk();
+    const [disk, access] = await Promise.all([readDockerDisk(), this.access.read()]);
 
     return {
       system: {
@@ -191,6 +193,7 @@ export class RuntimeControl {
           memoryBytes: apps.reduce((sum, app) => sum + (app.memoryBytes ?? 0), 0)
         },
         disk,
+        access,
         sampledAt: new Date().toISOString()
       },
       apps

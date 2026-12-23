@@ -8,7 +8,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('menu', 'install', 'start', 'stop', 'restart', 'open', 'check', 'repair', 'diagnostics', 'update', 'autostart-on', 'autostart-off', 'network-on', 'network-off', 'https-on', 'https-off', 'uninstall')]
+    [ValidateSet('menu', 'install', 'start', 'stop', 'restart', 'open', 'check', 'repair', 'diagnostics', 'update', 'autostart-on', 'autostart-off', 'network-on', 'network-off', 'internet-on', 'internet-off', 'https-on', 'https-off', 'uninstall')]
     [string]$Action = 'menu',
     [switch]$NoBrowser,
     [switch]$NonInteractive,
@@ -56,6 +56,45 @@ function Set-VcrNetworkAccess([bool]$Enabled) {
     else { Write-VcrOk 'Applications can only be opened on this computer.' }
 }
 
+function Test-VcrTunnelToken([string]$Token) {
+    # The token is a small JSON text with an account, a tunnel and a secret, in Base64.
+    if ($Token -notmatch '^[A-Za-z0-9+/_=-]{80,2000}$') { return $false }
+    try {
+        $text = $Token.Replace('-', '+').Replace('_', '/')
+        $text = $text.PadRight($text.Length + (4 - $text.Length % 4) % 4, '=')
+        $content = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($text))
+        return ($content -match '"a"\s*:') -and ($content -match '"t"\s*:') -and ($content -match '"s"\s*:')
+    }
+    catch { return $false }
+}
+
+function Enable-VcrTunnel {
+    $config = Initialize-VcrConfig
+    Write-VcrTitle 'Internet access'
+    Write-Host '  Only applications that you set to "Internet" in the dashboard are published.'
+    Write-Host '  The dashboard, databases and all other applications stay private.'
+    Write-Host ''
+    Write-Host '  You need a tunnel at Cloudflare. The steps are in the dashboard: open a project, then Access.'
+    if ($script:VcrNonInteractive) { $answer = [string]$env:VCR_TUNNEL_TOKEN }
+    else { $answer = Read-Host '  Paste the token, or the whole install command that Cloudflare shows' }
+    $token = @($answer -split '\s+' | Where-Object { Test-VcrTunnelToken $_ }) | Select-Object -First 1
+    if (-not $token) { Stop-WithProblem 'That is not a tunnel token.' 'Copy the long text that starts with "ey" from the tunnel page at Cloudflare and try again.' }
+
+    $config['CLOUDFLARED_TOKEN'] = $token
+    Save-VcrConfig $config
+    Start-Vcr
+    Write-VcrOk 'The tunnel is starting. The dashboard shows under Access whether it is connected.'
+}
+
+function Disable-VcrTunnel {
+    $config = Initialize-VcrConfig
+    [void](Invoke-VcrCompose @('--profile', 'tunnel', 'rm', '--stop', '--force', 'cloudflared') 60)
+    if ($config.Contains('CLOUDFLARED_TOKEN')) { $config.Remove('CLOUDFLARED_TOKEN') }
+    Save-VcrConfig $config
+    Write-VcrOk 'Nothing can be opened from the internet any more.'
+    Write-VcrStep 'You can also delete the tunnel at Cloudflare.'
+}
+
 function Invoke-VcrAction([string]$Name) {
     switch ($Name) {
         'install' { Install-Vcr }
@@ -79,6 +118,8 @@ function Invoke-VcrAction([string]$Name) {
         'autostart-off' { Set-VcrAutostart $false }
         'network-on' { Set-VcrNetworkAccess $true }
         'network-off' { Set-VcrNetworkAccess $false }
+        'internet-on' { Enable-VcrTunnel }
+        'internet-off' { Disable-VcrTunnel }
         'https-on' { Set-VcrTrustedHttps $true }
         'https-off' { Set-VcrTrustedHttps $false }
         'uninstall' { Uninstall-Vcr }
@@ -115,17 +156,22 @@ function Show-VcrMenu {
         Write-Host '  8  Save diagnostic information'
         if (Test-VcrAutostart) { Write-Host '  9  Turn off automatic start' } else { Write-Host '  9  Start automatically after signing in' }
         Write-Host ' 10  Home network: let other devices open chosen applications'
-        Write-Host ' 11  Trust secure addresses (https://...localhost)'
+        Write-Host ' 11  Internet access: publish chosen applications through Cloudflare'
+        Write-Host ' 12  Trust secure addresses (https://...localhost)'
         Write-Host '  0  Close this window'
         Write-Host '     (type "uninstall" to remove Vcloudrunner)' -ForegroundColor DarkGray
         $choice = (Read-Host '  Your choice').Trim().ToLowerInvariant()
-        $actions = @{ '1' = 'start'; '2' = 'stop'; '3' = 'restart'; '4' = 'open'; '5' = 'check'; '6' = 'repair'; '7' = 'update'; '8' = 'diagnostics'; '11' = 'https-on'; 'uninstall' = 'uninstall' }
+        $actions = @{ '1' = 'start'; '2' = 'stop'; '3' = 'restart'; '4' = 'open'; '5' = 'check'; '6' = 'repair'; '7' = 'update'; '8' = 'diagnostics'; '12' = 'https-on'; 'uninstall' = 'uninstall' }
         if ($choice -eq '0' -or $choice -eq 'exit') { return }
         if ($choice -eq '9') { [void](Invoke-VcrSafely $(if (Test-VcrAutostart) { 'autostart-off' } else { 'autostart-on' })) }
         elseif ($choice -eq '10') {
             $config = Read-VcrEnvFile (Get-VcrConfigPath)
             $isOn = $config.Contains('VCR_NETWORK_BIND') -and $config['VCR_NETWORK_BIND'] -eq '0.0.0.0'
             [void](Invoke-VcrSafely $(if ($isOn) { 'network-off' } else { 'network-on' }))
+        }
+        elseif ($choice -eq '11') {
+            $isOn = (Read-VcrEnvFile (Get-VcrConfigPath)).Contains('CLOUDFLARED_TOKEN')
+            [void](Invoke-VcrSafely $(if ($isOn) { 'internet-off' } else { 'internet-on' }))
         }
         elseif ($actions.ContainsKey($choice)) { [void](Invoke-VcrSafely $actions[$choice]) }
     }

@@ -33,3 +33,16 @@ test('a rejected configuration is reported and does not block later attempts', a
   status = 200;
   await manager.syncRoutes();
 });
+
+test('notices when the proxy was restarted without its routes', async () => {
+  let loaded = false;
+  const manager = new CaddyIngressManager(async () => [], async (method) => {
+    if (method === 'POST') { loaded = true; return { status: 200, body: '' }; }
+    return { status: loaded ? 200 : 404, body: '' };
+  });
+  assert.equal(await manager.hasLostRoutes(), false, 'nothing was loaded yet');
+  await manager.syncRoutes();
+  assert.equal(await manager.hasLostRoutes(), false);
+  loaded = false;
+  assert.equal(await manager.hasLostRoutes(), true);
+});

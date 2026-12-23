@@ -249,6 +249,8 @@ services:
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARED_TOKEN:-}
+      # Tells the platform whether the tunnel is connected. Not published.
+      TUNNEL_METRICS: 0.0.0.0:2000
     depends_on:
       caddy:
         condition: service_healthy

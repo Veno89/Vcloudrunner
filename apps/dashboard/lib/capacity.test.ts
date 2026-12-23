@@ -8,7 +8,7 @@ function capacity(input: { docker?: number; used?: number; committed?: number; f
   return {
     committedBytes: input.committed ?? 0,
     host: { computerName: 'PC', operatingSystem: 'Windows 11', cpuPercent: 5, memoryTotalBytes: 32 * GB, memoryFreeBytes: input.free ?? 12 * GB, diskTotalBytes: 500 * GB, diskFreeBytes: input.disk ?? 200 * GB, lanAddresses: [] },
-    system: { docker: { version: '29', cpus: 8, memoryBytes: input.docker ?? 16 * GB, operatingSystem: '' }, apps: { cpuPercent: 0, memoryBytes: input.used ?? GB }, disk: { totalBytes: 1000 * GB, freeBytes: 900 * GB }, sampledAt: '' }
+    system: { docker: { version: '29', cpus: 8, memoryBytes: input.docker ?? 16 * GB, operatingSystem: '' }, apps: { cpuPercent: 0, memoryBytes: input.used ?? GB }, disk: { totalBytes: 1000 * GB, freeBytes: 900 * GB }, access: { homeNetwork: false, tunnel: 'off' }, sampledAt: '' }
   };
 }
 
