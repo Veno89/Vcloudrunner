@@ -375,6 +375,15 @@ const tests = {
     await assert.rejects(platform.api('PUT', `/projects/${app.id}/auto-deploy`, { enabled: true }), { code: 'AUTOMATION_NOT_POSSIBLE' });
   },
 
+  async missing() {
+    const app = await deploy('storage-app', { name: 'missing' });
+    await platform.open(app.slug, '/write');
+    // Somebody deletes the container in Docker Desktop.
+    execFileSync('docker', ['rm', '--force', execFileSync('docker', ['ps', '--quiet', '--filter', `label=vcloudrunner.project-id=${app.id}`], { encoding: 'utf8' }).trim()]);
+    await eventually(async () => assert.equal((await platform.open(app.slug)).text, 'x'), 90);
+    assert.equal((await platform.deployments(app.id))[0].status, 'running');
+  },
+
   async refusals() {
     await assert.rejects(platform.api('POST', '/auth/register', { name: 'x', email: 'other@example.com', password: 'long enough password' }), { code: 'REGISTRATION_CLOSED' });
     assert.equal((await request(platform.dashboardPort, 'evil.example.com')).status, 421);

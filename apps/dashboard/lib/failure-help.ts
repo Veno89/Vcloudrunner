@@ -190,7 +190,7 @@ const BY_CODE: Record<string, FailureHelp> = {
   CONTAINER_MISSING: {
     title: 'The application was removed outside Vcloudrunner',
     reason: 'Its container was deleted, for example in Docker Desktop.',
-    steps: ['Deploy it again. Stored data is kept.'],
+    steps: ['Wait a minute. It is usually brought back by itself.', 'If it stays off, deploy it again. Stored data is kept.'],
     actions: ['retry']
   },
   DEPLOYMENT_STUCK: {

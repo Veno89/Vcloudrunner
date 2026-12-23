@@ -1,11 +1,11 @@
 import { request } from 'node:http';
 
 import { deriveInternalToken } from '@vcloudrunner/shared-types/sealed';
-import { and, asc, eq, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, lte } from 'drizzle-orm';
 
 import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/client.js';
-import { projects, scheduledRequests } from '../../db/schema.js';
+import { deployments, projects, scheduledRequests } from '../../db/schema.js';
 import { AutomationNotPossibleError, DomainError, ProjectNotFoundError, ScheduledRequestNotFoundError } from '../../server/domain-errors.js';
 import type { WorkerRuntime } from '../../services/worker-runtime.client.js';
 import { nextRun } from '../backups/backup-schedule.js';
@@ -61,7 +61,7 @@ function sendToApplication(input: { host: string; path: string; method: string; 
 }
 
 interface AutomationDependencies {
-  deploymentsService: Pick<DeploymentsService, 'deployAllServices'>;
+  deploymentsService: Pick<DeploymentsService, 'deployAllServices' | 'rollbackToDeployment'>;
   environmentService: Pick<EnvironmentService, 'list'>;
   runtime: Pick<WorkerRuntime, 'readGitHead'>;
   githubTokens: { getInstallationForProject(installationId: number | null): Promise<string | null> };
@@ -90,10 +90,28 @@ export class AutomationService {
     };
     repeat(() => this.runDueRequests(), SCHEDULE_TICK_MS);
     repeat(() => this.deployNewCommits(), GIT_TICK_MS);
+    repeat(() => this.restoreMissingApplications(), SCHEDULE_TICK_MS);
   }
 
   stop() {
     this.timers.forEach(clearInterval);
+  }
+
+  /**
+   * Brings applications back whose containers were removed from outside, for example by
+   * uninstalling and installing again. The stored version is started, so nothing is built. If that
+   * fails, the new deployment carries another reason and is not repeated.
+   */
+  async restoreMissingApplications() {
+    const newest = await this.db.selectDistinctOn([deployments.projectId, deployments.serviceName], {
+      id: deployments.id, projectId: deployments.projectId, status: deployments.status, errorCode: deployments.errorCode, imageTag: deployments.imageTag
+    }).from(deployments).orderBy(deployments.projectId, deployments.serviceName, desc(deployments.createdAt));
+    for (const row of newest) {
+      if (row.status === 'failed' && row.errorCode === 'CONTAINER_MISSING' && row.imageTag) {
+        await this.dependencies.deploymentsService.rollbackToDeployment({ projectId: row.projectId, deploymentId: row.id, correlationId: `restore-${row.id}` })
+          .catch((error: unknown) => this.dependencies.logger.warn({ error, deploymentId: row.id }, 'a missing application could not be brought back'));
+      }
+    }
   }
 
   // ---- Scheduled requests ----
