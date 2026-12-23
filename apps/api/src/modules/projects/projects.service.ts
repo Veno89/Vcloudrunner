@@ -6,7 +6,6 @@ import {
 import { env } from '../../config/env.js';
 import {
   ProjectDomainAlreadyExistsError,
-  ProjectDomainDeactivationFailedError,
   ProjectDomainNotFoundError,
   ProjectDomainRemovalNotAllowedError,
   ProjectDomainReservedError,
@@ -474,20 +473,12 @@ export class ProjectsService {
       throw new ProjectDomainRemovalNotAllowedError();
     }
 
-    if (record.deploymentId) {
-      try {
-        await this.domainRoutes.deactivateRoute({
-          host: record.host
-        });
-      } catch {
-        throw new ProjectDomainDeactivationFailedError(record.host);
-      }
-    }
-
     const removed = await this.domainsRepository.removeDomain(input.projectId, input.domainId);
     if (!removed) {
       throw new ProjectDomainNotFoundError();
     }
+
+    await this.domainRoutes.syncRoutes();
   }
 
   async getProjectInvitationClaim(claimToken: string): Promise<ProjectInvitationClaimRecord> {
@@ -738,6 +729,8 @@ export class ProjectsService {
 
   async removeProject(input: {
     projectId: string;
+    /** Also deletes stored files. Databases of the project are always removed. */
+    deleteData?: boolean;
   }) {
     const project = await this.repository.findById(input.projectId);
     if (!project) {
@@ -751,8 +744,8 @@ export class ProjectsService {
       );
     }
 
-    const projectDomains = await this.domainsRepository.listDomains(input.projectId);
-    await this.deactivateProjectRoutes(projectDomains);
+    // Containers go first: an application must not lose its database while it is still running.
+    await this.domainRoutes.removeProject(input.projectId, { deleteData: input.deleteData === true });
 
     const projectDatabases = await this.projectDatabasesService.listProjectDatabases(input.projectId);
     for (const projectDatabase of projectDatabases) {
@@ -883,22 +876,6 @@ export class ProjectsService {
       }
 
       throw error;
-    }
-  }
-
-  private async deactivateProjectRoutes(domains: ProjectDomainRecord[]) {
-    for (const record of domains) {
-      if (!record.deploymentId) {
-        continue;
-      }
-
-      try {
-        await this.domainRoutes.deactivateRoute({
-          host: record.host
-        });
-      } catch {
-        throw new ProjectDomainDeactivationFailedError(record.host);
-      }
     }
   }
 }

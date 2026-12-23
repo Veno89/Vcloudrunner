@@ -31,6 +31,7 @@ export class BackgroundScheduler {
     private readonly stateService: DeploymentStateService,
     private readonly heartbeatRedis: Redis,
     private readonly logger: Logger,
+    private readonly reconcile: () => Promise<unknown> = async () => undefined,
     private readonly clock: SchedulerClock = defaultClock
   ) {
     this.registerTasks();
@@ -74,6 +75,11 @@ export class BackgroundScheduler {
           const count = await this.stateService.recoverStuckDeployments();
           if (count > 0) this.logger.warn('stuck deployment recovery sweep completed', { recoveredCount: count });
         },
+      },
+      {
+        name: 'reconcile',
+        intervalMs: env.RECONCILE_INTERVAL_MS,
+        handler: () => this.reconcile().then(() => undefined),
       },
       {
         name: 'heartbeat',

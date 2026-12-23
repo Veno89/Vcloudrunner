@@ -1,0 +1,87 @@
+{
+  "admin": {
+    "listen": "unix//run/caddy-admin/admin.sock",
+    "config": {
+      "persist": false
+    }
+  },
+  "logging": {
+    "logs": {
+      "default": {
+        "level": "WARN"
+      }
+    }
+  },
+  "apps": {
+    "http": {
+      "servers": {
+        "dashboard": {
+          "listen": [
+            ":8000"
+          ],
+          "automatic_https": {
+            "disable": true
+          },
+          "routes": [
+            {
+              "match": [
+                {
+                  "host": [
+                    "localhost",
+                    "127.0.0.1",
+                    "[::1]"
+                  ],
+                  "path": [
+                    "/agent/*"
+                  ]
+                }
+              ],
+              "handle": [
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [
+                    {
+                      "dial": "api:4000"
+                    }
+                  ]
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [
+                {
+                  "host": [
+                    "localhost",
+                    "127.0.0.1",
+                    "[::1]"
+                  ]
+                }
+              ],
+              "handle": [
+                {
+                  "handler": "reverse_proxy",
+                  "upstreams": [
+                    {
+                      "dial": "dashboard:3001"
+                    }
+                  ]
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "handle": [
+                {
+                  "handler": "static_response",
+                  "status_code": 421,
+                  "body": "Open the dashboard through localhost."
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

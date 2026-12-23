@@ -8,7 +8,6 @@ import { DeploymentStateService } from './deployment-state.service.js';
 function hasDependencyOverrides(options: CreateDeploymentStateServiceDependenciesOptions) {
   return (
     options.pool !== undefined ||
-    options.ingressManager !== undefined ||
     options.archiveUploader !== undefined ||
     options.archiveStore !== undefined ||
     options.archiveBuilder !== undefined

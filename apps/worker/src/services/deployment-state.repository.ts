@@ -1,4 +1,7 @@
+import type { DeploymentStage } from '@vcloudrunner/shared-types';
+
 import { env } from '../config/env.js';
+import type { AppRoute } from './ingress/caddy-config.js';
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -10,6 +13,8 @@ export interface QueryResult<T = Record<string, unknown>> {
 
 export interface Queryable {
   query: (text: string, params?: unknown[]) => Promise<QueryResult>;
+  /** Present on a pool. A transaction must stay on one connection. */
+  connect?: () => Promise<Queryable & { release: () => void }>;
 }
 
 export interface SuccessInput {
@@ -17,7 +22,6 @@ export interface SuccessInput {
   containerId: string;
   imageTag: string;
   internalPort: number;
-  hostPort: number | null;
   runtimeUrl: string | null;
   projectId: string;
   projectSlug: string;
@@ -34,12 +38,25 @@ interface StuckDeploymentRow {
   status: string;
 }
 
-interface RunningContainerRow {
+export interface DeploymentContainerRow {
   deployment_id: string;
+  project_id: string;
+  service_name: string;
+  status: 'running' | 'stopped' | string;
   container_id: string;
-  project_slug: string;
-  runtime_url: string | null;
-  route_hosts: string[];
+  internal_port: number;
+  service_kind: string | null;
+}
+
+interface AppRouteRow {
+  id: string;
+  name: string;
+  slug: string;
+  visibility: AppRoute['visibility'];
+  network_port: number | null;
+  hosts: string[];
+  container_id: string | null;
+  internal_port: number | null;
 }
 
 interface ArchiveCandidateRow {
@@ -70,68 +87,84 @@ export class DeploymentStateRepository {
     );
   }
 
+  /** Makes a deployment the live one and marks the version it replaces as superseded. */
   async markRunning(input: SuccessInput) {
-    await this.pool.query('begin');
-    try {
-      await this.pool.query(
+    await this.transaction(async (client) => {
+      await client.query(
+        `update deployments previous
+         set status = 'superseded', runtime_url = null, finished_at = now(), updated_at = now()
+         from deployments current
+         where current.id = $1
+           and previous.id <> current.id
+           and previous.project_id = current.project_id
+           and previous.service_name = current.service_name
+           and previous.status in ('running', 'stopped')`,
+        [input.deploymentId]
+      );
+      await client.query(
         `update deployments
-         set status = 'running', runtime_url = $2, updated_at = now()
+         set status = 'running', stage = 'ready', runtime_url = $2, image_tag = $3,
+             error_code = null, error_message = null, finished_at = null, updated_at = now()
          where id = $1`,
-        [input.deploymentId, input.runtimeUrl]
+        [input.deploymentId, input.runtimeUrl, input.imageTag]
+      );
+      await client.query(
+        `insert into containers (deployment_id, container_id, image, internal_port, host_port, is_healthy)
+         values ($1, $2, $3, $4, null, true)
+         on conflict (deployment_id) do update
+         set container_id = excluded.container_id,
+             image = excluded.image,
+             internal_port = excluded.internal_port,
+             is_healthy = true,
+             updated_at = now()`,
+        [input.deploymentId, input.containerId, input.imageTag, input.internalPort]
       );
 
-      if (input.hostPort !== null) {
-        await this.pool.query(
-          `insert into containers (deployment_id, container_id, image, internal_port, host_port, is_healthy)
-           values ($1, $2, $3, $4, $5, false)
-           on conflict (deployment_id) do update
-           set container_id = excluded.container_id,
-               image = excluded.image,
-               internal_port = excluded.internal_port,
-               host_port = excluded.host_port,
-               updated_at = now()`,
-          [input.deploymentId, input.containerId, input.imageTag, input.internalPort, input.hostPort]
+      for (const host of input.routeHosts ?? []) {
+        await client.query(
+          `insert into domains (project_id, deployment_id, host, target_port)
+           values ($1, $2, $3, $4)
+           on conflict (host) do update
+           set deployment_id = excluded.deployment_id,
+               target_port = excluded.target_port,
+               updated_at = now()
+           where domains.project_id = excluded.project_id`,
+          [input.projectId, input.deploymentId, host, input.internalPort]
         );
-
-        const routeHosts = input.routeHosts ?? [`${input.projectSlug}.${env.PLATFORM_DOMAIN}`];
-
-        for (const host of routeHosts) {
-          await this.pool.query(
-            `insert into domains (project_id, deployment_id, host, target_port)
-             values ($1, $2, $3, $4)
-             on conflict (host) do update
-             set deployment_id = excluded.deployment_id,
-                 target_port = excluded.target_port,
-                 updated_at = now()`,
-            [input.projectId, input.deploymentId, host, input.hostPort]
-          );
-        }
       }
-
-      await this.pool.query('commit');
-    } catch (error) {
-      try {
-        await this.pool.query('rollback');
-      } catch (rollbackError) {
-        throw new Error(`${getErrorMessage(error)} (rollback failed: ${getErrorMessage(rollbackError)})`);
-      }
-      throw error;
-    }
+    });
   }
 
-  async markStatusFailed(deploymentId: string) {
+  async markStage(deploymentId: string, stage: DeploymentStage) {
+    await this.pool.query(
+      'update deployments set stage = $2, updated_at = now() where id = $1',
+      [deploymentId, stage]
+    );
+  }
+
+  async markStatusFailed(deploymentId: string, failure: { code: string; message: string }) {
     await this.pool.query(
       `update deployments
-       set status = 'failed', runtime_url = null, finished_at = now(), updated_at = now()
+       set status = 'failed', runtime_url = null, error_code = $2, error_message = $3,
+           finished_at = now(), updated_at = now()
        where id = $1`,
-      [deploymentId]
+      [deploymentId, failure.code, failure.message.slice(0, 4000)]
     );
   }
 
   async markStatusStopped(deploymentId: string) {
     await this.pool.query(
       `update deployments
-       set status = 'stopped', runtime_url = null, finished_at = now(), updated_at = now()
+       set status = 'stopped', finished_at = now(), updated_at = now()
+       where id = $1`,
+      [deploymentId]
+    );
+  }
+
+  async markStatusRunning(deploymentId: string) {
+    await this.pool.query(
+      `update deployments
+       set status = 'running', finished_at = null, updated_at = now()
        where id = $1`,
       [deploymentId]
     );
@@ -142,6 +175,20 @@ export class DeploymentStateRepository {
       `insert into deployment_logs (deployment_id, level, message)
        values ($1, $2, $3)`,
       [input.deploymentId, input.level, input.message.slice(0, 10000)]
+    );
+  }
+
+  async insertLogs(deploymentId: string, lines: Array<{ level: string; message: string }>) {
+    if (lines.length === 0) {
+      return;
+    }
+
+    // clock_timestamp keeps the order of lines that are written together.
+    await this.pool.query(
+      `insert into deployment_logs (deployment_id, level, message, timestamp)
+       select $1, line.level, line.message, clock_timestamp() + (line.position * interval '1 microsecond')
+       from unnest($2::text[], $3::text[]) with ordinality as line(level, message, position)`,
+      [deploymentId, lines.map((line) => line.level), lines.map((line) => line.message.slice(0, 10000))]
     );
   }
 
@@ -219,27 +266,134 @@ export class DeploymentStateRepository {
     return result.rows as unknown as StuckDeploymentRow[];
   }
 
-  async listRunningDeploymentContainers() {
+  /** Deployments that own a container, with the state a person asked for. */
+  async listDeploymentContainers() {
     const result = await this.pool.query(
-      `select d.id as deployment_id,
-              c.container_id,
-              p.slug as project_slug,
-              d.runtime_url,
-              coalesce(
-                array_agg(dom.host order by dom.host) filter (where dom.host is not null),
-                array[]::text[]
-              ) as route_hosts
+      `select d.id as deployment_id, d.project_id, d.service_name, d.status, c.container_id, c.internal_port,
+              d.metadata->'service'->>'kind' as service_kind
        from deployments d
        join containers c on c.deployment_id = d.id
-       join projects p on p.id = d.project_id
-       left join domains dom on dom.deployment_id = d.id
-       where d.status = 'running'
-       group by d.id, c.container_id, p.slug, d.runtime_url
-       order by d.updated_at asc`,
-      []
+       where d.status in ('running', 'stopped')`
     );
 
-    return result.rows as unknown as RunningContainerRow[];
+    return result.rows as unknown as DeploymentContainerRow[];
+  }
+
+  async findDeploymentContainer(deploymentId: string) {
+    const rows = await this.pool.query(
+      `select d.id as deployment_id, d.project_id, d.service_name, d.status, c.container_id, c.internal_port,
+              d.metadata->'service'->>'kind' as service_kind
+       from deployments d
+       join containers c on c.deployment_id = d.id
+       where d.id = $1`,
+      [deploymentId]
+    );
+
+    return (rows.rows[0] ?? null) as unknown as DeploymentContainerRow | null;
+  }
+
+  async listActiveDeploymentIds() {
+    const result = await this.pool.query(`select id from deployments where status in ('queued', 'building')`);
+    return result.rows.map((row) => String(row.id));
+  }
+
+  async listBusyServices() {
+    const result = await this.pool.query(
+      `select distinct project_id, service_name from deployments where status = 'building'`
+    );
+    return result.rows.map((row) => ({ projectId: String(row.project_id), serviceName: String(row.service_name) }));
+  }
+
+  /** What the proxy should serve, one row per project that has ever had a public service running. */
+  async listAppRoutes(): Promise<AppRoute[]> {
+    const result = await this.pool.query(
+      `select p.id, p.name, p.slug, p.visibility, p.network_port,
+              coalesce(hosts.hosts, array[]::text[]) as hosts,
+              live.container_id, live.internal_port
+       from projects p
+       left join lateral (
+         select array_agg(dom.host::text order by dom.host) as hosts
+         from domains dom
+         where dom.project_id = p.id
+       ) hosts on true
+       left join lateral (
+         select c.container_id, c.internal_port
+         from deployments d
+         join containers c on c.deployment_id = d.id
+         where d.project_id = p.id
+           and d.status = 'running'
+           and coalesce(d.metadata->'service'->>'exposure', 'public') = 'public'
+           and coalesce(d.metadata->'service'->>'kind', 'web') = 'web'
+         order by d.created_at desc
+         limit 1
+       ) live on true
+       order by p.slug`
+    );
+
+    return (result.rows as unknown as AppRouteRow[]).map((row) => {
+      const localSuffix = `.${env.PLATFORM_DOMAIN}`;
+      const defaultHost = `${row.slug}${localSuffix}`;
+
+      return {
+        projectId: row.id,
+        name: row.name,
+        localHosts: [...new Set([defaultHost, ...row.hosts.filter((host) => host.endsWith(localSuffix))])],
+        publicHosts: row.hosts.filter((host) => !host.endsWith(localSuffix)),
+        visibility: row.visibility,
+        networkPort: row.network_port,
+        // Docker resolves a container's short id on the project network.
+        upstream: row.container_id ? `${row.container_id.slice(0, 12)}:${row.internal_port}` : null
+      };
+    });
+  }
+
+  /** Images of older versions that are no longer needed for a rollback. */
+  async listExpiredImages(projectId: string, serviceName: string, versionsToKeep: number) {
+    const result = await this.pool.query(
+      `select id, image_tag
+       from deployments
+       where project_id = $1 and service_name = $2 and image_tag is not null
+         and status in ('superseded', 'failed')
+       order by created_at desc
+       offset $3`,
+      [projectId, serviceName, versionsToKeep]
+    );
+
+    return result.rows as unknown as Array<{ id: string; image_tag: string }>;
+  }
+
+  /** Deletes the records of folder copies that no kept version needs, and returns their ids. */
+  async takeExpiredSnapshots(projectId: string, snapshotsToKeep: number) {
+    const result = await this.pool.query(
+      `delete from source_snapshots
+       where id in (
+         select snapshot.id
+         from source_snapshots snapshot
+         where snapshot.project_id = $1
+           and not exists (
+             select 1 from deployments d
+             where d.source_snapshot_id = snapshot.id and d.status in ('queued', 'building', 'running', 'stopped')
+           )
+         order by snapshot.created_at desc
+         offset $2
+       )
+       returning id`,
+      [projectId, snapshotsToKeep]
+    );
+
+    return result.rows.map((row) => String(row.id));
+  }
+
+  async forgetImage(imageTag: string) {
+    await this.pool.query('update deployments set image_tag = null, updated_at = now() where image_tag = $1', [imageTag]);
+  }
+
+  async isImageInUse(imageTag: string) {
+    const result = await this.pool.query(
+      `select 1 from deployments where image_tag = $1 and status in ('running', 'stopped', 'queued', 'building') limit 1`,
+      [imageTag]
+    );
+    return result.rows.length > 0;
   }
 
   async listArchivableDeploymentIds() {
@@ -272,6 +426,28 @@ export class DeploymentStateRepository {
     );
 
     return result.rows as unknown as DeploymentLogRow[];
+  }
+
+  private async transaction(run: (client: Queryable) => Promise<void>) {
+    const connection = await this.pool.connect?.();
+    const client = connection ?? this.pool;
+
+    try {
+      await client.query('begin');
+      try {
+        await run(client);
+        await client.query('commit');
+      } catch (error) {
+        try {
+          await client.query('rollback');
+        } catch (rollbackError) {
+          throw new Error(`${getErrorMessage(error)} (rollback failed: ${getErrorMessage(rollbackError)})`);
+        }
+        throw error;
+      }
+    } finally {
+      connection?.release();
+    }
   }
 
   private normalizeMetadata(value: unknown): Record<string, unknown> {

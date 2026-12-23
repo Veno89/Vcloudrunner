@@ -1,0 +1,134 @@
+import { createHash } from 'node:crypto';
+
+import type { ProjectVisibility } from '@vcloudrunner/shared-types';
+
+/** One project as the proxy sees it. `upstream` is null while the application is not running. */
+export interface AppRoute {
+  projectId: string;
+  name: string;
+  localHosts: string[];
+  publicHosts: string[];
+  visibility: ProjectVisibility;
+  networkPort: number | null;
+  upstream: string | null;
+}
+
+export interface CaddyConfigInput {
+  apps: AppRoute[];
+  adminSocket: string;
+  dashboardUpstream: string;
+  apiUpstream: string;
+  platformDomain: string;
+}
+
+type Json = Record<string, unknown>;
+
+const DASHBOARD_PORT = 8000;
+const LOCAL_APPS_PORT = 8080;
+const PUBLIC_APPS_PORT = 8081;
+
+/**
+ * Open WebSocket connections survive a configuration change for this long. Without it, deploying
+ * one application would disconnect the players of every other one.
+ */
+const STREAM_CLOSE_DELAY = '12h';
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+}
+
+function messagePage(status: number, title: string, text: string): Json {
+  return {
+    handler: 'static_response',
+    status_code: status,
+    headers: { 'Content-Type': ['text/html; charset=utf-8'], 'Cache-Control': ['no-store'] },
+    body: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0f14;color:#e6edf3;font:16px/1.5 system-ui,sans-serif}main{max-width:26rem;padding:2rem}h1{font-size:1.25rem;margin:0 0 .5rem}p{margin:0;color:#9fb0c0}</style><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p></main></html>`
+  };
+}
+
+function appHandlers(app: AppRoute, options: { plainHttp: boolean }): Json[] {
+  if (!app.upstream) {
+    return [messagePage(503, `${app.name} is not running`, 'Start it from the Vcloudrunner dashboard, then reload this page.')];
+  }
+
+  return [{
+    handler: 'reverse_proxy',
+    upstreams: [{ dial: app.upstream }],
+    stream_close_delay: STREAM_CLOSE_DELAY,
+    ...(options.plainHttp
+      ? {
+          // This policy makes browsers load every file over HTTPS, which does not exist here.
+          headers: {
+            response: {
+              replace: {
+                'Content-Security-Policy': [{ search_regexp: ';?\\s*upgrade-insecure-requests', replace: '' }]
+              }
+            }
+          }
+        }
+      : {})
+  }];
+}
+
+function hostRoute(hosts: string[], handle: Json[]): Json {
+  return { match: [{ host: hosts }], handle, terminal: true };
+}
+
+function server(listen: string, routes: Json[]): Json {
+  return { listen: [listen], routes, automatic_https: { disable: true } };
+}
+
+/**
+ * The complete proxy configuration. The dashboard, local applications, home-network applications
+ * and public applications are separate listeners, so opening one up can never expose another.
+ */
+export function renderCaddyConfig(input: CaddyConfigInput): { config: Json; id: string } {
+  const proxyTo = (upstream: string): Json => ({
+    handler: 'reverse_proxy',
+    upstreams: [{ dial: upstream }],
+    flush_interval: -1
+  });
+
+  const servers: Record<string, Json> = {
+    // Only names for this computer are accepted, which stops DNS-rebinding attacks from websites.
+    dashboard: server(`:${DASHBOARD_PORT}`, [
+      hostRoute([`api.${input.platformDomain}`], [proxyTo(input.apiUpstream)]),
+      { match: [{ host: ['localhost', '127.0.0.1', '[::1]'], path: ['/agent/*'] }], handle: [proxyTo(input.apiUpstream)], terminal: true },
+      hostRoute(['localhost', '127.0.0.1', '[::1]'], [proxyTo(input.dashboardUpstream)]),
+      { handle: [messagePage(421, 'Unknown address', 'Open the dashboard on this computer through localhost.')] }
+    ]),
+    local: server(`:${LOCAL_APPS_PORT}`, [
+      ...input.apps
+        .filter((app) => app.localHosts.length > 0)
+        .map((app) => hostRoute(app.localHosts, appHandlers(app, { plainHttp: false }))),
+      { handle: [messagePage(404, 'No application here', 'This address does not belong to an application on this computer.')] }
+    ]),
+    public: server(`:${PUBLIC_APPS_PORT}`, [
+      ...input.apps
+        .filter((app) => app.visibility === 'public' && app.publicHosts.length > 0)
+        .map((app) => hostRoute(app.publicHosts, appHandlers(app, { plainHttp: false }))),
+      { handle: [{ handler: 'static_response', status_code: 404 }] }
+    ])
+  };
+
+  for (const app of input.apps) {
+    if (app.visibility === 'network' && app.networkPort !== null) {
+      servers[`network-${app.networkPort}`] = server(`:${app.networkPort}`, [
+        { handle: appHandlers(app, { plainHttp: true }) }
+      ]);
+    }
+  }
+
+  const http = { servers };
+  const id = `vcloudrunner-${createHash('sha256').update(JSON.stringify(http)).digest('hex').slice(0, 24)}`;
+
+  return {
+    id,
+    config: {
+      admin: { listen: `unix/${input.adminSocket}`, config: { persist: false } },
+      logging: { logs: { default: { level: 'WARN' } } },
+      // The id lets the platform ask the proxy whether it still runs this exact configuration.
+      apps: { http: { '@id': id, ...http } }
+    }
+  };
+}

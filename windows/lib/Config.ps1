@@ -1,0 +1,99 @@
+# Settings and secrets of this installation.
+
+function Get-VcrConfigPath { return Join-Path (Get-VcrHome) 'vcloudrunner.env' }
+
+function Read-VcrEnvFile([string]$Path) {
+    $values = [ordered]@{}
+    if (-not (Test-Path -LiteralPath $Path)) { return $values }
+    foreach ($line in [IO.File]::ReadAllLines($Path)) {
+        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$') {
+            $value = $Matches[2]
+            $name = $Matches[1]
+            if ($value -match '^"(.*)"$' -or $value -match "^'(.*)'$") { $value = $Matches[1] }
+            $values[$name] = $value
+        }
+    }
+    return $values
+}
+
+function Save-VcrConfig($Config) {
+    $path = Get-VcrConfigPath
+    $lines = @(
+        '# Settings and secrets of this Vcloudrunner installation.'
+        '# Keep a copy in a safe place: without ENCRYPTION_KEY, stored passwords cannot be read.'
+    )
+    foreach ($name in $Config.Keys) { $lines += "$name=$($Config[$name])" }
+    Write-VcrFile $path (($lines -join "`n") + "`n")
+    Protect-VcrFile $path
+    if (Test-Path -LiteralPath "$path.bak") { Protect-VcrFile "$path.bak" }
+}
+
+function New-VcrSecret([int]$Bytes = 32) {
+    $buffer = New-Object byte[] $Bytes
+    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $generator.GetBytes($buffer) } finally { $generator.Dispose() }
+    return (($buffer | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
+function Test-VcrPortFree([int]$Port) {
+    foreach ($address in @([Net.IPAddress]::Loopback, [Net.IPAddress]::Any)) {
+        $listener = New-Object Net.Sockets.TcpListener($address, $Port)
+        $listener.ExclusiveAddressUse = $true
+        try { $listener.Start() } catch { return $false } finally { $listener.Stop() }
+    }
+    return $true
+}
+
+function Find-VcrFreePort([int[]]$Candidates) {
+    foreach ($port in $Candidates) { if (Test-VcrPortFree $port) { return $port } }
+    Stop-WithProblem 'No free network port was found.' 'Close other server programs, such as IIS, XAMPP or Skype, and try again.'
+}
+
+function Test-VcrVolumeExists([string]$Name) {
+    return (Invoke-VcrTool 'docker' @('volume', 'inspect', $Name)).ExitCode -eq 0
+}
+
+function Initialize-VcrConfig {
+    # Creates missing settings. Existing values are never changed, so this is safe to repeat.
+    $path = Get-VcrConfigPath
+    $config = Read-VcrEnvFile $path
+    $isNew = $config.Count -eq 0
+
+    if ($isNew) {
+        $previous = Read-VcrEnvFile (Join-Path $script:VcrRoot '.env')
+        if ($previous.Contains('ENCRYPTION_KEY')) {
+            Write-VcrStep 'Taking over the settings of the existing installation (.env)'
+            $config = $previous
+        }
+        elseif (Test-VcrVolumeExists "$($script:VcrComposeProject)_postgres_data") {
+            # New secrets would lock the existing data away for good.
+            Stop-WithProblem 'Data of an earlier installation exists, but its settings file is missing.' `
+                "Put your copy of the settings file back at $path, then start again. If there is no copy and the old data may be deleted, choose Uninstall first."
+        }
+    }
+
+    $changed = $isNew
+    foreach ($secret in @(@('ENCRYPTION_KEY', 32), @('POSTGRES_PASSWORD', 24), @('APPS_POSTGRES_PASSWORD', 24), @('REDIS_PASSWORD', 24), @('HOST_AGENT_TOKEN', 32))) {
+        if (-not $config.Contains($secret[0]) -or -not $config[$secret[0]]) {
+            if ($secret[0] -eq 'APPS_POSTGRES_PASSWORD' -and (Test-VcrVolumeExists "$($script:VcrComposeProject)_apps_postgres_data")) {
+                # That server was created with the platform password, which stays its password.
+                $config[$secret[0]] = $config['POSTGRES_PASSWORD']
+            }
+            else { $config[$secret[0]] = New-VcrSecret $secret[1] }
+            $changed = $true
+        }
+    }
+    if (-not $config.Contains('VCR_DASHBOARD_PORT')) {
+        $config['VCR_DASHBOARD_PORT'] = [string](Find-VcrFreePort @(8000, 8010, 8020, 18000))
+        $changed = $true
+    }
+    if (-not $config.Contains('VCR_APPS_PORT')) {
+        # Port 80 gives the shortest addresses, but other programs often use it.
+        $config['VCR_APPS_PORT'] = [string](Find-VcrFreePort @(80, 8080, 8088, 8880, 18080))
+        $changed = $true
+    }
+    if (-not $config.Contains('VCR_NETWORK_BIND')) { $config['VCR_NETWORK_BIND'] = '127.0.0.1'; $changed = $true }
+
+    if ($changed) { Save-VcrConfig $config }
+    return $config
+}

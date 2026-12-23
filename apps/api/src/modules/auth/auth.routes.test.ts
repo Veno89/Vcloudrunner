@@ -102,6 +102,7 @@ async function withAuthRoutesApp(
   app.register(errorHandlerPlugin);
   app.register(authContextPlugin, { dbClient: mockDbClient });
   app.register(createAuthRoutes({
+    isRegistrationOpen: async () => true,
     getViewer: options.getViewer ?? (async (actor) => ({
       ...actor,
       authMode: actor.authSource === 'database-token' || actor.authSource === 'bootstrap-token'

@@ -1,0 +1,70 @@
+import Docker from 'dockerode';
+
+import { env } from './config/env.js';
+import { logger } from './logger/logger.js';
+import { AppNetworks } from './services/app-networks.js';
+import { createDeploymentEventSink } from './services/deployment-event-sink.factory.js';
+import { DeploymentRunner } from './services/deployment-runner.js';
+import { createDeploymentStateQueryable } from './services/deployment-state-queryable.factory.js';
+import { createDeploymentStateRepository } from './services/deployment-state.repository.factory.js';
+import { createDeploymentStateService } from './services/deployment-state.service.factory.js';
+import { CaddyIngressManager } from './services/ingress/caddy-ingress-manager.js';
+import { createInternalApi } from './services/internal-api.js';
+import { ReadinessProbe } from './services/readiness-probe.js';
+import { RuntimeControl } from './services/runtime-control.js';
+import { RuntimeReconciler } from './services/runtime-reconciler.js';
+import { DockerContainerRuntimeManager } from './services/runtime/docker-container-runtime-manager.js';
+import { DockerImageBuilder } from './services/runtime/docker-image-builder.js';
+import { VersionRetention } from './services/version-retention.js';
+import { createDeploymentJobProcessor } from './workers/deployment-job-processor.js';
+
+/** Creates every service of the worker once and connects them. */
+export function composeWorker() {
+  const docker = new Docker({ socketPath: env.DOCKER_SOCKET_PATH });
+  const pool = createDeploymentStateQueryable();
+  const repository = createDeploymentStateRepository(pool);
+  const stateService = createDeploymentStateService({ pool });
+
+  const runtime = new DockerContainerRuntimeManager(docker);
+  const networks = new AppNetworks(runtime);
+  const readiness = new ReadinessProbe(runtime, networks);
+  const imageBuilder = new DockerImageBuilder();
+  const ingress = new CaddyIngressManager(() => repository.listAppRoutes());
+  const runner = new DeploymentRunner(imageBuilder, runtime, networks, readiness);
+  const retention = new VersionRetention(repository, imageBuilder, runtime, networks, docker);
+  const control = new RuntimeControl(repository, runtime, networks, readiness, ingress, docker);
+  const reconciler = new RuntimeReconciler(
+    {
+      listDeploymentContainers: () => repository.listDeploymentContainers(),
+      listActiveDeploymentIds: () => repository.listActiveDeploymentIds(),
+      listBusyServices: () => repository.listBusyServices(),
+      markFailed: (deploymentId, message, code) => stateService.markFailed(deploymentId, message, code)
+    },
+    runtime,
+    networks,
+    ingress,
+    logger
+  );
+
+  return {
+    stateService,
+    reconciler,
+    processDeployment: createDeploymentJobProcessor({
+      runtimeExecutor: runner,
+      stateService,
+      ingressManager: ingress,
+      logger,
+      eventSink: createDeploymentEventSink(),
+      afterActivation: (job) => retention.removeExpiredVersions(job.projectId, job.serviceName ?? 'app')
+    }),
+    internalApi: createInternalApi({
+      control,
+      syncRoutes: () => ingress.syncRoutes(),
+      removeProject: async (projectId, options) => {
+        await retention.removeProject(projectId, options);
+        await ingress.syncRoutes();
+      },
+      logger
+    })
+  };
+}

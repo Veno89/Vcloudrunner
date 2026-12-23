@@ -113,3 +113,8 @@ warnings, and no way to use a project that is not on GitHub.
 ## Progress
 
 - **Phase 0**: done.
+- **Phase 1**: done. Windows launcher (`Vcloudrunner.cmd`, `windows/`), automatic secrets, ports,
+  migrations and health checks; loopback-only ports; separate networks and application database
+  server; owner-only sign-up; readiness checks, replace-then-retire, real rollback, start/stop,
+  build and runtime logs, reconciliation after restarts. The folder helper and the import, analysis
+  and launch API are included as well.

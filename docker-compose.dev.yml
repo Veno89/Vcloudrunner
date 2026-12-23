@@ -1,0 +1,9 @@
+# For working on Vcloudrunner itself: opens the databases to programs on this computer.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis apps-postgres
+services:
+  postgres:
+    ports: ['127.0.0.1:55432:5432']
+  apps-postgres:
+    ports: ['127.0.0.1:55433:5432']
+  redis:
+    ports: ['127.0.0.1:6379:6379']

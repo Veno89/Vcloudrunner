@@ -336,6 +336,7 @@ export class ProjectDatabasesService {
     projectId: string;
     name: string;
     serviceNames: string[];
+    envKey?: string;
   }): Promise<ProjectDatabaseViewRecord> {
     const project = await this.requireProject(input.projectId);
     const normalizedName = normalizeManagedDatabaseName(input.name);
@@ -367,6 +368,7 @@ export class ProjectDatabasesService {
         databaseName,
         username,
         encryptedPassword,
+        envKey: input.envKey ?? null,
         serviceNames: validatedServiceNames
       });
     } catch (error) {
@@ -1018,7 +1020,8 @@ export class ProjectDatabasesService {
       try {
         await this.managedPostgresProvisioner.deprovision({
           databaseName: record.databaseName,
-          username: record.username
+          username: record.username,
+          connectionHost: record.connectionHost
         });
       } catch {
         throw new ProjectDatabaseDeprovisioningFailedError();
@@ -1040,7 +1043,10 @@ export class ProjectDatabasesService {
       input.serviceName
     );
 
-    return records.reduce<Record<string, string>>((envVars, record) => {
+    // Most applications read DATABASE_URL. With several databases, the oldest one gets that name.
+    const namesInUse = new Set(records.map((record) => record.envKey).filter(Boolean));
+
+    return records.reduce<Record<string, string>>((envVars, record, index) => {
       if (!record.connectionHost || !record.connectionPort || !record.connectionSslMode) {
         return envVars;
       }
@@ -1058,6 +1064,7 @@ export class ProjectDatabasesService {
 
       return {
         ...envVars,
+        ...(record.envKey ? { [record.envKey]: connectionString } : index === 0 && !namesInUse.has('DATABASE_URL') ? { DATABASE_URL: connectionString } : {}),
         [generatedEnvironment.databaseUrlKey]: connectionString,
         [generatedEnvironment.hostKey]: record.connectionHost,
         [generatedEnvironment.portKey]: String(record.connectionPort),

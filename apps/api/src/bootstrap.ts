@@ -1,4 +1,5 @@
 import { env } from './config/env.js';
+import { runMigrations } from './db/migrate.js';
 import { buildServer } from './server/build-server.js';
 import { initTelemetry, shutdownTelemetry } from './telemetry/otel.js';
 
@@ -22,6 +23,7 @@ type ExitFn = (code: number) => void | never;
 
 interface BootstrapDependencies {
   env?: BootstrapEnv;
+  runMigrations?: () => Promise<void>;
   buildServer?: () => BootstrapApp;
   initTelemetry?: () => Promise<void>;
   shutdownTelemetry?: () => Promise<void>;
@@ -36,6 +38,7 @@ const fallbackLogger: BootstrapLogger = {
 
 export function createApiLifecycle(dependencies: BootstrapDependencies = {}) {
   const config = dependencies.env ?? env;
+  const applyMigrations = dependencies.runMigrations ?? runMigrations;
   const buildApp = dependencies.buildServer ?? buildServer;
   const startTelemetry = dependencies.initTelemetry ?? initTelemetry;
   const stopTelemetry = dependencies.shutdownTelemetry ?? shutdownTelemetry;
@@ -102,6 +105,7 @@ export function createApiLifecycle(dependencies: BootstrapDependencies = {}) {
     startPromise = (async () => {
       try {
         await startTelemetry();
+        await applyMigrations();
         app = buildApp();
         await app.listen({
           host: config.HOST,

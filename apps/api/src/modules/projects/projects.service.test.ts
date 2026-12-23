@@ -20,7 +20,7 @@ const {
 } = await import('../../services/project-invitation-delivery.service.js');
 const {
   ProjectDomainAlreadyExistsError,
-  ProjectDomainDeactivationFailedError,
+  RuntimeUnavailableError,
   ProjectDomainNotFoundError,
   ProjectDomainRemovalNotAllowedError,
   ProjectDomainReservedError,
@@ -287,7 +287,7 @@ test('listProjectDomains classifies undeployed custom domains as pending', async
   assert.match(domains[0]?.claimDnsRecordValue ?? '', /^vcloudrunner-verify=/);
   assert.equal(domains[0]?.verificationDnsRecordType, 'TXT');
   assert.equal(domains[0]?.routingDnsRecordType, 'CNAME');
-  assert.equal(domains[0]?.routingDnsRecordValue, 'example-project.platform.local');
+  assert.equal(domains[0]?.routingDnsRecordValue, 'example-project.localhost');
   assert.equal(domains[0]?.verificationStatusChangedAt, null);
   assert.equal(domains[0]?.verificationVerifiedAt, null);
   assert.equal(domains[0]?.ownershipStatusChangedAt, null);
@@ -588,7 +588,7 @@ test('listProjectDomains merges DNS and TLS diagnostics only when explicitly req
   });
 
   assert.deepEqual(diagnosticsCalls, [{
-    defaultHost: 'example-project.platform.local',
+    defaultHost: 'example-project.localhost',
     domains: [{
       host: 'api.example.com',
       routeStatus: 'active'
@@ -1733,7 +1733,7 @@ test('createProjectDomain rejects reserved platform hosts', async (t) => {
   await assert.rejects(
     () => service.createProjectDomain({
       projectId: 'project-1',
-      host: 'example-project.platform.local'
+      host: 'example-project.localhost'
     }),
     ProjectDomainReservedError
   );
@@ -1834,7 +1834,7 @@ test('verifyProjectDomainClaim refreshes the targeted custom domain only', async
           verificationStatus: 'verified',
           verificationDetail: 'Ownership challenge verified through TXT record _vcloudrunner.api.example.com.',
           ownershipStatus: 'pending',
-          ownershipDetail: 'No public DNS records were found yet. Point this host at example-project.platform.local to verify ownership.',
+          ownershipDetail: 'No public DNS records were found yet. Point this host at example-project.localhost to verify ownership.',
           tlsStatus: 'pending',
           tlsDetail: 'TLS will be checked after this host is attached to a running deployment route.',
           certificateValidFrom: null,
@@ -1859,7 +1859,7 @@ test('verifyProjectDomainClaim refreshes the targeted custom domain only', async
   });
 
   assert.deepEqual(diagnosticsCalls, [{
-    defaultHost: 'example-project.platform.local',
+    defaultHost: 'example-project.localhost',
     domains: [{
       host: 'api.example.com',
       routeStatus: 'pending',
@@ -1883,12 +1883,12 @@ test('removeProjectDomain rejects attempts to remove the platform default host',
     id: 'domain-default',
     projectId: 'project-1',
     deploymentId: 'dep-1',
-    host: 'example-project.platform.local',
+    host: 'example-project.localhost',
     targetPort: 3000,
     createdAt: new Date('2026-03-27T10:00:00.000Z'),
     updatedAt: new Date('2026-03-27T10:00:00.000Z'),
     deploymentStatus: 'running',
-    runtimeUrl: 'http://example-project.platform.local',
+    runtimeUrl: 'http://example-project.localhost',
     serviceName: 'app',
     serviceKind: 'web',
     serviceExposure: 'public'
@@ -1941,7 +1941,7 @@ test('removeProjectDomain rejects removing a custom domain that is attached to a
     createdAt: new Date('2026-03-27T10:00:00.000Z'),
     updatedAt: new Date('2026-03-27T10:00:00.000Z'),
     deploymentStatus: 'queued',
-    runtimeUrl: 'http://example-project.platform.local',
+    runtimeUrl: 'http://example-project.localhost',
     serviceName: 'app',
     serviceKind: 'web',
     serviceExposure: 'public'
@@ -1960,7 +1960,7 @@ test('removeProjectDomain rejects removing a custom domain that is attached to a
 
 test('removeProjectDomain deactivates the live route before deleting an attached custom domain', async (t) => {
   let removeCallCount = 0;
-  const deactivatedHosts: string[] = [];
+  const syncedAfterRemovals: number[] = [];
 
   t.mock.method(ProjectsRepository.prototype, 'findById', async () => ({
     id: 'project-1',
@@ -1977,7 +1977,7 @@ test('removeProjectDomain deactivates the live route before deleting an attached
     createdAt: new Date('2026-03-27T10:00:00.000Z'),
     updatedAt: new Date('2026-03-27T10:00:00.000Z'),
     deploymentStatus: 'running',
-    runtimeUrl: 'http://example-project.platform.local',
+    runtimeUrl: 'http://example-project.localhost',
     serviceName: 'app',
     serviceKind: 'web',
     serviceExposure: 'public'
@@ -1992,9 +1992,11 @@ test('removeProjectDomain deactivates the live route before deleting an attached
     undefined,
     undefined,
     {
-      deactivateRoute: async ({ host }) => {
-        deactivatedHosts.push(host);
-      }
+      syncRoutes: async () => {
+        // The claim has to be gone before the proxy is updated.
+        syncedAfterRemovals.push(removeCallCount);
+      },
+      removeProject: async () => undefined
     }
   );
 
@@ -2003,58 +2005,8 @@ test('removeProjectDomain deactivates the live route before deleting an attached
     domainId: 'domain-custom-active'
   });
 
-  assert.deepEqual(deactivatedHosts, ['api.example.com']);
+  assert.deepEqual(syncedAfterRemovals, [1]);
   assert.equal(removeCallCount, 1);
-});
-
-test('removeProjectDomain surfaces live route deactivation failures without deleting the domain claim', async (t) => {
-  let removeCallCount = 0;
-
-  t.mock.method(ProjectsRepository.prototype, 'findById', async () => ({
-    id: 'project-1',
-    userId: baseInput.userId,
-    slug: 'example-project',
-    services: createDefaultProjectServices()
-  } as any));
-  t.mock.method(ProjectDomainsRepository.prototype, 'findDomainById', async () => ({
-    id: 'domain-custom-active',
-    projectId: 'project-1',
-    deploymentId: 'dep-1',
-    host: 'api.example.com',
-    targetPort: 3000,
-    createdAt: new Date('2026-03-27T10:00:00.000Z'),
-    updatedAt: new Date('2026-03-27T10:00:00.000Z'),
-    deploymentStatus: 'running',
-    runtimeUrl: 'http://example-project.platform.local',
-    serviceName: 'app',
-    serviceKind: 'web',
-    serviceExposure: 'public'
-  } as any));
-  t.mock.method(ProjectDomainsRepository.prototype, 'removeDomain', async () => {
-    removeCallCount += 1;
-    return { id: 'domain-custom-active' } as any;
-  });
-
-  const service = new ProjectsService(
-    {} as never,
-    undefined,
-    undefined,
-    {
-      deactivateRoute: async () => {
-        throw new Error('caddy unavailable');
-      }
-    }
-  );
-
-  await assert.rejects(
-    () => service.removeProjectDomain({
-      projectId: 'project-1',
-      domainId: 'domain-custom-active'
-    }),
-    ProjectDomainDeactivationFailedError
-  );
-
-  assert.equal(removeCallCount, 0);
 });
 
 test('removeProjectDomain deletes a custom domain claim', async (t) => {
@@ -2172,7 +2124,7 @@ test('inviteProjectMember stores a pending invitation when the target email has 
     delivery: {
       status: 'delivered',
       message: 'Invitation delivery request completed successfully.',
-      claimUrl: `http://platform.example.com/invitations/${result.invitation.claimToken}`,
+      claimUrl: `http://localhost:8000/invitations/${result.invitation.claimToken}`,
       attemptedAt: '2026-03-26T01:00:00.000Z'
     }
   });
@@ -2461,7 +2413,7 @@ test('redeliverProjectInvitation returns delivery details for a pending invitati
 
   assert.equal(result.invitation.id, 'invite-1');
   assert.equal(result.delivery.status, 'delivered');
-  assert.equal(result.delivery.claimUrl, 'http://platform.example.com/invitations/claim-token-123');
+  assert.equal(result.delivery.claimUrl, 'http://localhost:8000/invitations/claim-token-123');
 });
 
 test('redeliverProjectInvitation rejects invitations that are no longer pending', async (t) => {
@@ -3000,7 +2952,7 @@ test('removeProject rejects deletion while active deployments still exist', asyn
 });
 
 test('removeProject deactivates live routes, removes managed databases, and deletes the project', async (t) => {
-  const deactivatedHosts: string[] = [];
+  const removedProjects: Array<[string, boolean]> = [];
   const removedDatabaseIds: string[] = [];
   let deleteProjectCallCount = 0;
 
@@ -3125,10 +3077,11 @@ test('removeProject deactivates live routes, removes managed databases, and dele
     undefined,
     undefined,
     {
-      deactivateRoute: async ({ host }: { host: string }) => {
-        deactivatedHosts.push(host);
+      syncRoutes: async () => undefined,
+      removeProject: async (projectId: string, options: { deleteData: boolean }) => {
+        removedProjects.push([projectId, options.deleteData]);
       }
-    } as never,
+    },
     {
       listProjectDatabases: async () => ([
         { id: 'db-1' },
@@ -3144,12 +3097,12 @@ test('removeProject deactivates live routes, removes managed databases, and dele
     projectId: 'project-1'
   });
 
-  assert.deepEqual(deactivatedHosts, ['example-project.platform.example.com']);
+  assert.deepEqual(removedProjects, [['project-1', false]]);
   assert.deepEqual(removedDatabaseIds, ['db-1', 'db-2']);
   assert.equal(deleteProjectCallCount, 1);
 });
 
-test('removeProject surfaces live route deactivation failures before deleting records', async (t) => {
+test('removeProject keeps all records when its containers cannot be removed', async (t) => {
   t.mock.method(ProjectsRepository.prototype, 'findById', async () => ({
     id: 'project-1',
     userId: baseInput.userId
@@ -3215,10 +3168,11 @@ test('removeProject surfaces live route deactivation failures before deleting re
     undefined,
     undefined,
     {
-      deactivateRoute: async () => {
-        throw new Error('route cleanup failed');
+      syncRoutes: async () => undefined,
+      removeProject: async () => {
+        throw new RuntimeUnavailableError();
       }
-    } as never,
+    },
     {
       listProjectDatabases: async () => [],
       removeProjectDatabase: async () => undefined
@@ -3229,6 +3183,6 @@ test('removeProject surfaces live route deactivation failures before deleting re
     () => service.removeProject({
       projectId: 'project-1'
     }),
-    ProjectDomainDeactivationFailedError
+    RuntimeUnavailableError
   );
 });

@@ -8,7 +8,8 @@ import {
   domains,
   environmentVariables,
   projectMembers,
-  projects
+  projects,
+  sourceSnapshots
 } from '../../db/schema.js';
 
 import type {
@@ -46,7 +47,11 @@ export class ProjectsRepository {
         userId: input.userId,
         name: input.name,
         slug: input.slug,
-        gitRepositoryUrl: input.gitRepositoryUrl,
+        sourceType: input.sourceType ?? 'git',
+        sourceFolderId: input.sourceFolderId ?? null,
+        sourceFolderPath: input.sourceFolderPath ?? null,
+        sourceImage: input.sourceImage ?? null,
+        gitRepositoryUrl: input.gitRepositoryUrl ?? null,
         defaultBranch: input.defaultBranch ?? 'main',
         ...(input.services ? { services: input.services } : {}),
         ...(input.githubInstallationId ? { githubInstallationId: input.githubInstallationId } : {})
@@ -69,6 +74,12 @@ export class ProjectsRepository {
         userId: projects.userId,
         name: projects.name,
         slug: projects.slug,
+        sourceType: projects.sourceType,
+        sourceFolderId: projects.sourceFolderId,
+        sourceFolderPath: projects.sourceFolderPath,
+        sourceImage: projects.sourceImage,
+        visibility: projects.visibility,
+        networkPort: projects.networkPort,
         gitRepositoryUrl: projects.gitRepositoryUrl,
         defaultBranch: projects.defaultBranch,
         services: projects.services,
@@ -95,6 +106,11 @@ export class ProjectsRepository {
     if (input.name !== undefined) values.name = input.name;
     if (input.gitRepositoryUrl !== undefined) values.gitRepositoryUrl = input.gitRepositoryUrl;
     if (input.defaultBranch !== undefined) values.defaultBranch = input.defaultBranch;
+    if (input.sourceFolderId !== undefined) values.sourceFolderId = input.sourceFolderId;
+    if (input.sourceFolderPath !== undefined) values.sourceFolderPath = input.sourceFolderPath;
+    if (input.sourceImage !== undefined) values.sourceImage = input.sourceImage;
+    if (input.visibility !== undefined) values.visibility = input.visibility;
+    if (input.networkPort !== undefined) values.networkPort = input.networkPort;
     if (input.services !== undefined) values.services = input.services;
 
     const [updated] = await this.db
@@ -117,7 +133,7 @@ export class ProjectsRepository {
       .from(deployments)
       .where(and(
         eq(deployments.projectId, projectId),
-        inArray(deployments.status, ['queued', 'building', 'running'])
+        inArray(deployments.status, ['queued', 'building'])
       ))
       .orderBy(asc(deployments.createdAt)) as Promise<ProjectActiveDeploymentRecord[]>;
   }
@@ -135,6 +151,10 @@ export class ProjectsRepository {
       await tx
         .delete(domains)
         .where(eq(domains.projectId, projectId));
+
+      await tx
+        .delete(sourceSnapshots)
+        .where(eq(sourceSnapshots.projectId, projectId));
 
       await tx
         .delete(environmentVariables)

@@ -37,67 +37,36 @@ const successInput = {
   routeHosts: [`demo-project.${env.PLATFORM_DOMAIN}`]
 };
 
-test('markRunning rolls back and rethrows the original write error', async () => {
-  const pool = new MockPool(async (text) => {
-    if (/insert into domains/i.test(text)) {
-      throw new Error('domain write failed');
-    }
-  });
-  const repository = new DeploymentStateRepository(pool);
-
-  await assert.rejects(repository.markRunning(successInput), /domain write failed/);
-
-  assert.equal(pool.queries.length, 5);
-  assert.equal(pool.queries[0]?.text, 'begin');
-  assert.match(pool.queries[1]?.text ?? '', /update deployments/i);
-  assert.match(pool.queries[2]?.text ?? '', /insert into containers/i);
-  assert.match(pool.queries[3]?.text ?? '', /insert into domains/i);
-  assert.equal(pool.queries[4]?.text, 'rollback');
-  assert.deepEqual(pool.queries[3]?.params, [
-    'proj-123',
-    'dep-123',
-    `demo-project.${env.PLATFORM_DOMAIN}`,
-    3100
-  ]);
-});
-
-test('markRunning persists every activated route host when custom domains are configured', async () => {
+test('markRunning supersedes the previous version and commits on one connection', async () => {
   const pool = new MockPool();
   const repository = new DeploymentStateRepository(pool);
 
-  await repository.markRunning({
-    ...successInput,
-    routeHosts: [
-      `demo-project.${env.PLATFORM_DOMAIN}`,
-      'app.example.com',
-      'www.example.com'
-    ]
+  await repository.markRunning({ ...successInput, routeHosts: ['shop.localhost'] });
+
+  const statements = pool.queries.map((query) => query.text.replace(/\s+/g, ' ').trim());
+  assert.equal(statements[0], 'begin');
+  assert.match(statements[1] ?? '', /set status = 'superseded'/);
+  assert.match(statements[2] ?? '', /set status = 'running'/);
+  assert.match(statements[3] ?? '', /insert into containers/);
+  // Another project's host must never be taken over.
+  assert.match(statements[4] ?? '', /insert into domains .* where domains\.project_id = excluded\.project_id/);
+  assert.equal(statements[5], 'commit');
+});
+
+test('markRunning uses a dedicated connection when the pool offers one', async () => {
+  const pool = new MockPool();
+  const client = new MockPool();
+  let released = 0;
+  const repository = new DeploymentStateRepository({
+    query: (text: string, params?: unknown[]) => pool.query(text, params),
+    connect: async () => ({ query: (text: string, params?: unknown[]) => client.query(text, params), release: () => { released += 1; } })
   });
 
-  assert.equal(pool.queries.length, 7);
-  assert.equal(pool.queries[0]?.text, 'begin');
-  assert.match(pool.queries[1]?.text ?? '', /update deployments/i);
-  assert.match(pool.queries[2]?.text ?? '', /insert into containers/i);
-  assert.match(pool.queries[3]?.text ?? '', /insert into domains/i);
-  assert.deepEqual(pool.queries[3]?.params, [
-    'proj-123',
-    'dep-123',
-    `demo-project.${env.PLATFORM_DOMAIN}`,
-    3100
-  ]);
-  assert.deepEqual(pool.queries[4]?.params, [
-    'proj-123',
-    'dep-123',
-    'app.example.com',
-    3100
-  ]);
-  assert.deepEqual(pool.queries[5]?.params, [
-    'proj-123',
-    'dep-123',
-    'www.example.com',
-    3100
-  ]);
-  assert.equal(pool.queries[6]?.text, 'commit');
+  await repository.markRunning(successInput);
+
+  assert.equal(pool.queries.length, 0);
+  assert.equal(client.queries.at(-1)?.text, 'commit');
+  assert.equal(released, 1);
 });
 
 test('markRunning preserves the original write error when rollback also fails', async () => {
@@ -105,33 +74,25 @@ test('markRunning preserves the original write error when rollback also fails', 
     if (/insert into containers/i.test(text)) {
       throw new Error('container write failed');
     }
-
     if (text === 'rollback') {
       throw new Error('rollback unavailable');
     }
   });
-  const repository = new DeploymentStateRepository(pool);
 
   await assert.rejects(
-    repository.markRunning(successInput),
+    new DeploymentStateRepository(pool).markRunning(successInput),
     /container write failed \(rollback failed: rollback unavailable\)/
   );
-
-  assert.equal(pool.queries.length, 4);
-  assert.equal(pool.queries[0]?.text, 'begin');
-  assert.match(pool.queries[1]?.text ?? '', /update deployments/i);
-  assert.match(pool.queries[2]?.text ?? '', /insert into containers/i);
-  assert.equal(pool.queries[3]?.text, 'rollback');
 });
 
 test('markStatusFailed clears runtimeUrl when marking a deployment failed', async () => {
   const pool = new MockPool();
   const repository = new DeploymentStateRepository(pool);
 
-  await repository.markStatusFailed('dep-failed');
+  await repository.markStatusFailed('dep-failed', { code: 'X', message: 'it broke' });
 
   assert.equal(pool.queries.length, 1);
   assert.match(pool.queries[0]?.text ?? '', /update deployments/i);
   assert.match(pool.queries[0]?.text ?? '', /runtime_url = null/i);
-  assert.deepEqual(pool.queries[0]?.params, ['dep-failed']);
+  assert.deepEqual(pool.queries[0]?.params, ['dep-failed', 'X', 'it broke']);
 });

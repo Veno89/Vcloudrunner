@@ -42,13 +42,10 @@ test('handleReady starts the scheduler and degrades gracefully when heartbeat an
         throw new Error('redis unavailable');
       }
     },
-    stateService: {
-      async reconcileRunningDeployments() {
-        reconcileCalls += 1;
-        throw new Error('db unavailable');
-      }
+    async reconcile() {
+      reconcileCalls += 1;
+      throw new Error('db unavailable');
     },
-    isContainerRunning: async () => true,
     closeWorker: async () => undefined,
     exit: () => undefined
   });
@@ -62,7 +59,7 @@ test('handleReady starts the scheduler and degrades gracefully when heartbeat an
   assert.equal(reconcileCalls, 1);
   assert.equal(logger.infos[0]?.message, 'deployment worker ready');
   assert.equal(logger.warns[0]?.message, 'worker heartbeat publish failed');
-  assert.equal(logger.errors[0]?.message, 'startup state reconciliation failed');
+  assert.equal(logger.warns[1]?.message, 'applications could not be checked after start');
 });
 
 test('handleReady ignores repeated ready events after startup work has already begun', async () => {
@@ -84,13 +81,10 @@ test('handleReady ignores repeated ready events after startup work has already b
         publishCalls += 1;
       }
     },
-    stateService: {
-      async reconcileRunningDeployments() {
-        reconcileCalls += 1;
-        return 0;
-      }
+    async reconcile() {
+      reconcileCalls += 1;
+      return { started: 0 };
     },
-    isContainerRunning: async () => true,
     closeWorker: async () => undefined,
     exit: () => undefined
   });
@@ -105,7 +99,7 @@ test('handleReady ignores repeated ready events after startup work has already b
   assert.equal(reconcileCalls, 1);
   assert.equal(logger.infos.length, 2);
   assert.equal(logger.infos[0]?.message, 'deployment worker ready');
-  assert.equal(logger.infos[1]?.message, 'startup state reconciliation: all running deployments verified');
+  assert.equal(logger.infos[1]?.message, 'applications checked after start');
 });
 
 test('handleReady retries startup when scheduler start throws synchronously', async () => {
@@ -130,13 +124,10 @@ test('handleReady retries startup when scheduler start throws synchronously', as
         publishCalls += 1;
       }
     },
-    stateService: {
-      async reconcileRunningDeployments() {
-        reconcileCalls += 1;
-        return 0;
-      }
+    async reconcile() {
+      reconcileCalls += 1;
+      return { started: 0 };
     },
-    isContainerRunning: async () => true,
     closeWorker: async () => undefined,
     exit: () => undefined
   });
@@ -150,7 +141,7 @@ test('handleReady retries startup when scheduler start throws synchronously', as
   assert.equal(publishCalls, 2);
   assert.equal(reconcileCalls, 2);
   assert.equal(logger.errors[0]?.message, 'worker scheduler start failed');
-  assert.equal(logger.infos.at(-1)?.message, 'startup state reconciliation: all running deployments verified');
+  assert.equal(logger.infos.at(-1)?.message, 'applications checked after start');
 });
 
 test('shutdown shares one cleanup path across repeated signals', async () => {
@@ -175,12 +166,9 @@ test('shutdown shares one cleanup path across repeated signals', async () => {
         return undefined;
       }
     },
-    stateService: {
-      async reconcileRunningDeployments() {
-        return 0;
-      }
+    async reconcile() {
+      return { started: 0 };
     },
-    isContainerRunning: async () => true,
     closeWorker: async () => {
       closeCalls += 1;
     },
@@ -218,12 +206,9 @@ test('shutdown still attempts worker close and exits with failure when scheduler
         return undefined;
       }
     },
-    stateService: {
-      async reconcileRunningDeployments() {
-        return 0;
-      }
+    async reconcile() {
+      return { started: 0 };
     },
-    isContainerRunning: async () => true,
     closeWorker: async () => {
       closeCalls += 1;
     },

@@ -10,10 +10,6 @@ interface WorkerScheduler {
   publishHeartbeat(): Promise<unknown>;
 }
 
-interface WorkerStateService {
-  reconcileRunningDeployments(checkContainerRunning: (containerId: string) => Promise<boolean>): Promise<number>;
-}
-
 interface WorkerJob {
   id?: string | number | null;
   data: {
@@ -27,8 +23,7 @@ type ExitFn = (code: number) => void | never;
 interface WorkerLifecycleDependencies {
   logger: WorkerLogger;
   scheduler: WorkerScheduler;
-  stateService: WorkerStateService;
-  isContainerRunning: (containerId: string) => Promise<boolean>;
+  reconcile: () => Promise<Record<string, number>>;
   closeWorker: () => Promise<unknown>;
   exit?: ExitFn;
 }
@@ -41,8 +36,7 @@ export function createWorkerLifecycle(dependencies: WorkerLifecycleDependencies)
   const {
     logger,
     scheduler,
-    stateService,
-    isContainerRunning,
+    reconcile,
     closeWorker
   } = dependencies;
   const exit = dependencies.exit ?? process.exit;
@@ -64,17 +58,13 @@ export function createWorkerLifecycle(dependencies: WorkerLifecycleDependencies)
       });
     });
 
-    void stateService.reconcileRunningDeployments(isContainerRunning)
-      .then((reconciledCount) => {
-        if (reconciledCount > 0) {
-          logger.warn('startup state reconciliation completed', { reconciledCount });
-          return;
-        }
-
-        logger.info('startup state reconciliation: all running deployments verified');
+    void reconcile()
+      .then((result) => {
+        logger.info('applications checked after start', result);
       })
       .catch((error) => {
-        logger.error('startup state reconciliation failed', {
+        // The scheduler repeats this, so a slow Docker start only delays it.
+        logger.warn('applications could not be checked after start', {
           message: errorMessage(error)
         });
       });

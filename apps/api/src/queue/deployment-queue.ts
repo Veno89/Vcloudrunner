@@ -1,5 +1,5 @@
 import { Queue } from 'bullmq';
-import { QUEUE_NAMES, type DeploymentJobPayload, type DeploymentStopJobPayload } from '@vcloudrunner/shared-types';
+import { QUEUE_NAMES, type DeploymentJobPayload } from '@vcloudrunner/shared-types';
 
 import { redisConnection } from './redis.js';
 
@@ -8,31 +8,19 @@ type QueueLike = Pick<
   'add' | 'getJobs' | 'getJob'
 > & Partial<Pick<Queue<DeploymentJobPayload, unknown, 'deploy'>, 'close'>>;
 
-type StopQueueLike = Pick<Queue<DeploymentStopJobPayload, unknown, 'stop'>, 'add'>
-  & Partial<Pick<Queue<DeploymentStopJobPayload, unknown, 'stop'>, 'close'>>;
-
 export class DeploymentQueue {
   private queueInstance?: QueueLike;
-  private stopQueueInstance?: StopQueueLike;
 
-  constructor(queue?: QueueLike, stopQueue?: StopQueueLike) {
+  constructor(queue?: QueueLike) {
     this.queueInstance = queue;
-    this.stopQueueInstance = stopQueue;
   }
 
-  // Default queues open a Redis connection, so they are only created on first use.
+  // The default queue opens a Redis connection, so it is only created on first use.
   private get queue(): QueueLike {
     this.queueInstance ??= new Queue<DeploymentJobPayload, unknown, 'deploy'>(QUEUE_NAMES.deployment, {
       connection: redisConnection
     });
     return this.queueInstance;
-  }
-
-  private get stopQueue(): StopQueueLike {
-    this.stopQueueInstance ??= new Queue<DeploymentStopJobPayload, unknown, 'stop'>(QUEUE_NAMES.deploymentStop, {
-      connection: redisConnection
-    });
-    return this.stopQueueInstance;
   }
 
   enqueue(payload: DeploymentJobPayload) {
@@ -94,18 +82,7 @@ export class DeploymentQueue {
     return removed;
   }
 
-  async enqueueStop(payload: DeploymentStopJobPayload) {
-    await this.stopQueue.add('stop', payload, {
-      jobId: `stop-${payload.deploymentId}`,
-      removeOnComplete: 100,
-      removeOnFail: 100,
-      attempts: 3,
-      backoff: { type: 'exponential', delay: 2000 }
-    });
-  }
-
   async close() {
     await this.queueInstance?.close?.();
-    await this.stopQueueInstance?.close?.();
   }
 }

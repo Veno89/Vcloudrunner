@@ -53,6 +53,7 @@ export interface ProjectDatabaseRecord {
   databaseName: string;
   username: string;
   encryptedPassword: string;
+  envKey?: string | null;
   connectionHost: string | null;
   connectionPort: number | null;
   connectionSslMode: 'disable' | 'prefer' | 'require' | null;
@@ -435,6 +436,7 @@ export class ProjectDatabasesRepository {
     databaseName: string;
     username: string;
     encryptedPassword: string;
+    envKey?: string | null;
     serviceNames: string[];
   }): Promise<ProjectDatabaseRecord> {
     return this.db.transaction(async (tx) => {
@@ -449,6 +451,7 @@ export class ProjectDatabasesRepository {
           databaseName: input.databaseName,
           username: input.username,
           encryptedPassword: input.encryptedPassword,
+          envKey: input.envKey ?? null,
           lastProvisioningAttemptAt: new Date()
         })
         .returning();
@@ -1074,6 +1077,7 @@ export class ProjectDatabasesRepository {
         databaseName: projectDatabases.databaseName,
         username: projectDatabases.username,
         encryptedPassword: projectDatabases.encryptedPassword,
+        envKey: projectDatabases.envKey,
         connectionHost: projectDatabases.connectionHost,
         connectionPort: projectDatabases.connectionPort,
         connectionSslMode: projectDatabases.connectionSslMode,

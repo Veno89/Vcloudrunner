@@ -1,0 +1,681 @@
+// Vcloudrunner folder helper.
+//
+// Compiled at start by Windows PowerShell 5.1, so this file is limited to C# 5 and ASCII.
+// It only makes outgoing requests to the platform on this computer. The platform can ask for two
+// things: "let the person choose a folder" and "copy a folder that was chosen before". Folder ids
+// are created here and mapped to paths in a private file, so no caller can name a path.
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+#if WINDOWS_DESKTOP
+using System.Windows.Forms;
+#endif
+
+namespace Vcloudrunner
+{
+    public class HelperException : Exception
+    {
+        public readonly string Code;
+        public HelperException(string code, string message) : base(message) { Code = code; }
+    }
+
+    public static class FolderHelper
+    {
+        const long MaxTotalBytes = 2L * 1024 * 1024 * 1024;
+        const int MaxFiles = 60000;
+        static string baseUrl;
+        static string token;
+        static string home;
+        static readonly bool OnWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
+
+        public static void Run(string url, string agentToken, string homePath)
+        {
+            if (string.IsNullOrEmpty(agentToken)) throw new HelperException("NO_TOKEN", "The settings file contains no HOST_AGENT_TOKEN.");
+            baseUrl = url;
+            token = agentToken;
+            home = homePath;
+            ServicePointManager.Expect100Continue = false;
+            Log("started");
+
+            // Holding the lock file open makes a second helper stop by itself.
+            using (new FileStream(Path.Combine(home, "agent.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                int failures = 0;
+                while (true)
+                {
+                    try
+                    {
+                        Dictionary<string, string> task = Poll();
+                        failures = 0;
+                        if (task != null) Handle(task);
+                    }
+                    catch (Exception error)
+                    {
+                        // The platform restarts from time to time. Wait a little longer each time.
+                        failures++;
+                        if (failures == 3 || failures % 200 == 0) Log("platform not reachable: " + error.Message);
+                        Thread.Sleep(Math.Min(15000, 1000 * failures));
+                    }
+                }
+            }
+        }
+
+        // ---- Talking to the platform ----
+
+        static HttpWebRequest CreateRequest(string method, string path, int timeout)
+        {
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(baseUrl + "/agent/v1" + path);
+            request.Method = method;
+            request.Timeout = timeout;
+            request.ReadWriteTimeout = timeout;
+            request.Proxy = null;
+            request.KeepAlive = false;
+            request.Headers["Authorization"] = "Bearer " + token;
+            return request;
+        }
+
+        static string Send(string method, string path, string json, int timeout)
+        {
+            HttpWebRequest request = CreateRequest(method, path, timeout);
+            byte[] body = Encoding.UTF8.GetBytes(json);
+            request.ContentType = "application/json";
+            request.ContentLength = body.Length;
+            using (Stream stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+            return ReadResponse(request);
+        }
+
+        static string ReadResponse(HttpWebRequest request)
+        {
+            try
+            {
+                using (WebResponse response = request.GetResponse())
+                using (StreamReader reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8)) return reader.ReadToEnd();
+            }
+            catch (WebException error)
+            {
+                HttpWebResponse response = error.Response as HttpWebResponse;
+                if (response == null) throw;
+                using (response)
+                using (StreamReader reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                {
+                    string text = reader.ReadToEnd();
+                    Match message = Regex.Match(text, "\"message\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                    throw new HelperException("REJECTED", message.Success ? Regex.Unescape(message.Groups[1].Value) : "The platform answered with error " + (int)response.StatusCode);
+                }
+            }
+        }
+
+        static Dictionary<string, string> Poll()
+        {
+            // The answer is a list of "name=value" lines, or empty when there is nothing to do.
+            string answer = Send("POST", "/poll", HostInformation.ToJson(), 60000);
+            Dictionary<string, string> task = new Dictionary<string, string>();
+            foreach (string line in answer.Split('\n'))
+            {
+                int separator = line.IndexOf('=');
+                if (separator > 0) task[line.Substring(0, separator)] = line.Substring(separator + 1).Trim();
+            }
+            return task.ContainsKey("id") ? task : null;
+        }
+
+        static void Handle(Dictionary<string, string> task)
+        {
+            string id = task["id"];
+            try
+            {
+                if (!Regex.IsMatch(id, "^[0-9a-f-]{36}$")) throw new HelperException("BAD_TASK", "Unknown task.");
+                string folderId;
+                task.TryGetValue("folderId", out folderId);
+
+                string path;
+                if (string.IsNullOrEmpty(folderId))
+                {
+                    path = FolderDialog.Choose();
+                    if (path == null)
+                    {
+                        Send("POST", "/tasks/" + id + "/result", "{\"status\":\"cancelled\"}", 30000);
+                        return;
+                    }
+                    folderId = ChosenFolders.Remember(home, path);
+                }
+                else
+                {
+                    path = ChosenFolders.Find(home, folderId);
+                    if (path == null) throw new HelperException("FOLDER_UNKNOWN", "This folder was not chosen on this computer. Choose it again.");
+                }
+
+                CheckFolder(path);
+                Send("POST", "/tasks/" + id + "/folder", "{\"folderId\":" + Json(folderId) + ",\"name\":" + Json(FolderName(path)) + ",\"path\":" + Json(path) + "}", 30000);
+                Copy(id, path);
+            }
+            catch (Exception error)
+            {
+                HelperException known = error as HelperException;
+                Log("task failed: " + error.GetType().Name + ": " + error.Message);
+                string code = known != null ? known.Code : "COPY_FAILED";
+                string message = known != null ? known.Message : "The folder could not be copied: " + error.Message;
+                try { Send("POST", "/tasks/" + id + "/result", "{\"status\":\"failed\",\"code\":" + Json(code) + ",\"message\":" + Json(message) + "}", 30000); }
+                catch (Exception sendError) { Log("could not report the problem: " + sendError.Message); }
+            }
+        }
+
+        static string FolderName(string path)
+        {
+            string name = new DirectoryInfo(path).Name;
+            return name.TrimEnd('\\', '/', ':');
+        }
+
+        static void CheckFolder(string path)
+        {
+            string root = Path.GetPathRoot(path);
+            if (OnWindows && !string.IsNullOrEmpty(root) && !root.StartsWith("\\\\") && !Directory.Exists(root))
+                throw new HelperException("DRIVE_MISSING", "The drive " + root + " is not connected. Connect it and try again.");
+            if (!Directory.Exists(path))
+                throw new HelperException("FOLDER_MISSING", "The folder " + path + " does not exist any more. It may have been moved or renamed.");
+            if (OnWindows && string.Equals(path.TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                throw new HelperException("FOLDER_NOT_ALLOWED", "This is a whole drive. Choose the folder of one project.");
+            foreach (Environment.SpecialFolder folder in new[] { Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.Windows, Environment.SpecialFolder.ProgramFiles })
+            {
+                string special = Environment.GetFolderPath(folder);
+                if (special.Length > 0 && string.Equals(path.TrimEnd('\\', '/'), special.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                    throw new HelperException("FOLDER_NOT_ALLOWED", "This folder holds much more than one project. Choose the folder of the project itself.");
+            }
+            try { Directory.GetFileSystemEntries(path); }
+            catch (UnauthorizedAccessException) { throw new HelperException("ACCESS_DENIED", "Windows does not allow reading the folder " + path + "."); }
+        }
+
+        static void Copy(string id, string path)
+        {
+            FolderScan scan = new FolderScan(path, MaxFiles, MaxTotalBytes);
+            Log("copying " + scan.Files.Count + " files");
+
+            HttpWebRequest request = CreateRequest("PUT", "/tasks/" + id + "/content", 30 * 60 * 1000);
+            request.ContentType = "application/gzip";
+            request.SendChunked = true;
+            request.AllowWriteStreamBuffering = false;
+            request.Headers["X-Folder-Files"] = scan.Files.Count.ToString(CultureInfo.InvariantCulture);
+            request.Headers["X-Folder-Bytes"] = scan.TotalBytes.ToString(CultureInfo.InvariantCulture);
+            request.Headers["X-Folder-Withheld"] = scan.Withheld.ToString(CultureInfo.InvariantCulture);
+
+            int unreadable = 0;
+            try
+            {
+                using (Stream stream = request.GetRequestStream())
+                using (GZipStream gzip = new GZipStream(stream, CompressionLevel.Fastest))
+                {
+                    TarWriter tar = new TarWriter(gzip);
+                    foreach (ScannedFile file in scan.Files) if (!tar.TryAdd(file)) unreadable++;
+                    tar.Finish();
+                }
+            }
+            catch (WebException) { ReadResponse(request); throw; }
+            catch (IOException)
+            {
+                // The platform stops reading when it refuses the copy. Its answer explains why.
+                ReadResponse(request);
+                throw;
+            }
+            ReadResponse(request);
+            Send("POST", "/tasks/" + id + "/result", "{\"status\":\"done\",\"unreadable\":" + unreadable.ToString(CultureInfo.InvariantCulture) + "}", 60000);
+        }
+
+        public static string Json(string value)
+        {
+            if (value == null) return "null";
+            StringBuilder text = new StringBuilder("\"");
+            foreach (char character in value)
+            {
+                if (character == '"' || character == '\\') text.Append('\\').Append(character);
+                else if (character < ' ' || character > '~') text.Append("\\u").Append(((int)character).ToString("x4"));
+                else text.Append(character);
+            }
+            return text.Append('"').ToString();
+        }
+
+        public static void Log(string message)
+        {
+            try { File.AppendAllText(Path.Combine(home, "agent.log"), DateTime.Now.ToString("s") + " " + message + Environment.NewLine); }
+            catch (IOException) { }
+        }
+    }
+
+    // Remembers which folders were chosen on this computer, as "id<TAB>path" lines.
+    public static class ChosenFolders
+    {
+        static string StorePath(string home) { return Path.Combine(home, "folders.txt"); }
+
+        static string Normalize(string path)
+        {
+            string full = Path.GetFullPath(path);
+            return full.Length > Path.GetPathRoot(full).Length ? full.TrimEnd('\\', '/') : full;
+        }
+
+        static List<string[]> Read(string home)
+        {
+            List<string[]> entries = new List<string[]>();
+            if (File.Exists(StorePath(home)))
+            {
+                foreach (string line in File.ReadAllLines(StorePath(home), Encoding.UTF8))
+                {
+                    string[] parts = line.Split(new[] { '\t' }, 2);
+                    if (parts.Length == 2) entries.Add(parts);
+                }
+            }
+            return entries;
+        }
+
+        // The same folder always gets the same id, which is how a second import is recognised.
+        public static string Remember(string home, string path)
+        {
+            string full = Normalize(path);
+            StringComparison comparison = Environment.OSVersion.Platform == PlatformID.Win32NT ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            foreach (string[] entry in Read(home)) if (string.Equals(entry[1], full, comparison)) return entry[0];
+
+            byte[] random = new byte[16];
+            using (RandomNumberGenerator generator = RandomNumberGenerator.Create()) generator.GetBytes(random);
+            string id = BitConverter.ToString(random).Replace("-", "").ToLowerInvariant();
+            File.AppendAllText(StorePath(home), id + "\t" + full + "\n", new UTF8Encoding(false));
+            return id;
+        }
+
+        public static string Find(string home, string id)
+        {
+            foreach (string[] entry in Read(home)) if (entry[0] == id) return entry[1];
+            return null;
+        }
+    }
+
+    public class ScannedFile
+    {
+        public string FullPath;
+        public string Name;
+        public long Size;
+        public DateTime Modified;
+    }
+
+    // Lists the files worth copying. Links are never followed, so a copy cannot leave the folder.
+    public class FolderScan
+    {
+        static readonly HashSet<string> SkippedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "node_modules", "bower_components", ".git", ".hg", ".svn", ".next", ".nuxt", ".output", ".svelte-kit", ".astro", ".turbo", ".cache",
+            ".parcel-cache", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".tox", ".gradle", ".idea", ".vs", ".vercel",
+            ".netlify", ".terraform", "$RECYCLE.BIN", "System Volume Information"
+        };
+        static readonly Regex PrivateFile = new Regex(@"(^id_(rsa|dsa|ecdsa|ed25519)$|\.(pem|pfx|p12|key|keystore|jks|kdbx|ppk)$|^\.(netrc|pgpass|git-credentials)$|^(credentials|service-account.*)\.json$)", RegexOptions.IgnoreCase);
+
+        public readonly List<ScannedFile> Files = new List<ScannedFile>();
+        public long TotalBytes;
+        public int Withheld;
+        readonly Dictionary<string, long> sizes = new Dictionary<string, long>();
+        readonly HashSet<string> ignored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly int maxFiles;
+        readonly long maxBytes;
+
+        public FolderScan(string root, int maxFiles, long maxBytes)
+        {
+            this.maxFiles = maxFiles;
+            this.maxBytes = maxBytes;
+            Walk(new DirectoryInfo(root), "", "");
+        }
+
+        void Walk(DirectoryInfo directory, string prefix, string top)
+        {
+            FileInfo[] files;
+            DirectoryInfo[] folders;
+            try
+            {
+                files = directory.GetFiles();
+                folders = directory.GetDirectories();
+            }
+            catch (UnauthorizedAccessException) { return; }
+            catch (DirectoryNotFoundException) { return; }
+
+            // The platform reads ignore rules while files arrive, so rules have to come first.
+            Array.Sort(files, delegate(FileInfo left, FileInfo right)
+            {
+                bool leftFirst = left.Name == ".gitignore", rightFirst = right.Name == ".gitignore";
+                return leftFirst != rightFirst ? (leftFirst ? -1 : 1) : string.CompareOrdinal(left.Name, right.Name);
+            });
+            Array.Sort(folders, delegate(DirectoryInfo left, DirectoryInfo right) { return string.CompareOrdinal(left.Name, right.Name); });
+            if (files.Length > 0 && files[0].Name == ".gitignore") ReadSimpleRules(files[0], prefix);
+
+            bool hasCargo = false, hasDotnet = false;
+            foreach (FileInfo file in files)
+            {
+                hasCargo |= file.Name.Equals("Cargo.toml", StringComparison.OrdinalIgnoreCase);
+                hasDotnet |= file.Extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase) || file.Extension.Equals(".fsproj", StringComparison.OrdinalIgnoreCase);
+                if (LinkCheck.IsLink(file)) continue;
+                if (PrivateFile.IsMatch(file.Name)) { Withheld++; continue; }
+                Add(file, prefix, top.Length > 0 ? top : "the project folder itself");
+            }
+
+            foreach (DirectoryInfo folder in folders)
+            {
+                if (SkippedFolders.Contains(folder.Name) || LinkCheck.IsLink(folder)) continue;
+                if (hasCargo && folder.Name.Equals("target", StringComparison.OrdinalIgnoreCase)) continue;
+                if (hasDotnet && (folder.Name.Equals("bin", StringComparison.OrdinalIgnoreCase) || folder.Name.Equals("obj", StringComparison.OrdinalIgnoreCase))) continue;
+                if (ignored.Contains(prefix + folder.Name) || ignored.Contains("**/" + folder.Name)) continue;
+                Walk(folder, prefix + folder.Name + "/", top.Length > 0 ? top : folder.Name);
+            }
+        }
+
+        void Add(FileInfo file, string prefix, string top)
+        {
+            long size;
+            try { size = file.Length; } catch (IOException) { return; }
+            Files.Add(new ScannedFile { FullPath = file.FullName, Name = prefix + file.Name, Size = size, Modified = file.LastWriteTimeUtc });
+            TotalBytes += size;
+            long known;
+            sizes.TryGetValue(top, out known);
+            sizes[top] = known + size;
+            if (Files.Count > maxFiles || TotalBytes > maxBytes)
+            {
+                string largest = "";
+                long most = -1;
+                foreach (KeyValuePair<string, long> entry in sizes) if (entry.Value > most) { most = entry.Value; largest = entry.Key; }
+                throw new HelperException("FOLDER_TOO_LARGE", (Files.Count > maxFiles
+                    ? "The folder contains more than " + maxFiles.ToString("N0", CultureInfo.InvariantCulture) + " files."
+                    : "The folder is larger than " + (maxBytes / 1073741824) + " GB.")
+                    + " Most of it is in \"" + largest + "\". Choose the folder of the project itself, or list folders that are not needed in a .gitignore file.");
+            }
+        }
+
+        // Only a shortcut to avoid sending large folders. The platform applies all rules exactly.
+        void ReadSimpleRules(FileInfo file, string prefix)
+        {
+            string[] lines;
+            try { lines = File.ReadAllLines(file.FullName, Encoding.UTF8); } catch (IOException) { return; } catch (UnauthorizedAccessException) { return; }
+            foreach (string line in lines) if (line.TrimStart().StartsWith("!")) return;
+            foreach (string line in lines)
+            {
+                string rule = line.Trim();
+                if (rule.Length == 0 || rule.StartsWith("#") || rule.IndexOfAny(new[] { '*', '?', '[', '\\' }) >= 0) continue;
+                rule = rule.TrimEnd('/');
+                if (rule.Length == 0) continue;
+                if (rule.StartsWith("/")) ignored.Add(prefix + rule.Substring(1));
+                else if (rule.IndexOf('/') >= 0) ignored.Add(prefix + rule);
+                else if (prefix.Length == 0) ignored.Add("**/" + rule);
+                else ignored.Add(prefix + rule);
+            }
+        }
+    }
+
+    public static class LinkCheck
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct FindData
+        {
+            public uint Attributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+            public uint SizeHigh, SizeLow, ReparseTag, Reserved;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr FindFirstFileW(string name, out FindData data);
+        [DllImport("kernel32.dll")]
+        static extern bool FindClose(IntPtr handle);
+
+        public static bool IsLink(FileSystemInfo entry)
+        {
+            if ((entry.Attributes & FileAttributes.ReparsePoint) == 0) return false;
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return true;
+
+            // OneDrive marks ordinary files the same way. Only links and junctions are left out.
+            FindData data;
+            IntPtr handle = FindFirstFileW(entry.FullName, out data);
+            if (handle == new IntPtr(-1)) return true;
+            FindClose(handle);
+            return data.ReparseTag == 0xA000000C || data.ReparseTag == 0xA0000003;
+        }
+    }
+
+    public class TarWriter
+    {
+        readonly Stream output;
+        readonly byte[] buffer = new byte[128 * 1024];
+
+        public TarWriter(Stream output) { this.output = output; }
+
+        // Returns false when the file cannot be read, for example because a program locks it.
+        public bool TryAdd(ScannedFile file)
+        {
+            FileStream input;
+            try { input = new FileStream(file.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+
+            using (input)
+            {
+                long size = input.Length;
+                WriteName(file.Name);
+                WriteHeader(ShortName(file.Name), size, '0', file.Modified);
+
+                // A file may change while it is read. The announced size is always kept.
+                long remaining = size;
+                while (remaining > 0)
+                {
+                    int read = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+                    if (read <= 0)
+                    {
+                        Array.Clear(buffer, 0, buffer.Length);
+                        read = (int)Math.Min(buffer.Length, remaining);
+                    }
+                    output.Write(buffer, 0, read);
+                    remaining -= read;
+                }
+                Pad(size);
+            }
+            return true;
+        }
+
+        public void Finish() { output.Write(new byte[1024], 0, 1024); }
+
+        static bool IsPlain(string name)
+        {
+            if (name.Length > 100) return false;
+            foreach (char character in name) if (character > '~') return false;
+            return true;
+        }
+
+        static string ShortName(string name) { return IsPlain(name) ? name : "file"; }
+
+        // Long and international names travel in a POSIX extended header, encoded as UTF-8.
+        void WriteName(string name)
+        {
+            if (IsPlain(name)) return;
+            byte[] text = Encoding.UTF8.GetBytes(" path=" + name.Normalize(NormalizationForm.FormC) + "\n");
+            int length = text.Length + 1;
+            while (length.ToString(CultureInfo.InvariantCulture).Length + text.Length != length) length = length.ToString(CultureInfo.InvariantCulture).Length + text.Length;
+            byte[] prefix = Encoding.ASCII.GetBytes(length.ToString(CultureInfo.InvariantCulture));
+            WriteHeader("PaxHeader", length, 'x', DateTime.UtcNow);
+            output.Write(prefix, 0, prefix.Length);
+            output.Write(text, 0, text.Length);
+            Pad(length);
+        }
+
+        void Pad(long size)
+        {
+            int rest = (int)(size % 512);
+            if (rest > 0) output.Write(new byte[512 - rest], 0, 512 - rest);
+        }
+
+        void WriteHeader(string name, long size, char type, DateTime modified)
+        {
+            byte[] header = new byte[512];
+            Put(header, 0, name);
+            Put(header, 100, "0000644\0");
+            Put(header, 108, "0000000\0");
+            Put(header, 116, "0000000\0");
+            Put(header, 124, Convert.ToString(size, 8).PadLeft(11, '0') + "\0");
+            long seconds = Math.Max(0, (long)(modified - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds);
+            Put(header, 136, Convert.ToString(seconds, 8).PadLeft(11, '0') + "\0");
+            Put(header, 148, "        ");
+            header[156] = (byte)type;
+            Put(header, 257, "ustar\0" + "00");
+            int sum = 0;
+            foreach (byte value in header) sum += value;
+            Put(header, 148, Convert.ToString(sum, 8).PadLeft(6, '0') + "\0 ");
+            output.Write(header, 0, 512);
+        }
+
+        static void Put(byte[] header, int offset, string text)
+        {
+            byte[] bytes = Encoding.ASCII.GetBytes(text);
+            Array.Copy(bytes, 0, header, offset, bytes.Length);
+        }
+    }
+
+    // What the dashboard shows about the computer itself. Docker only sees its own share.
+    public static class HostInformation
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        class MemoryStatus
+        {
+            public uint Length = 64;
+            public uint Load;
+            public ulong Total, Free, PageTotal, PageFree, VirtualTotal, VirtualFree, Extended;
+        }
+        [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] MemoryStatus status);
+        [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+
+        static long lastIdle, lastBusy;
+
+        public static string ToJson()
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return "{}";
+            try
+            {
+                MemoryStatus memory = new MemoryStatus();
+                GlobalMemoryStatusEx(memory);
+                long idle, kernel, user;
+                GetSystemTimes(out idle, out kernel, out user);
+                long busy = kernel + user;
+                string cpu = "null";
+                if (lastBusy > 0 && busy > lastBusy) cpu = Math.Round(100.0 * (1.0 - (double)(idle - lastIdle) / (busy - lastBusy)), 1).ToString(CultureInfo.InvariantCulture);
+                lastIdle = idle;
+                lastBusy = busy;
+                DriveInfo drive = new DriveInfo(Environment.GetEnvironmentVariable("SystemDrive") ?? "C:");
+                return "{\"host\":{\"computerName\":" + FolderHelper.Json(Environment.MachineName)
+                    + ",\"operatingSystem\":" + FolderHelper.Json("Windows " + (Environment.OSVersion.Version.Build >= 22000 ? "11" : "10"))
+                    + ",\"cpuPercent\":" + cpu + ",\"memoryTotalBytes\":" + memory.Total + ",\"memoryFreeBytes\":" + memory.Free
+                    + ",\"diskTotalBytes\":" + drive.TotalSize + ",\"diskFreeBytes\":" + drive.AvailableFreeSpace
+                    + ",\"lanAddresses\":[" + string.Join(",", LanAddresses().ToArray()) + "]}}";
+            }
+            catch (Exception) { return "{}"; }
+        }
+
+        static List<string> LanAddresses()
+        {
+            List<string> addresses = new List<string>();
+            foreach (NetworkInterface network in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                IPInterfaceProperties properties = network.GetIPProperties();
+                // Virtual adapters of WSL and Docker have no gateway, so other devices cannot use them.
+                if (network.OperationalStatus != OperationalStatus.Up || properties.GatewayAddresses.Count == 0) continue;
+                foreach (UnicastIPAddressInformation address in properties.UnicastAddresses)
+                    if (address.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(address.Address)) addresses.Add(FolderHelper.Json(address.Address.ToString()));
+            }
+            return addresses;
+        }
+    }
+
+    public static class FolderDialog
+    {
+#if WINDOWS_DESKTOP
+        [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class FileOpenDialog { }
+
+        [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IFileDialog
+        {
+            [PreserveSig] int Show(IntPtr parent);
+            void SetFileTypes(uint count, IntPtr types);
+            void SetFileTypeIndex(uint index);
+            void GetFileTypeIndex(out uint index);
+            void Advise(IntPtr events, out uint cookie);
+            void Unadvise(uint cookie);
+            void SetOptions(uint options);
+            void GetOptions(out uint options);
+            void SetDefaultFolder(IShellItem folder);
+            void SetFolder(IShellItem folder);
+            void GetFolder(out IShellItem folder);
+            void GetCurrentSelection(out IShellItem item);
+            void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
+            void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+            void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
+            void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string text);
+            void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+            void GetResult(out IShellItem item);
+        }
+
+        [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellItem
+        {
+            void BindToHandler(IntPtr context, ref Guid handler, ref Guid type, out IntPtr result);
+            void GetParent(out IShellItem parent);
+            void GetDisplayName(uint kind, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+        }
+
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+
+        public static string Choose()
+        {
+            const uint PickFolders = 0x20, FileSystemOnly = 0x40, PathMustExist = 0x800;
+            const uint FileSystemPath = 0x80058000;
+            const int Cancelled = unchecked((int)0x800704C7);
+
+            // The browser is in front, so an invisible topmost window brings the dialog forward.
+            using (Form owner = new Form { TopMost = true, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, Opacity = 0, Width = 1, Height = 1, StartPosition = FormStartPosition.CenterScreen })
+            {
+                owner.Show();
+                SetForegroundWindow(owner.Handle);
+                try
+                {
+                    IFileDialog dialog = (IFileDialog)new FileOpenDialog();
+                    uint options;
+                    dialog.GetOptions(out options);
+                    dialog.SetOptions(options | PickFolders | FileSystemOnly | PathMustExist);
+                    dialog.SetTitle("Choose the folder of your project");
+                    dialog.SetOkButtonLabel("Use this folder");
+                    int result = dialog.Show(owner.Handle);
+                    if (result == Cancelled) return null;
+                    Marshal.ThrowExceptionForHR(result);
+                    IShellItem item;
+                    dialog.GetResult(out item);
+                    string path;
+                    item.GetDisplayName(FileSystemPath, out path);
+                    return path;
+                }
+                catch (Exception error)
+                {
+                    FolderHelper.Log("the modern folder window is not available: " + error.Message);
+                    using (FolderBrowserDialog simple = new FolderBrowserDialog { Description = "Choose the folder of your project", ShowNewFolderButton = false })
+                        return simple.ShowDialog(owner) == DialogResult.OK ? simple.SelectedPath : null;
+                }
+            }
+        }
+#else
+        // Development computers without Windows have no folder window.
+        public static string Choose()
+        {
+            string file = Environment.GetEnvironmentVariable("VCR_TEST_FOLDER_FILE");
+            if (string.IsNullOrEmpty(file)) throw new HelperException("NO_WINDOW", "Choosing a folder is only possible on Windows.");
+            string path = File.ReadAllText(file).Trim();
+            return path.Length == 0 ? null : path;
+        }
+#endif
+    }
+}

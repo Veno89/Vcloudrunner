@@ -11,12 +11,14 @@ type Logger = typeof defaultLogger;
 type SchedulerConstructor = new (
   stateService: DeploymentStateService,
   heartbeatRedis: RedisClient,
-  logger: Logger
+  logger: Logger,
+  reconcile?: () => Promise<unknown>
 ) => BackgroundScheduler;
 
 interface CreateBackgroundSchedulerOptions {
   stateService: DeploymentStateService;
   logger?: Logger;
+  reconcile?: () => Promise<unknown>;
   createHeartbeatRedis?: () => RedisClient;
   SchedulerClass?: SchedulerConstructor;
 }
@@ -30,12 +32,12 @@ export function createBackgroundScheduler(options: CreateBackgroundSchedulerOpti
   } = options;
 
   if (!createHeartbeatRedisFn && !SchedulerClass) {
-    return createConfiguredBackgroundScheduler({ stateService, logger });
+    return createConfiguredBackgroundScheduler({ stateService, logger, reconcile: options.reconcile });
   }
 
   const heartbeatRedis = (createHeartbeatRedisFn ?? createHeartbeatRedis)();
   const ResolvedSchedulerClass =
     SchedulerClass ?? (BackgroundScheduler as SchedulerConstructor);
 
-  return new ResolvedSchedulerClass(stateService, heartbeatRedis, logger);
+  return new ResolvedSchedulerClass(stateService, heartbeatRedis, logger, options.reconcile);
 }

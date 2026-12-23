@@ -88,13 +88,14 @@ test('start is idempotent and schedules each background task only once', async (
     new MockStateService() as never,
     redis as never,
     createLogger() as never,
+    async () => undefined,
     clock
   );
 
   scheduler.start();
   scheduler.start();
 
-  assert.equal(scheduled.length, 6);
+  assert.equal(scheduled.length, 7);
   assert.deepEqual(
     scheduled.map((entry) => entry.intervalMs),
     [
@@ -103,13 +104,14 @@ test('start is idempotent and schedules each background task only once', async (
       env.DEPLOYMENT_LOG_ARCHIVE_UPLOAD_INTERVAL_MS,
       env.DEPLOYMENT_LOG_ARCHIVE_CLEANUP_INTERVAL_MS,
       env.DEPLOYMENT_STUCK_RECOVERY_INTERVAL_MS,
+      env.RECONCILE_INTERVAL_MS,
       env.WORKER_HEARTBEAT_INTERVAL_MS
     ]
   );
 
   await scheduler.stop();
 
-  assert.equal(cleared.length, 6);
+  assert.equal(cleared.length, 7);
   assert.deepEqual(redis.delCalls, [env.WORKER_HEARTBEAT_KEY]);
   assert.equal(redis.quitCalls, 1);
 });
@@ -121,6 +123,7 @@ test('stop clears scheduled timers so start can reschedule cleanly', async () =>
     new MockStateService() as never,
     redis as never,
     createLogger() as never,
+    async () => undefined,
     clock
   );
 
@@ -128,7 +131,7 @@ test('stop clears scheduled timers so start can reschedule cleanly', async () =>
   await scheduler.stop();
   scheduler.start();
 
-  assert.equal(scheduled.length, 12);
+  assert.equal(scheduled.length, 14);
   assert.deepEqual(redis.delCalls, [env.WORKER_HEARTBEAT_KEY]);
   assert.equal(redis.quitCalls, 1);
 });
@@ -141,6 +144,7 @@ test('task handlers skip overlapping interval ticks until the active run settles
     stateService as never,
     redis as never,
     createLogger() as never,
+    async () => undefined,
     clock
   );
 

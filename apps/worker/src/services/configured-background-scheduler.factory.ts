@@ -10,12 +10,14 @@ type Logger = typeof defaultLogger;
 type SchedulerConstructor = new (
   stateService: DeploymentStateService,
   heartbeatRedis: Redis,
-  logger: Logger
+  logger: Logger,
+  reconcile?: () => Promise<unknown>
 ) => BackgroundScheduler;
 
 interface CreateConfiguredBackgroundSchedulerOptions {
   stateService: DeploymentStateService;
   logger?: Logger;
+  reconcile?: () => Promise<unknown>;
   createHeartbeatRedis?: () => Redis;
   SchedulerClass?: SchedulerConstructor;
 }
@@ -28,5 +30,5 @@ export function createConfiguredBackgroundScheduler(
   const SchedulerClass =
     options.SchedulerClass ?? (BackgroundScheduler as unknown as SchedulerConstructor);
 
-  return new SchedulerClass(options.stateService, heartbeatRedis, logger);
+  return new SchedulerClass(options.stateService, heartbeatRedis, logger, options.reconcile);
 }

@@ -1,7 +1,7 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 
 import type { DbClient } from '../../db/client.js';
-import { containers, deploymentLogs, deployments, domains, projects } from '../../db/schema.js';
+import { deploymentLogs, deployments, projects, sourceSnapshots } from '../../db/schema.js';
 
 export interface CreateDeploymentInput {
   projectId: string;
@@ -22,6 +22,9 @@ export interface CreateDeploymentInput {
     restartPolicy?: string;
   };
   metadata?: Record<string, unknown>;
+  sourceSnapshotId?: string | null;
+  /** Ignore the layer cache and build everything again. */
+  noCache?: boolean;
 }
 
 type ResolvedCreateDeploymentInput = CreateDeploymentInput & {
@@ -44,7 +47,7 @@ export class DeploymentsRepository {
         where: and(
           eq(deployments.projectId, input.projectId),
           eq(deployments.serviceName, input.serviceName),
-          inArray(deployments.status, ['queued', 'building', 'running'])
+          inArray(deployments.status, ['queued', 'building'])
         ),
         orderBy: [desc(deployments.createdAt)]
       });
@@ -59,6 +62,7 @@ export class DeploymentsRepository {
         status: 'queued',
         commitSha: input.commitSha,
         branch: input.branch,
+        sourceSnapshotId: input.sourceSnapshotId ?? null,
         metadata: input.metadata ?? {}
       }).returning();
 
@@ -82,14 +86,24 @@ export class DeploymentsRepository {
     });
   }
 
-  async findActiveByService(projectId: string, serviceName: string) {
-    return this.db.query.deployments.findMany({
+  /** The version of a service that is running, or that a person stopped. */
+  async findCurrentByService(projectId: string, serviceName: string) {
+    return this.db.query.deployments.findFirst({
       where: and(
         eq(deployments.projectId, projectId),
         eq(deployments.serviceName, serviceName),
-        inArray(deployments.status, ['queued', 'building', 'running'])
+        inArray(deployments.status, ['running', 'stopped']),
+        // A cancelled deployment is also "stopped", but never had an image.
+        isNotNull(deployments.imageTag)
       ),
       orderBy: [desc(deployments.createdAt)]
+    });
+  }
+
+  async findLatestReadySnapshot(projectId: string) {
+    return this.db.query.sourceSnapshots.findFirst({
+      where: and(eq(sourceSnapshots.projectId, projectId), eq(sourceSnapshots.status, 'ready')),
+      orderBy: [desc(sourceSnapshots.createdAt)]
     });
   }
 
@@ -121,28 +135,12 @@ export class DeploymentsRepository {
     }).where(eq(deployments.id, deploymentId));
   }
 
-  async findContainerByDeploymentId(deploymentId: string) {
-    const rows = await this.db
-      .select({ containerId: containers.containerId })
-      .from(containers)
-      .where(eq(containers.deploymentId, deploymentId))
-      .limit(1);
-    return rows[0] ?? null;
-  }
-
-  async findRouteHostsByDeploymentId(deploymentId: string) {
-    const rows = await this.db
-      .select({ host: domains.host })
-      .from(domains)
-      .where(eq(domains.deploymentId, deploymentId));
-    return rows.map((r) => r.host);
-  }
-
-
   async markFailed(deploymentId: string, message: string) {
     await this.db.transaction(async (tx) => {
       await tx.update(deployments).set({
         status: 'failed',
+        errorCode: message.split(':')[0]!.slice(0, 64),
+        errorMessage: message.slice(0, 4000),
         finishedAt: new Date(),
         updatedAt: new Date()
       }).where(eq(deployments.id, deploymentId));

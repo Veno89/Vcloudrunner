@@ -18,43 +18,30 @@ async function flushAsyncWork() {
   await Promise.resolve();
 }
 
-test('createConfiguredWorkerLifecycle wires state service, runtime inspector, and scheduler', async () => {
+test('createConfiguredWorkerLifecycle wires the state service, reconciliation and scheduler', async () => {
   const logger = createLogger();
   const calls = {
     schedulerStart: 0,
     heartbeatPublish: 0,
-    reconciliations: 0,
-    inspectedContainers: [] as string[]
+    reconciliations: 0
   };
 
   const lifecycle = createConfiguredWorkerLifecycle({
     logger,
     closeWorker: async () => undefined,
-    createStateService: (() => ({
-      async reconcileRunningDeployments(
-        checkContainerRunning: (containerId: string) => Promise<boolean>
-      ) {
-        calls.reconciliations += 1;
-        assert.equal(await checkContainerRunning('container-123'), true);
-        return 0;
-      }
-    })) as never,
-    createRuntimeInspector: (() => ({
-      async isContainerRunning(containerId: string) {
-        calls.inspectedContainers.push(containerId);
-        return true;
-      }
-    })) as never,
+    createStateService: (() => ({ marker: 'state' })) as never,
+    reconcile: async () => {
+      calls.reconciliations += 1;
+      return {};
+    },
     createScheduler: ((options: {
       logger: typeof logger;
-      stateService: {
-        reconcileRunningDeployments: (
-          checkContainerRunning: (containerId: string) => Promise<boolean>
-        ) => Promise<number>;
-      };
+      stateService: { marker: string };
+      reconcile: () => Promise<unknown>;
     }) => {
       assert.equal(options.logger, logger);
-      assert.equal(typeof options.stateService.reconcileRunningDeployments, 'function');
+      assert.equal(options.stateService.marker, 'state');
+      assert.equal(typeof options.reconcile, 'function');
 
       return {
         start() {
@@ -74,5 +61,4 @@ test('createConfiguredWorkerLifecycle wires state service, runtime inspector, an
   assert.equal(calls.schedulerStart, 1);
   assert.equal(calls.heartbeatPublish, 1);
   assert.equal(calls.reconciliations, 1);
-  assert.deepEqual(calls.inspectedContainers, ['container-123']);
 });

@@ -55,6 +55,7 @@ export interface ManagedPostgresProvisioner {
   deprovision(input: {
     databaseName: string;
     username: string;
+    connectionHost?: string | null;
   }): Promise<void>;
 }
 
@@ -164,6 +165,8 @@ class ConfiguredManagedPostgresProvisioner implements ManagedPostgresProvisioner
       runtimeHost: string;
       runtimePort: number;
       runtimeSslMode: 'disable' | 'prefer' | 'require';
+      legacyHost?: string;
+      legacyAdminUrl?: string;
     }
   ) {}
 
@@ -181,7 +184,14 @@ class ConfiguredManagedPostgresProvisioner implements ManagedPostgresProvisioner
     return missing;
   }
 
-  private createAdminClient() {
+  private createAdminClient(connectionHost?: string | null) {
+    // Databases from before applications got their own server still live on the platform's server.
+    if (connectionHost && connectionHost === this.config.legacyHost) {
+      const url = new URL(this.config.legacyAdminUrl ?? this.config.adminUrl);
+      url.pathname = '/postgres';
+      return createClient(url.toString());
+    }
+
     return createClient(this.config.adminUrl);
   }
 
@@ -226,6 +236,9 @@ class ConfiguredManagedPostgresProvisioner implements ManagedPostgresProvisioner
           `create database ${quotePgIdentifier(input.databaseName)} owner ${quotePgIdentifier(input.username)}`
         );
       }
+
+      // By default every role may connect to every database of a server.
+      await client.query(`revoke connect, temporary on database ${quotePgIdentifier(input.databaseName)} from public`);
 
       return {
         status: 'ready' as const,
@@ -303,7 +316,7 @@ class ConfiguredManagedPostgresProvisioner implements ManagedPostgresProvisioner
       };
     }
 
-    const client = this.createAdminClient();
+    const client = this.createAdminClient(input.connectionHost);
     let passwordWasUpdated = false;
 
     try {
@@ -370,13 +383,14 @@ class ConfiguredManagedPostgresProvisioner implements ManagedPostgresProvisioner
   async deprovision(input: {
     databaseName: string;
     username: string;
+    connectionHost?: string | null;
   }) {
     const missing = this.getMissingConfiguration();
     if (missing.length > 0) {
       throw new Error(`Managed Postgres administration is not configured. Set ${missing.join(', ')}.`);
     }
 
-    const client = this.createAdminClient();
+    const client = this.createAdminClient(input.connectionHost);
 
     try {
       await client.connect();
@@ -397,6 +411,8 @@ export function createConfiguredManagedPostgresProvisioner(): ManagedPostgresPro
     adminUrl: env.MANAGED_POSTGRES_ADMIN_URL,
     runtimeHost: env.MANAGED_POSTGRES_RUNTIME_HOST,
     runtimePort: env.MANAGED_POSTGRES_RUNTIME_PORT,
-    runtimeSslMode: env.MANAGED_POSTGRES_RUNTIME_SSL_MODE
+    runtimeSslMode: env.MANAGED_POSTGRES_RUNTIME_SSL_MODE,
+    legacyHost: 'postgres',
+    legacyAdminUrl: env.DATABASE_URL
   });
 }

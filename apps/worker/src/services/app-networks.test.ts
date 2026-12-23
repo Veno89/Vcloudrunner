@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+await import('../test/worker-test-env.js');
+const { AppNetworks, projectNetworkName } = await import('./app-networks.js');
+
+function createHarness(options: { existing?: Array<{ name: string; subnets: string[]; containerIds: string[] }>; overlapping?: string[] } = {}) {
+  const networks = [...(options.existing ?? [])];
+  const calls: string[] = [];
+  const service = new AppNetworks({
+    listNetworks: async () => networks.map((network) => ({ id: network.name, ...network })),
+    createNetwork: async (input: { name: string; subnet?: string }) => {
+      if (input.subnet && options.overlapping?.includes(input.subnet)) {
+        throw new Error('Pool overlaps with other one on this address space');
+      }
+      calls.push(`create ${input.name} ${input.subnet}`);
+      networks.push({ name: input.name, subnets: input.subnet ? [input.subnet] : [], containerIds: [] });
+    },
+    findContainerByLabels: async (labels: Record<string, string>) => labels['com.docker.compose.service']!,
+    connectToNetwork: async (network: string, container: string, aliases: string[]) => { calls.push(`connect ${container} ${aliases.join()}`.trim()); }
+  } as never);
+  return { service, calls };
+}
+
+test('project networks sort after the platform network', () => {
+  assert.ok(projectNetworkName('00000000-0000') > 'vcloudrunner-platform');
+});
+
+test('a new project network connects only the proxy and the application databases', async () => {
+  const { service, calls } = createHarness({
+    existing: [{ name: 'other', subnets: ['10.213.0.0/24'], containerIds: [] }],
+    overlapping: ['10.213.1.0/24']
+  });
+  const name = await service.ensure('11111111-2222-3333');
+  assert.deepEqual(calls, [`create ${name} 10.213.2.0/24`, 'connect caddy', 'connect apps-postgres vcloudrunner-database']);
+});
+
+test('a complete network is left alone', async () => {
+  const name = projectNetworkName('p1');
+  const { service, calls } = createHarness({ existing: [{ name, subnets: [], containerIds: ['caddy', 'apps-postgres'] }] });
+  await service.ensure('p1');
+  assert.deepEqual(calls, []);
+});

@@ -1,4 +1,4 @@
 export interface IngressManager {
-  upsertRoute(input: { host: string; upstreamPort: number; containerName?: string; internalPort?: number }): Promise<void>;
-  deleteRoute(input: { host: string }): Promise<void>;
+  /** Makes the proxy serve exactly the applications that should be reachable now. */
+  syncRoutes(): Promise<void>;
 }

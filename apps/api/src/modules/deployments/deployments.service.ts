@@ -3,10 +3,13 @@ import {
   normalizeProjectServices,
   resolveProjectService,
   type DeploymentJobPayload,
+  type DeploymentJobSecrets,
   type DeploymentRuntimeConfig,
+  type DeploymentSource,
   type HealthCheckConfig,
   type RestartPolicyName
 } from '@vcloudrunner/shared-types';
+import { sealJson } from '@vcloudrunner/shared-types/sealed';
 
 import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/client.js';
@@ -16,10 +19,13 @@ import {
   DeploymentCancellationNotAllowedError,
   DeploymentNotFoundError,
   DeploymentQueueUnavailableError,
+  DeploymentRollbackNotAllowedError,
   InvalidProjectServiceError,
-  ProjectNotFoundError
+  ProjectNotFoundError,
+  ProjectSourceMissingError
 } from '../../server/domain-errors.js';
 import { CryptoService } from '../../services/crypto.service.js';
+import { WorkerRuntimeClient, type WorkerRuntime } from '../../services/worker-runtime.client.js';
 import { EnvironmentRepository } from '../environment/environment.repository.js';
 import type { ProjectDatabasesService } from '../project-databases/project-databases.service.js';
 import { ProjectsRepository, ProjectDomainsRepository } from '../projects/projects.repository.js';
@@ -87,7 +93,16 @@ function buildPublicRouteHosts(input: {
   return hosts;
 }
 
+type ProjectRow = NonNullable<Awaited<ReturnType<ProjectsRepository['findById']>>>;
+
+type CreateDeploymentRequest = CreateDeploymentInput & {
+  correlationId: string;
+  /** Start this stored image instead of building the project. */
+  builtImage?: { imageTag: string; fromDeploymentId: string };
+};
+
 interface DeploymentsServiceDependencies {
+  runtime?: WorkerRuntime;
   deploymentsRepository?: DeploymentsRepository;
   projectsRepository?: ProjectsRepository;
   projectDomainsRepository?: ProjectDomainsRepository;
@@ -104,6 +119,7 @@ export class DeploymentsService {
   private readonly environmentRepository: EnvironmentRepository;
   private readonly cryptoService: CryptoService;
   private readonly projectDatabasesService: Pick<ProjectDatabasesService, 'listInjectedEnvironmentForProjectService'>;
+  private readonly runtime: WorkerRuntime;
   private readonly githubTokenProvider: { getInstallationForProject(installationId: number | null): Promise<string | null> };
 
   constructor(
@@ -119,12 +135,13 @@ export class DeploymentsService {
     this.projectDatabasesService = dependencies.projectDatabasesService ?? {
       listInjectedEnvironmentForProjectService: async () => ({})
     };
+    this.runtime = dependencies.runtime ?? new WorkerRuntimeClient();
     this.githubTokenProvider = dependencies.githubTokenProvider ?? {
       getInstallationForProject: async () => null
     };
   }
 
-  async createDeployment(input: CreateDeploymentInput & { correlationId: string }) {
+  async createDeployment(input: CreateDeploymentRequest) {
     const project = await this.projectsRepository.findById(input.projectId);
     if (!project) {
       throw new ProjectNotFoundError();
@@ -158,7 +175,10 @@ export class DeploymentsService {
     let deployment;
     try {
       deployment = await this.deploymentsRepository.createIfNoActiveDeployment({
-        ...input,
+        projectId: input.projectId,
+        commitSha: input.commitSha,
+        branch: input.branch,
+        sourceSnapshotId: input.sourceSnapshotId,
         serviceName: selectedService.name,
         metadata: {
           ...(input.metadata ?? {}),
@@ -194,6 +214,7 @@ export class DeploymentsService {
       const decryptedEnv = Object.fromEntries(
         envVars.map((item) => [item.key, this.cryptoService.decrypt(item.encryptedValue)])
       );
+      const source = await this.resolveSource(project, input);
       const claimedHosts = await this.projectDomainsRepository.listDomains(project.id);
       const managedDatabaseEnv = await this.projectDatabasesService.listInjectedEnvironmentForProjectService({
         projectId: project.id,
@@ -212,30 +233,30 @@ export class DeploymentsService {
           })
         : [];
 
-      const gitAccessToken = await this.githubTokenProvider.getInstallationForProject(
-        project.githubInstallationId ?? null
-      );
+      const gitAccessToken = source.type === 'git'
+        ? await this.githubTokenProvider.getInstallationForProject(project.githubInstallationId ?? null)
+        : null;
 
       payload = {
         deploymentId: deployment.id,
         projectId: project.id,
         projectSlug: project.slug,
         correlationId: input.correlationId,
-        gitRepositoryUrl: project.gitRepositoryUrl,
-        branch: input.branch ?? project.defaultBranch,
-        commitSha: input.commitSha,
+        source,
         serviceName: selectedService.name,
         serviceKind: selectedService.kind,
         serviceSourceRoot: selectedService.sourceRoot,
         serviceExposure: selectedService.exposure,
         publicRouteHosts,
-        env: {
-          ...decryptedEnv,
-          ...managedDatabaseEnv,
-          ...discoveryEnv
-        },
-        runtime,
-        ...(gitAccessToken ? { gitAccessToken } : {})
+        ...(selectedService.build ? { build: selectedService.build } : {}),
+        ...(selectedService.volumes?.length ? { volumes: selectedService.volumes } : {}),
+        ...(input.noCache ? { noCache: true } : {}),
+        // Encrypted here and decrypted by the worker, so secrets are never readable in the queue.
+        sealedSecrets: sealJson(env.ENCRYPTION_KEY, {
+          env: { ...discoveryEnv, ...managedDatabaseEnv, ...decryptedEnv },
+          ...(gitAccessToken ? { gitAccessToken } : {})
+        } satisfies DeploymentJobSecrets),
+        runtime
       };
     } catch (error) {
       await this.markFailedBestEffort(deployment.id, 'DEPLOYMENT_ENV_RESOLUTION_FAILED', error);
@@ -265,6 +286,8 @@ export class DeploymentsService {
     correlationId: string;
     commitSha?: string;
     branch?: string;
+    sourceSnapshotId?: string;
+    noCache?: boolean;
   }) {
     const project = await this.projectsRepository.findById(input.projectId);
     if (!project) {
@@ -286,7 +309,9 @@ export class DeploymentsService {
           correlationId: input.correlationId,
           serviceName: service.name,
           commitSha: input.commitSha,
-          branch: input.branch
+          branch: input.branch,
+          sourceSnapshotId: input.sourceSnapshotId,
+          noCache: input.noCache
         });
         results.push({ serviceName: service.name, status: 'created', deployment });
       } catch (error) {
@@ -311,33 +336,16 @@ export class DeploymentsService {
       throw new DeploymentNotFoundError();
     }
 
-    if (deployment.status === 'failed' || deployment.status === 'stopped') {
+    if (deployment.status === 'failed' || deployment.status === 'stopped' || deployment.status === 'superseded') {
       throw new DeploymentCancellationNotAllowedError(deployment.status);
     }
 
     if (deployment.status === 'running') {
-      await this.deploymentsRepository.markStopped(deployment.id);
-
-      // Queue container cleanup in the worker
-      const containerRecord = await this.deploymentsRepository.findContainerByDeploymentId(deployment.id);
-      const routeHosts = await this.deploymentsRepository.findRouteHostsByDeploymentId(deployment.id);
-
-      if (containerRecord) {
-        try {
-          await this.deploymentQueue.enqueueStop({
-            deploymentId: deployment.id,
-            containerId: containerRecord.containerId,
-            routeHosts
-          });
-        } catch {
-          // best-effort; container will be cleaned up on next deploy or worker restart
-        }
-      }
-
+      await this.runtime.stop(deployment.id);
       await this.appendLogBestEffort({
         deploymentId: deployment.id,
-        level: 'warn',
-        message: `Deployment stopped by user (correlation ${input.correlationId}). Container will be cleaned up.`
+        level: 'info',
+        message: 'The application was stopped.'
       });
 
       return {
@@ -422,6 +430,7 @@ export class DeploymentsService {
     projectId: string;
     deploymentId: string;
     correlationId: string;
+    noCache?: boolean;
   }) {
     const source = await this.deploymentsRepository.findById(input.projectId, input.deploymentId);
     if (!source) {
@@ -433,11 +442,17 @@ export class DeploymentsService {
       correlationId: input.correlationId,
       commitSha: source.commitSha ?? undefined,
       branch: source.branch ?? undefined,
+      sourceSnapshotId: source.sourceSnapshotId,
       serviceName: source.serviceName,
+      noCache: input.noCache,
       metadata: { redeployedFrom: source.id }
     });
   }
 
+  /**
+   * Brings back an earlier version by starting the image that was built for it. The current
+   * version keeps running until the earlier one answers.
+   */
   async rollbackToDeployment(input: {
     projectId: string;
     deploymentId: string;
@@ -448,25 +463,12 @@ export class DeploymentsService {
       throw new DeploymentNotFoundError();
     }
 
-    if (source.status === 'queued' || source.status === 'building' || source.status === 'running') {
-      throw new DeploymentCancellationNotAllowedError(source.status);
+    const current = await this.deploymentsRepository.findCurrentByService(input.projectId, source.serviceName);
+    if (current?.id === source.id || source.status === 'queued' || source.status === 'building') {
+      throw new DeploymentRollbackNotAllowedError('current');
     }
-
-    // Stop any currently active deployment for this service before rolling back
-    const activeDeployments = await this.deploymentsRepository.findActiveByService(
-      input.projectId,
-      source.serviceName
-    );
-    for (const active of activeDeployments) {
-      try {
-        await this.cancelDeployment({
-          projectId: input.projectId,
-          deploymentId: active.id,
-          correlationId: input.correlationId
-        });
-      } catch {
-        // best-effort cancellation of active deployments
-      }
+    if (!source.imageTag) {
+      throw new DeploymentRollbackNotAllowedError('unavailable');
     }
 
     const metadata = this.normalizeMetadata(source.metadata);
@@ -476,10 +478,100 @@ export class DeploymentsService {
       correlationId: input.correlationId,
       commitSha: source.commitSha ?? undefined,
       branch: source.branch ?? undefined,
+      sourceSnapshotId: source.sourceSnapshotId,
       serviceName: source.serviceName,
       runtime: metadata.runtime as CreateDeploymentInput['runtime'],
+      builtImage: { imageTag: source.imageTag, fromDeploymentId: source.id },
       metadata: { rolledBackFrom: source.id }
     });
+  }
+
+  /** Starts, stops or restarts the current version of every service, or of one service. */
+  async controlServices(input: { projectId: string; action: 'start' | 'stop' | 'restart'; serviceName?: string }) {
+    const project = await this.projectsRepository.findById(input.projectId);
+    if (!project) {
+      throw new ProjectNotFoundError();
+    }
+
+    const services = normalizeProjectServices(project.services)
+      .filter((service) => !input.serviceName || service.name === input.serviceName);
+    if (services.length === 0) {
+      throw new InvalidProjectServiceError(input.serviceName ?? 'unknown');
+    }
+
+    const affected: string[] = [];
+    for (const service of services) {
+      const current = await this.deploymentsRepository.findCurrentByService(project.id, service.name);
+      if (!current || (input.action === 'stop' && current.status !== 'running') || (input.action === 'start' && current.status === 'running')) {
+        continue;
+      }
+      await this.runtime[input.action](current.id);
+      affected.push(service.name);
+    }
+
+    return { services: affected };
+  }
+
+  getRuntimeOverview() {
+    return this.runtime.getOverview();
+  }
+
+  async readRuntimeLogs(input: { projectId: string; serviceName?: string; tail: number; since?: number }) {
+    const project = await this.projectsRepository.findById(input.projectId);
+    if (!project) {
+      throw new ProjectNotFoundError();
+    }
+
+    const service = resolveProjectService(normalizeProjectServices(project.services), input.serviceName);
+    if (!service) {
+      throw new InvalidProjectServiceError(input.serviceName ?? 'unknown');
+    }
+
+    const current = await this.deploymentsRepository.findCurrentByService(project.id, service.name);
+    if (!current) {
+      return { serviceName: service.name, deploymentId: null, lines: [] };
+    }
+
+    return {
+      serviceName: service.name,
+      deploymentId: current.id,
+      lines: await this.runtime.readLogs(current.id, { tail: input.tail, since: input.since })
+    };
+  }
+
+  private async resolveSource(
+    project: ProjectRow,
+    input: CreateDeploymentRequest
+  ): Promise<DeploymentSource> {
+    if (input.builtImage) {
+      return { type: 'built-image', ...input.builtImage };
+    }
+
+    if (project.sourceType === 'image') {
+      if (!project.sourceImage) {
+        throw new ProjectSourceMissingError('Choose a Docker image under Configuration first.');
+      }
+      return { type: 'image', image: project.sourceImage };
+    }
+
+    if (project.sourceType === 'folder') {
+      const snapshotId = input.sourceSnapshotId
+        ?? (await this.deploymentsRepository.findLatestReadySnapshot(project.id))?.id;
+      if (!snapshotId) {
+        throw new ProjectSourceMissingError('There is no copy of the project folder yet. Deploy from the folder first.');
+      }
+      return { type: 'folder', snapshotId };
+    }
+
+    if (!project.gitRepositoryUrl) {
+      throw new ProjectSourceMissingError('Choose a Git repository under Configuration first.');
+    }
+    return {
+      type: 'git',
+      repositoryUrl: project.gitRepositoryUrl,
+      branch: input.branch ?? project.defaultBranch,
+      ...(input.commitSha ? { commitSha: input.commitSha } : {})
+    };
   }
 
   private async markFailedBestEffort(deploymentId: string, prefix: string, error: unknown) {

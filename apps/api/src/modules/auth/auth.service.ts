@@ -1,12 +1,14 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 
+import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/client.js';
 import { apiTokens, projectInvitations, projectMembers, projects, users } from '../../db/schema.js';
 import type { AuthContext } from '../../plugins/auth-context.js';
 import {
   EmailAlreadyRegisteredError,
   InvalidCredentialsError,
+  RegistrationClosedError,
   UserEmailTakenError
 } from '../../server/domain-errors.js';
 import { normalizeTokenScopes } from '../auth/auth-scopes.js';
@@ -62,6 +64,7 @@ interface PostgresError {
   constraint?: string;
 }
 
+const REGISTRATION_LOCK_ID = 7_032_027;
 const SESSION_TOKEN_EXPIRY_DAYS = 30;
 const SESSION_TOKEN_LABEL = 'Dashboard session';
 
@@ -222,19 +225,47 @@ export class AuthService {
     }
   }
 
+  /** The first account owns the server. Later sign-ups are closed unless they are enabled. */
+  async isRegistrationOpen(): Promise<boolean> {
+    if (env.ALLOW_REGISTRATION) {
+      return true;
+    }
+
+    const existing = await this.dbClient.select({ id: users.id }).from(users).limit(1);
+    return existing.length === 0;
+  }
+
   async register(input: RegisterInput): Promise<AuthSessionResult> {
     const normalizedEmail = normalizeEmailAddress(input.email);
     const passwordHash = await hashPassword(input.password);
 
     try {
-      const [user] = await this.dbClient
-        .insert(users)
-        .values({
-          email: normalizedEmail,
-          name: input.name,
-          passwordHash
-        })
-        .returning();
+      const user = await this.dbClient.transaction(async (tx) => {
+        // Two sign-ups at the same moment must not both become the owner.
+        await tx.execute(sql`select pg_advisory_xact_lock(${REGISTRATION_LOCK_ID})`);
+        const existing = await tx.select({ id: users.id }).from(users).limit(1);
+        const invited = existing.length > 0 && !env.ALLOW_REGISTRATION
+          ? await tx
+            .select({ id: projectInvitations.id })
+            .from(projectInvitations)
+            .where(and(eq(projectInvitations.email, normalizedEmail), eq(projectInvitations.status, 'pending')))
+            .limit(1)
+          : [];
+
+        if (existing.length > 0 && !env.ALLOW_REGISTRATION && invited.length === 0) {
+          throw new RegistrationClosedError();
+        }
+
+        const [created] = await tx
+          .insert(users)
+          .values({
+            email: normalizedEmail,
+            name: input.name,
+            passwordHash
+          })
+          .returning();
+        return created!;
+      });
 
       const sessionToken = await this.createSessionToken(user.id);
 

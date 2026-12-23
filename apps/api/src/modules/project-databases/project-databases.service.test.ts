@@ -967,6 +967,7 @@ test('listInjectedEnvironmentForProjectService returns generated credentials for
   });
 
   assert.deepEqual(envVars, {
+    DATABASE_URL: 'postgresql://user_example_primary_abc123:secret-pass@postgres:5432/db_example_primary_abc123?sslmode=disable',
     PRIMARY_DB_DATABASE_URL: 'postgresql://user_example_primary_abc123:secret-pass@postgres:5432/db_example_primary_abc123?sslmode=disable',
     PRIMARY_DB_DATABASE_HOST: 'postgres',
     PRIMARY_DB_DATABASE_PORT: '5432',

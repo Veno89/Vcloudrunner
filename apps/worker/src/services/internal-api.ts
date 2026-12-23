@@ -1,0 +1,93 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+
+import { deriveInternalToken, tokensMatch } from '@vcloudrunner/shared-types/sealed';
+
+import { env } from '../config/env.js';
+import { RuntimeControlError, type RuntimeControl } from './runtime-control.js';
+
+const DEPLOYMENT_PATH = /^\/runtime\/deployments\/([0-9a-f-]{36})\/(start|stop|restart|logs)$/;
+const PROJECT_PATH = /^\/runtime\/projects\/([0-9a-f-]{36})$/;
+
+export interface InternalApiDependencies {
+  control: Pick<RuntimeControl, 'start' | 'stop' | 'restart' | 'logs' | 'getOverview'>;
+  syncRoutes(): Promise<void>;
+  /** Removes everything a deleted project left behind in Docker. */
+  removeProject(projectId: string, options: { deleteData: boolean }): Promise<void>;
+  logger: { error(message: string, metadata?: Record<string, unknown>): void };
+}
+
+function send(response: ServerResponse, status: number, body: unknown) {
+  const text = JSON.stringify(body);
+  response.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(text) });
+  response.end(text);
+}
+
+/**
+ * The only way for the API to reach Docker: a handful of actions on known deployments. It listens
+ * on the platform network only and requires a token derived from the platform key.
+ */
+export function createInternalApi(dependencies: InternalApiDependencies): Server {
+  const token = deriveInternalToken(env.ENCRYPTION_KEY, 'worker-internal-api');
+  const { control } = dependencies;
+
+  const handle = async (request: IncomingMessage, response: ServerResponse) => {
+    const url = new URL(request.url ?? '/', 'http://worker');
+    const route = `${request.method} ${url.pathname}`;
+
+    if (!tokensMatch(token, request.headers['x-internal-token']?.toString())) {
+      send(response, 401, { code: 'UNAUTHORIZED', message: 'Unauthorized' });
+      return;
+    }
+
+    if (route === 'GET /runtime/overview') {
+      send(response, 200, await control.getOverview());
+      return;
+    }
+    if (route === 'POST /runtime/routes/sync') {
+      await dependencies.syncRoutes();
+      send(response, 200, { ok: true });
+      return;
+    }
+
+    const project = PROJECT_PATH.exec(url.pathname);
+    if (project && request.method === 'DELETE') {
+      await dependencies.removeProject(project[1]!, { deleteData: url.searchParams.get('deleteData') === 'true' });
+      send(response, 200, { ok: true });
+      return;
+    }
+
+    const match = DEPLOYMENT_PATH.exec(url.pathname);
+    const action = match?.[2];
+    if (match && action === 'logs' && request.method === 'GET') {
+      const since = Number(url.searchParams.get('since') ?? 0);
+      send(response, 200, {
+        lines: await control.logs(match[1]!, {
+          tail: Number(url.searchParams.get('tail') ?? 200) || 200,
+          ...(Number.isFinite(since) && since > 0 ? { since } : {})
+        })
+      });
+      return;
+    }
+    if (match && request.method === 'POST' && (action === 'start' || action === 'stop' || action === 'restart')) {
+      await control[action](match[1]!);
+      send(response, 200, { ok: true });
+      return;
+    }
+
+    send(response, 404, { code: 'NOT_FOUND', message: 'Not found' });
+  };
+
+  return createServer((request, response) => {
+    handle(request, response).catch((error: unknown) => {
+      if (error instanceof RuntimeControlError) {
+        send(response, error.status, { code: error.code, message: error.message });
+        return;
+      }
+      dependencies.logger.error('internal request failed', {
+        path: request.url,
+        message: error instanceof Error ? error.message : String(error)
+      });
+      send(response, 500, { code: 'RUNTIME_ERROR', message: error instanceof Error ? error.message : String(error) });
+    });
+  });
+}

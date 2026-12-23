@@ -38,7 +38,21 @@ const deploymentParamsSchema = z.object({
   deploymentId: z.string().uuid()
 });
 
+const controlBodySchema = z.object({
+  action: z.enum(['start', 'stop', 'restart']),
+  serviceName: z.string().min(1).max(32).optional()
+});
+
+const runtimeLogsQuerySchema = z.object({
+  serviceName: z.string().min(1).max(32).optional(),
+  tail: z.coerce.number().int().min(1).max(2000).default(300),
+  since: z.coerce.number().int().min(0).optional()
+});
+
+const redeployBodySchema = z.object({ noCache: z.boolean().optional() });
+
 const deployAllBodySchema = z.object({
+  noCache: z.boolean().optional(),
   commitSha: z.string().min(7).max(64).optional(),
   branch: z.string().min(1).max(255).optional()
 });
@@ -114,10 +128,31 @@ export const createDeploymentsRoutes = (
     const deployment = await deploymentsService.redeployFromDeployment({
       projectId,
       deploymentId,
-      correlationId: request.id
+      correlationId: request.id,
+      ...redeployBodySchema.parse(request.body ?? {})
     });
 
     return reply.code(201).send({ data: deployment });
+  });
+
+  app.post('/projects/:projectId/control', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = projectIdParamsSchema.parse(request.params);
+    const payload = controlBodySchema.parse(request.body);
+
+    requireScope(actor, 'deployments:write');
+    await ensureProjectAccess(projectsService, { projectId, actor });
+    return { data: await deploymentsService.controlServices({ projectId, ...payload }) };
+  });
+
+  app.get('/projects/:projectId/runtime-logs', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = projectIdParamsSchema.parse(request.params);
+    const query = runtimeLogsQuerySchema.parse(request.query);
+
+    requireScope(actor, 'logs:read');
+    await ensureProjectAccess(projectsService, { projectId, actor });
+    return { data: await deploymentsService.readRuntimeLogs({ projectId, ...query }) };
   });
 
   app.post('/projects/:projectId/deployments/:deploymentId/rollback', async (request, reply) => {

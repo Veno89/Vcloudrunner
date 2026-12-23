@@ -1,10 +1,11 @@
+import type { DeploymentStage } from '@vcloudrunner/shared-types';
+
 import { env } from '../config/env.js';
 import { logger } from '../logger/logger.js';
 import type { DeploymentLogArchiveBuilder } from './archive-build/deployment-log-archive-builder.js';
 import type { ArchiveUploadRequest } from './archive-upload/archive-upload-provider.js';
 import type { DeploymentLogArchiveUploader } from './archive-upload/deployment-log-archive-uploader.js';
 import type { DeploymentLogArchiveStore } from './archive-store/deployment-log-archive-store.js';
-import type { IngressManager } from './ingress/ingress-manager.js';
 import type { DeploymentStateRepository, SuccessInput } from './deployment-state.repository.js';
 
 function getErrorMessage(error: unknown) {
@@ -13,7 +14,6 @@ function getErrorMessage(error: unknown) {
 
 export interface DeploymentStateServiceDependencies {
   repository: DeploymentStateRepository;
-  ingressManager: Pick<IngressManager, 'deleteRoute'>;
   archiveUploader: DeploymentLogArchiveUploader;
   archiveStore: DeploymentLogArchiveStore;
   archiveBuilder: DeploymentLogArchiveBuilder;
@@ -21,14 +21,12 @@ export interface DeploymentStateServiceDependencies {
 
 export class DeploymentStateService {
   private readonly repository: DeploymentStateRepository;
-  private readonly ingressManager: Pick<IngressManager, 'deleteRoute'>;
   private readonly archiveUploader: DeploymentLogArchiveUploader;
   private readonly archiveStore: DeploymentLogArchiveStore;
   private readonly archiveBuilder: DeploymentLogArchiveBuilder;
 
   constructor(dependencies: DeploymentStateServiceDependencies) {
     this.repository = dependencies.repository;
-    this.ingressManager = dependencies.ingressManager;
     this.archiveUploader = dependencies.archiveUploader;
     this.archiveStore = dependencies.archiveStore;
     this.archiveBuilder = dependencies.archiveBuilder;
@@ -42,8 +40,12 @@ export class DeploymentStateService {
     await this.repository.markRunning(input);
   }
 
-  async markFailed(deploymentId: string, message: string) {
-    await this.repository.markStatusFailed(deploymentId);
+  async markStage(deploymentId: string, stage: DeploymentStage) {
+    await this.repository.markStage(deploymentId, stage);
+  }
+
+  async markFailed(deploymentId: string, message: string, code = 'DEPLOYMENT_FAILED') {
+    await this.repository.markStatusFailed(deploymentId, { code, message });
     await this.appendTransitionLogBestEffort({
       deploymentId,
       level: 'error',
@@ -73,6 +75,11 @@ export class DeploymentStateService {
     await this.enforceRetentionBestEffort(deploymentId);
   }
 
+  async appendLogs(deploymentId: string, lines: Array<{ level: string; message: string }>) {
+    await this.repository.insertLogs(deploymentId, lines);
+    await this.enforceRetentionBestEffort(deploymentId);
+  }
+
   async pruneLogsByRetentionWindow() {
     await this.repository.pruneLogsByRetentionWindow();
   }
@@ -87,7 +94,7 @@ export class DeploymentStateService {
         : `DEPLOYMENT_STUCK_RECOVERY: building deployment exceeded ${env.DEPLOYMENT_STUCK_BUILDING_MAX_AGE_MINUTES} minutes`;
 
       try {
-        await this.markFailed(row.id, reason);
+        await this.markFailed(row.id, reason, 'DEPLOYMENT_STUCK');
         recoveredCount += 1;
       } catch (error) {
         logger.warn('stuck deployment recovery failed for one deployment', {
@@ -99,50 +106,6 @@ export class DeploymentStateService {
     }
 
     return recoveredCount;
-  }
-
-  async reconcileRunningDeployments(
-    isContainerRunning: (containerId: string) => Promise<boolean>
-  ) {
-    const rows = await this.repository.listRunningDeploymentContainers();
-    let reconciledCount = 0;
-
-    for (const row of rows) {
-      try {
-        const running = await isContainerRunning(row.container_id);
-        if (!running) {
-          await this.markFailed(
-            row.deployment_id,
-            'STATE_RECONCILIATION: container not found or not running on worker startup'
-          );
-          const routeHosts = row.route_hosts.length > 0
-            ? row.route_hosts
-            : [`${row.project_slug}.${env.PLATFORM_DOMAIN}`];
-
-          for (const host of routeHosts) {
-            try {
-              await this.ingressManager.deleteRoute({ host });
-            } catch (error) {
-              logger.warn('running deployment route cleanup failed during reconciliation', {
-                deploymentId: row.deployment_id,
-                containerId: row.container_id,
-                host,
-                message: getErrorMessage(error)
-              });
-            }
-          }
-          reconciledCount += 1;
-        }
-      } catch (error) {
-        logger.warn('running deployment reconciliation failed for one deployment', {
-          deploymentId: row.deployment_id,
-          containerId: row.container_id,
-          message: getErrorMessage(error)
-        });
-      }
-    }
-
-    return reconciledCount;
   }
 
   async archiveEligibleDeploymentLogs() {

@@ -232,6 +232,13 @@
       "when": 1777046400000,
       "tag": "0032_project_github_installation",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1777132800000,
+      "tag": "0033_personal_hosting",
+      "breakpoints": true
     }
   ]
 }

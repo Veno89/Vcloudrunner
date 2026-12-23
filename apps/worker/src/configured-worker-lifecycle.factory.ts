@@ -1,7 +1,6 @@
 import { createWorkerLifecycle } from './bootstrap.js';
 import { createDeploymentStateService } from './services/deployment-state.service.factory.js';
 import { createBackgroundScheduler } from './services/background-scheduler.factory.js';
-import { createRuntimeInspector } from './services/runtime/runtime-inspector.factory.js';
 
 interface WorkerLogger {
   info(message: string, metadata?: Record<string, unknown>): void;
@@ -9,9 +8,7 @@ interface WorkerLogger {
   error(message: string, metadata?: Record<string, unknown>): void;
 }
 
-interface WorkerStateService {
-  reconcileRunningDeployments(checkContainerRunning: (containerId: string) => Promise<boolean>): Promise<number>;
-}
+type WorkerStateService = object;
 
 interface WorkerScheduler {
   start(): void;
@@ -19,12 +16,9 @@ interface WorkerScheduler {
   publishHeartbeat(): Promise<unknown>;
 }
 
-interface RuntimeInspector {
-  isContainerRunning(containerId: string): Promise<boolean>;
-}
-
 interface CreateSchedulerOptions {
   stateService: WorkerStateService;
+  reconcile: () => Promise<unknown>;
   logger: WorkerLogger;
 }
 
@@ -47,7 +41,7 @@ interface CreateConfiguredWorkerLifecycleOptions {
   logger: WorkerLogger;
   closeWorker: () => Promise<unknown>;
   createStateService?: () => WorkerStateService;
-  createRuntimeInspector?: () => RuntimeInspector;
+  reconcile: () => Promise<Record<string, number>>;
   createScheduler?: (options: CreateSchedulerOptions) => WorkerScheduler;
 }
 
@@ -56,24 +50,21 @@ export function createConfiguredWorkerLifecycle(
 ): WorkerLifecycle {
   const createStateServiceFn =
     options.createStateService ?? (createDeploymentStateService as unknown as () => WorkerStateService);
-  const createRuntimeInspectorFn =
-    options.createRuntimeInspector ?? (createRuntimeInspector as unknown as () => RuntimeInspector);
   const createSchedulerFn =
     options.createScheduler ??
     (createBackgroundScheduler as unknown as (options: CreateSchedulerOptions) => WorkerScheduler);
 
   const stateService = createStateServiceFn();
-  const runtimeInspector = createRuntimeInspectorFn();
   const scheduler = createSchedulerFn({
     stateService,
+    reconcile: options.reconcile,
     logger: options.logger
   });
 
   return createWorkerLifecycle({
     logger: options.logger,
     scheduler,
-    stateService,
-    isContainerRunning: (containerId) => runtimeInspector.isContainerRunning(containerId),
+    reconcile: options.reconcile,
     closeWorker: options.closeWorker
   });
 }

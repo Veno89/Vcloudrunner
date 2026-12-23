@@ -73,12 +73,12 @@ test('parseEnv defaults blank numeric strings instead of coercing them to zero',
 test('parseEnv defaults invitation delivery settings to the local platform host with delivery disabled', () => {
   const env = parseEnv(REQUIRED_ENV);
 
-  assert.equal(env.PLATFORM_DOMAIN, 'platform.local');
-  assert.equal(env.CADDY_ADMIN_URL, 'http://localhost:2019');
+  assert.equal(env.PLATFORM_DOMAIN, 'localhost');
+  assert.equal(env.ALLOW_REGISTRATION, false);
   assert.equal(env.PROJECT_DOMAIN_DIAGNOSTICS_REFRESH_INTERVAL_MS, 300000);
   assert.equal(env.PROJECT_DOMAIN_DIAGNOSTICS_STALE_MS, 1800000);
   assert.equal(env.PROJECT_DOMAIN_DIAGNOSTICS_BATCH_SIZE, 10);
-  assert.equal(env.INVITATION_CLAIM_BASE_URL, 'http://platform.example.com');
+  assert.equal(env.INVITATION_CLAIM_BASE_URL, 'http://localhost:8000');
   assert.equal(env.INVITATION_DELIVERY_WEBHOOK_URL, '');
   assert.equal(env.INVITATION_DELIVERY_WEBHOOK_AUTH_TOKEN, '');
 });

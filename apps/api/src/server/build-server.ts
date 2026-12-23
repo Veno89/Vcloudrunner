@@ -24,6 +24,11 @@ import { createAuthRoutes } from '../modules/auth/auth.routes.js';
 import { AuthService } from '../modules/auth/auth.service.js';
 import { createProjectDatabasesRoutes } from '../modules/project-databases/project-databases.routes.js';
 import { ProjectDatabasesService } from '../modules/project-databases/project-databases.service.js';
+import { FolderImportsService } from '../modules/sources/folder-imports.service.js';
+import { HostAgentService } from '../modules/sources/host-agent.service.js';
+import { ProjectLaunchService } from '../modules/sources/project-launch.service.js';
+import { createHostAgentRoutes, createSourcesRoutes } from '../modules/sources/sources.routes.js';
+import { WorkerRuntimeClient } from '../services/worker-runtime.client.js';
 import { errorHandlerPlugin } from '../plugins/error-handler.js';
 import { redisConnection } from '../queue/redis.js';
 import { AlertMonitorService } from '../services/alert-monitor.service.js';
@@ -122,13 +127,31 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
     webhookSecret: env.GITHUB_WEBHOOK_SECRET
   });
 
+  const runtime = new WorkerRuntimeClient();
   const deploymentsService = new DeploymentsService(dbClient, deploymentQueueClient, {
+    runtime,
     projectDatabasesService,
     githubTokenProvider: githubAppService
   });
   const environmentService = new EnvironmentService(dbClient);
   const logsService = new LogsService(dbClient);
   const authService = new AuthService(dbClient);
+  const agent = new HostAgentService();
+  const folderImports = new FolderImportsService(dbClient, agent, {
+    logger: app.log,
+    deploySnapshot: async ({ projectId, snapshotId, noCache }) => {
+      await deploymentsService.deployAllServices({ projectId, sourceSnapshotId: snapshotId, noCache, correlationId: `folder-${snapshotId}` });
+    }
+  });
+  const launchService = new ProjectLaunchService(
+    dbClient,
+    projectsService,
+    environmentService,
+    projectDatabasesService,
+    deploymentsService,
+    folderImports,
+    runtime
+  );
 
   const corsAllowedOrigins = env.CORS_ALLOWED_ORIGINS
     .split(',')
@@ -177,6 +200,12 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header('x-request-id', request.id);
     return payload;
+  });
+
+  app.addHook('onReady', async () => {
+    await folderImports.recoverInterrupted().catch((error: unknown) => {
+      app.log.warn({ error }, 'interrupted folder imports could not be cleaned up');
+    });
   });
 
   app.addHook('onClose', async () => {
@@ -259,6 +288,8 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
     routeApp.register(createEnvironmentRoutes(environmentService, projectsService), { prefix: '/v1' });
     routeApp.register(createLogsRoutes(logsService, projectsService), { prefix: '/v1' });
     routeApp.register(createGitHubRoutes(githubAppService), { prefix: '/v1' });
+    routeApp.register(createSourcesRoutes({ folderImports, launchService, agent, projectsService, runtime }), { prefix: '/v1' });
+    routeApp.register(createHostAgentRoutes({ agent, folderImports }), { prefix: '/agent/v1' });
   });
 
   return app;

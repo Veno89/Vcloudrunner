@@ -1,7 +1,9 @@
 import type {
   ProjectServiceDefinition,
   ProjectServiceExposure,
-  ProjectServiceKind
+  ProjectServiceKind,
+  ProjectSourceType,
+  ProjectVisibility
 } from '@vcloudrunner/shared-types';
 import type {
   ProjectDomainCertificateChainEntry,
@@ -25,7 +27,11 @@ export interface CreateProjectInput {
   userId: string;
   name: string;
   slug: string;
-  gitRepositoryUrl: string;
+  sourceType?: ProjectSourceType;
+  sourceFolderId?: string | null;
+  sourceFolderPath?: string | null;
+  sourceImage?: string | null;
+  gitRepositoryUrl?: string | null;
   defaultBranch?: string;
   services?: ProjectServiceDefinition[];
   githubInstallationId?: number;
@@ -36,6 +42,11 @@ export interface UpdateProjectInput {
   gitRepositoryUrl?: string;
   defaultBranch?: string;
   services?: ProjectServiceDefinition[];
+  sourceFolderId?: string;
+  sourceFolderPath?: string;
+  sourceImage?: string;
+  visibility?: ProjectVisibility;
+  networkPort?: number | null;
 }
 
 export interface ProjectMemberRecord {

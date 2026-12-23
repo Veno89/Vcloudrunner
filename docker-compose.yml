@@ -1,159 +1,261 @@
+# Started by the Windows launcher (Vcloudrunner.cmd), which also creates the required secrets.
+# Ports are published on this computer only. See docs/architecture.md.
+name: vcloudrunner
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '3'
+
+x-hardened: &hardened
+  <<: *service
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
 services:
   dashboard:
+    <<: *hardened
     build:
       context: .
-      dockerfile: apps/dashboard/Dockerfile
+      target: dashboard
+    image: vcloudrunner-platform/dashboard
     environment:
-      NODE_ENV: production
       NEXT_PUBLIC_API_BASE_URL: http://api:4000
-      NEXT_PUBLIC_PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-apps.127.0.0.1.nip.io}
-      NEXT_PUBLIC_DEMO_USER_ID: ${NEXT_PUBLIC_DEMO_USER_ID:-}
+      APPS_PUBLIC_PORT: ${VCR_APPS_PORT:-80}
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-localhost}
       API_AUTH_TOKEN: ${API_AUTH_TOKEN:-}
     depends_on:
       api:
         condition: service_healthy
-    expose:
-      - '3001'
+    networks: [platform]
+    mem_limit: 512m
     healthcheck:
-      test:
-        [
-          'CMD-SHELL',
-          'node -e "fetch(\"http://127.0.0.1:3001\").then((response) => process.exit(response.status < 400 ? 0 : 1)).catch(() => process.exit(1))"'
-        ]
-      interval: 10s
-      timeout: 3s
-      retries: 10
+      test: ['CMD', 'wget', '-qO', '/dev/null', 'http://127.0.0.1:3001/api/alive']
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 40s
+      start_interval: 2s
 
   api:
+    <<: *hardened
     build:
       context: .
-      dockerfile: apps/api/Dockerfile
+      target: api
+    image: vcloudrunner-platform/api
     environment:
-      NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 4000
-      TRUST_PROXY: true
-      LOG_LEVEL: info
+      TRUST_PROXY: 'true'
+      AUTO_MIGRATE: 'true'
+      LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/vcloudrunner
       REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required and must be >=32 chars}
-      CADDY_ADMIN_URL: http://caddy:2019
-      MANAGED_POSTGRES_ADMIN_URL: postgres://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/postgres
-      MANAGED_POSTGRES_RUNTIME_HOST: postgres
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required and must be at least 32 characters}
+      HOST_AGENT_TOKEN: ${HOST_AGENT_TOKEN:-}
+      WORKER_INTERNAL_URL: http://worker:4100
+      SNAPSHOT_DIR: /data/snapshots
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-localhost}
+      APPS_PUBLIC_PORT: ${VCR_APPS_PORT:-80}
+      INVITATION_CLAIM_BASE_URL: http://localhost:${VCR_DASHBOARD_PORT:-8000}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+      API_RATE_LIMIT_MAX: ${API_RATE_LIMIT_MAX:-1000}
+      MANAGED_POSTGRES_ADMIN_URL: postgres://postgres:${APPS_POSTGRES_PASSWORD:-${POSTGRES_PASSWORD}}@apps-postgres:5432/postgres
+      MANAGED_POSTGRES_RUNTIME_HOST: vcloudrunner-database
       MANAGED_POSTGRES_RUNTIME_PORT: 5432
       MANAGED_POSTGRES_RUNTIME_SSL_MODE: disable
-      DEPLOYMENT_DEFAULT_CONTAINER_PORT: 3000
-      DEPLOYMENT_DEFAULT_MEMORY_MB: 512
-      DEPLOYMENT_DEFAULT_CPU_MILLICORES: 500
-      ENABLE_DEV_AUTH: false
-      API_RATE_LIMIT_MAX: ${API_RATE_LIMIT_MAX:-1000}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
-      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-apps.127.0.0.1.nip.io}
       GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-vcloudrunner}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+    volumes:
+      - snapshots:/data/snapshots
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    expose:
-      - '4000'
+      apps-postgres:
+        condition: service_healthy
+    networks: [platform]
+    mem_limit: 512m
     healthcheck:
-      test: ['CMD-SHELL', 'wget -qO- http://localhost:4000/health >/dev/null 2>&1 || exit 1']
-      interval: 10s
-      timeout: 3s
-      retries: 10
+      test: ['CMD', 'wget', '-qO', '/dev/null', 'http://127.0.0.1:4000/health']
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 60s
+      start_interval: 2s
 
+  # The only service with access to Docker. It has no published port.
   worker:
+    <<: *service
     build:
       context: .
-      dockerfile: apps/worker/Dockerfile
-    volumes:
-      - //var/run/docker.sock:/var/run/docker.sock
-      - ./.tmp/deployments:/workspace/.tmp/deployments
+      target: worker
+    image: vcloudrunner-platform/worker
     environment:
-      NODE_ENV: production
-      LOG_LEVEL: info
+      LOG_LEVEL: ${LOG_LEVEL:-info}
       REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/vcloudrunner
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required and must be at least 32 characters}
       DOCKER_SOCKET_PATH: /var/run/docker.sock
-      PLATFORM_DOCKER_NETWORK_NAME: vcloudrunner-platform
-      WORK_DIR: /workspace/.tmp/deployments
-      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-apps.127.0.0.1.nip.io}
-      PLATFORM_PUBLIC_URL_SCHEME: ${PLATFORM_PUBLIC_URL_SCHEME:-https}
-      CADDY_ADMIN_URL: http://caddy:2019
-      DEPLOYMENT_DEFAULT_CONTAINER_PORT: 3000
-      DEPLOYMENT_DEFAULT_MEMORY_MB: 512
-      DEPLOYMENT_DEFAULT_CPU_MILLICORES: 500
+      PLATFORM_COMPOSE_PROJECT: vcloudrunner
+      WORK_DIR: /data/builds
+      SNAPSHOT_DIR: /data/snapshots
+      DEPLOYMENT_LOG_ARCHIVE_DIR: /data/log-archives
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-localhost}
+      APPS_PUBLIC_PORT: ${VCR_APPS_PORT:-80}
+      CADDY_ADMIN_SOCKET: /run/caddy-admin/admin.sock
+      DEPLOYMENT_CONCURRENCY: ${DEPLOYMENT_CONCURRENCY:-1}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - builds:/data/builds
+      - snapshots:/data/snapshots
+      - log_archives:/data/log-archives
+      - caddy_admin:/run/caddy-admin
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      api:
+        condition: service_healthy
       caddy:
-        condition: service_started
+        condition: service_healthy
+    networks: [platform]
+    mem_limit: 1g
+    # Time to finish or cancel what it is doing.
+    stop_grace_period: 30s
+    healthcheck:
+      # 401 without a token still proves that it answers.
+      test: ['CMD-SHELL', 'wget -S -qO /dev/null http://127.0.0.1:4100/ 2>&1 | grep -q "401"']
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 40s
+      start_interval: 2s
 
+  # The platform's own database. Hosted applications cannot reach it.
   postgres:
+    <<: *service
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: vcloudrunner
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-    ports:
-      - '55432:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks: [platform]
+    shm_size: 128m
+    stop_grace_period: 60s
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U postgres -d vcloudrunner']
-      interval: 5s
-      timeout: 3s
+      interval: 10s
+      timeout: 5s
       retries: 20
+      start_interval: 1s
+      start_period: 60s
+
+  # Databases of hosted applications. The worker connects it to the network of each project.
+  apps-postgres:
+    <<: *service
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${APPS_POSTGRES_PASSWORD:-${POSTGRES_PASSWORD}}
+    command: ['postgres', '-c', 'password_encryption=scram-sha-256', '-c', 'max_connections=200']
+    volumes:
+      - apps_postgres_data:/var/lib/postgresql/data
+    networks:
+      platform:
+        aliases: [vcloudrunner-database]
+    shm_size: 256m
+    stop_grace_period: 60s
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres']
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_interval: 1s
+      start_period: 60s
 
   redis:
+    <<: *service
     image: redis:7-alpine
-    command: ['redis-server', '--requirepass', '${REDIS_PASSWORD:?REDIS_PASSWORD is required}']
-    ports:
-      - '6379:6379'
+    # Kept on disk, so queued deployments survive a restart. The password is not on the command line.
+    command: ['sh', '-c', 'printf "requirepass %s\nappendonly yes\nmaxmemory 128mb\nmaxmemory-policy noeviction\n" "$$REDIS_PASSWORD" > /tmp/redis.conf && exec redis-server /tmp/redis.conf']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    volumes:
+      - redis_data:/data
+    networks: [platform]
     healthcheck:
-      test: ['CMD-SHELL', 'redis-cli -a ${REDIS_PASSWORD:?REDIS_PASSWORD is required} ping']
-      interval: 5s
-      timeout: 3s
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
       retries: 20
+      start_interval: 1s
+      start_period: 30s
 
   caddy:
+    <<: *service
     image: caddy:2.8
+    command: ['caddy', 'run', '--config', '/etc/caddy/caddy.json']
     ports:
-      - '80:80'
-      - '443:443'
-      - '2019:2019'
+      # Dashboard and local applications: this computer only.
+      - '127.0.0.1:${VCR_DASHBOARD_PORT:-8000}:8000'
+      - '127.0.0.1:${VCR_APPS_PORT:-80}:8080'
+      # Home-network applications. Nothing listens on a port until an application is opened up,
+      # and the address stays on this computer until home-network access is switched on.
+      - '${VCR_NETWORK_BIND:-127.0.0.1}:8100-8129:8100-8129'
     volumes:
-      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile
+      - ./infra/caddy/caddy.json:/etc/caddy/caddy.json:ro
+      - caddy_admin:/run/caddy-admin
       - caddy_data:/data
       - caddy_config:/config
-    depends_on:
-      api:
-        condition: service_healthy
-      dashboard:
-        condition: service_healthy
+    networks: [platform]
+    mem_limit: 256m
+    healthcheck:
+      test: ['CMD', 'test', '-S', '/run/caddy-admin/admin.sock']
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_interval: 1s
+      start_period: 20s
 
+  # Optional public access. It can only reach the listener for public applications.
   cloudflared:
+    <<: *hardened
     image: cloudflare/cloudflared:latest
-    command: tunnel --no-autoupdate run --token ${CLOUDFLARED_TOKEN}
-    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARED_TOKEN:-}
     depends_on:
       caddy:
-        condition: service_started
+        condition: service_healthy
+    networks: [platform]
     profiles: ['tunnel']
 
 volumes:
   postgres_data:
+  apps_postgres_data:
+  redis_data:
+  snapshots:
+  builds:
+  log_archives:
+  caddy_admin:
   caddy_data:
   caddy_config:
 
 networks:
-  default:
+  platform:
     name: vcloudrunner-platform

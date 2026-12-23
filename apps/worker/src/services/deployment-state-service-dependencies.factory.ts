@@ -6,13 +6,10 @@ import type { DeploymentLogArchiveUploader } from './archive-upload/deployment-l
 import type { DeploymentLogArchiveStore } from './archive-store/deployment-log-archive-store.js';
 import { createDeploymentStateRepository } from './deployment-state.repository.factory.js';
 import type { Queryable } from './deployment-state.repository.js';
-import { createConfiguredIngressManager } from './ingress/configured-ingress-manager.factory.js';
-import type { IngressManager } from './ingress/ingress-manager.js';
 import type { DeploymentStateServiceDependencies } from './deployment-state.service.js';
 
 export interface CreateDeploymentStateServiceDependenciesOptions {
   pool?: Queryable;
-  ingressManager?: Pick<IngressManager, 'deleteRoute'>;
   archiveUploader?: DeploymentLogArchiveUploader;
   archiveStore?: DeploymentLogArchiveStore;
   archiveBuilder?: DeploymentLogArchiveBuilder;
@@ -23,7 +20,6 @@ export function createDeploymentStateServiceDependencies(
 ): DeploymentStateServiceDependencies {
   return {
     repository: createDeploymentStateRepository(options.pool),
-    ingressManager: options.ingressManager ?? createConfiguredIngressManager(),
     archiveUploader: options.archiveUploader ?? createConfiguredDeploymentLogArchiveUploader(),
     archiveStore: options.archiveStore ?? createConfiguredDeploymentLogArchiveStore(),
     archiveBuilder: options.archiveBuilder ?? createConfiguredDeploymentLogArchiveBuilder()

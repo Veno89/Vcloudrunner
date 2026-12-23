@@ -70,8 +70,8 @@ export class DeploymentAlreadyActiveError extends DomainError {
     super(
       'DEPLOYMENT_ALREADY_ACTIVE',
       serviceName
-        ? `Project service "${serviceName}" already has an active deployment (queued, building, or running)`
-        : 'Project already has an active deployment (queued, building, or running)',
+        ? `A deployment of "${serviceName}" is already in progress`
+        : 'A deployment is already in progress',
       409
     );
   }
@@ -372,8 +372,8 @@ export class ProjectDeletionNotAllowedError extends DomainError {
     super(
       'PROJECT_DELETION_NOT_ALLOWED',
       uniqueServiceNames.length > 0
-        ? `Project cannot be deleted while active deployments exist for ${uniqueServiceNames.join(', ')}`
-        : 'Project cannot be deleted while active deployments exist',
+        ? `The project cannot be deleted while a deployment is in progress for ${uniqueServiceNames.join(', ')}`
+        : 'The project cannot be deleted while a deployment is in progress',
       409
     );
   }
@@ -398,5 +398,76 @@ export class EnvironmentVariableNotFoundError extends DomainError {
 export class ApiTokenNotFoundError extends DomainError {
   constructor() {
     super('API_TOKEN_NOT_FOUND', 'API token not found or already revoked', 404);
+  }
+}
+
+export class RuntimeUnavailableError extends DomainError {
+  constructor() {
+    super(
+      'RUNTIME_UNAVAILABLE',
+      'The part of Vcloudrunner that controls applications is not answering. Check that Docker Desktop is running, then restart Vcloudrunner.',
+      503
+    );
+  }
+}
+
+export class RuntimeActionRejectedError extends DomainError {}
+
+export class DeploymentRollbackNotAllowedError extends DomainError {
+  constructor(reason: 'current' | 'unavailable') {
+    super(
+      'DEPLOYMENT_ROLLBACK_NOT_ALLOWED',
+      reason === 'current'
+        ? 'This version is already the current one'
+        : 'This version is no longer stored on this computer, so it cannot be restored',
+      409
+    );
+  }
+}
+
+export class ProjectSourceMissingError extends DomainError {
+  constructor(message: string) {
+    super('PROJECT_SOURCE_MISSING', message, 409);
+  }
+}
+
+export class RegistrationClosedError extends DomainError {
+  constructor() {
+    super('REGISTRATION_CLOSED', 'This server already has an owner. Sign in with that account.', 403);
+  }
+}
+
+/** The copy of a project folder was refused. The code tells which rule applied. */
+export class SnapshotRejectedError extends DomainError {
+  constructor(code: 'SNAPSHOT_INVALID' | 'SNAPSHOT_TOO_LARGE' | 'SNAPSHOT_EMPTY', message: string) {
+    super(code, message, 422);
+  }
+}
+
+export class HostAgentOfflineError extends DomainError {
+  constructor() {
+    super(
+      'HOST_AGENT_OFFLINE',
+      'The folder helper is not running. Start Vcloudrunner from its shortcut on this computer, then try again.',
+      409
+    );
+  }
+}
+
+export class FolderImportNotFoundError extends DomainError {
+  constructor() {
+    super('FOLDER_IMPORT_NOT_FOUND', 'This folder import does not exist any more. Choose the folder again.', 404);
+  }
+}
+
+export class FolderImportNotReadyError extends DomainError {
+  constructor() {
+    super('FOLDER_IMPORT_NOT_READY', 'The folder has not been copied completely yet.', 409);
+  }
+}
+
+export class NoNetworkPortAvailableError extends DomainError {
+  constructor() {
+    super('NO_NETWORK_PORT_AVAILABLE', 'All addresses for the home network are in use. Set another application back to "This computer only" first.', 409);
   }
 }

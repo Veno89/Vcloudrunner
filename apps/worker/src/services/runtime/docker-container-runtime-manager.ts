@@ -1,138 +1,179 @@
+import { PassThrough } from 'node:stream';
+
+import type Docker from 'dockerode';
+import { DOCKER_LABELS } from '@vcloudrunner/shared-types';
+
 import type {
+  ContainerDetails,
+  ContainerExecResult,
   ContainerRuntimeManager,
-  RuntimeContainerSummary,
+  ManagedContainerSummary,
   RuntimeNetworkSummary,
-  StartContainerInput,
-  StartedContainerResult
+  StartContainerInput
 } from './container-runtime-manager.js';
 
-interface DockerContainerLike {
-  start(): Promise<void>;
-  inspect(): Promise<{
-    Id: string;
-    NetworkSettings: {
-      Ports: Record<string, Array<{ HostPort: string }> | undefined>;
-    };
-  }>;
+const MANAGED_FILTER = `${DOCKER_LABELS.managed}=true`;
+const DEFAULT_STOP_TIMEOUT_SECONDS = 15;
+
+function hasStatus(error: unknown, ...statusCodes: number[]) {
+  const statusCode = (error as { statusCode?: unknown } | null)?.statusCode;
+  return typeof statusCode === 'number' && statusCodes.includes(statusCode);
 }
 
-interface DockerNetworkLike {
-  connect(input: { Container: string }): Promise<void>;
-}
+function decodeMultiplexed(buffer: Buffer): string {
+  const parts: Buffer[] = [];
+  let offset = 0;
 
-interface DockerClientLike {
-  listNetworks(input: { filters: { name: string[] } }): Promise<Array<{ Name?: string }>>;
-  createNetwork(input: {
-    Name: string;
-    Driver: string;
-    Internal: boolean;
-    Labels: Record<string, string>;
-  }): Promise<void>;
-  listContainers(input: {
-    all: boolean;
-    filters: { name: string[] };
-  }): Promise<Array<{ Id: string; State: string }>>;
-  getContainer(containerId: string): {
-    stop(input: { t: number }): Promise<void>;
-    remove(input: { force: boolean }): Promise<void>;
-  };
-  getNetwork(networkName: string): DockerNetworkLike;
-  createContainer(input: {
-    name: string;
-    Image: string;
-    User: string;
-    Env: string[];
-    ExposedPorts: Record<string, Record<string, never>>;
-    NetworkingConfig?: {
-      EndpointsConfig: Record<string, {
-        Aliases?: string[];
-      }>;
-    };
-    Healthcheck?: {
-      Test: string[];
-      Interval: number;
-      Timeout: number;
-      Retries: number;
-      StartPeriod: number;
-    };
-    HostConfig: {
-      PublishAllPorts: boolean;
-      Memory: number;
-      NanoCpus: number;
-      PidsLimit: number;
-      ReadonlyRootfs: boolean;
-      RestartPolicy: { Name: string };
-      NetworkMode: string;
-    };
-  }): Promise<DockerContainerLike>;
+  while (offset + 8 <= buffer.length) {
+    const streamType = buffer[offset]!;
+    if (streamType > 2 || buffer[offset + 1] !== 0 || buffer[offset + 2] !== 0 || buffer[offset + 3] !== 0) {
+      // Not multiplexed: the container has a terminal attached.
+      return buffer.toString('utf8');
+    }
+
+    const size = buffer.readUInt32BE(offset + 4);
+    parts.push(buffer.subarray(offset + 8, offset + 8 + size));
+    offset += 8 + size;
+  }
+
+  return Buffer.concat(parts).toString('utf8');
 }
 
 export class DockerContainerRuntimeManager implements ContainerRuntimeManager {
-  constructor(private readonly docker: DockerClientLike) {}
+  constructor(private readonly docker: Docker) {}
 
-  async listNetworksByName(name: string): Promise<RuntimeNetworkSummary[]> {
-    const networks = await this.docker.listNetworks({ filters: { name: [name] } });
+  async listNetworks(): Promise<RuntimeNetworkSummary[]> {
+    const networks = await this.docker.listNetworks({ filters: { label: [MANAGED_FILTER] } });
 
-    return networks.map((network: { Name?: string }) => ({
-      name: network.Name
+    return Promise.all(networks.map(async (network) => {
+      // Only an inspected network lists its containers.
+      const details = await this.docker.getNetwork(network.Id).inspect() as {
+        Containers?: Record<string, unknown>;
+      };
+
+      return {
+        id: network.Id,
+        name: network.Name,
+        subnets: (network.IPAM?.Config ?? [])
+          .map((entry) => entry.Subnet)
+          .filter((subnet): subnet is string => typeof subnet === 'string'),
+        containerIds: Object.keys(details.Containers ?? {})
+      };
     }));
   }
 
-  async createNetwork(name: string): Promise<void> {
+  async createNetwork(input: { name: string; subnet?: string; labels: Record<string, string> }): Promise<void> {
     await this.docker.createNetwork({
-      Name: name,
+      Name: input.name,
       Driver: 'bridge',
-      Internal: false,
-      Labels: { 'managed-by': 'vcloudrunner' }
+      Labels: { [DOCKER_LABELS.managed]: 'true', ...input.labels },
+      ...(input.subnet ? { IPAM: { Driver: 'default', Config: [{ Subnet: input.subnet }] } } : {})
     });
   }
 
-  async listContainersByName(name: string): Promise<RuntimeContainerSummary[]> {
-    const containers = await this.docker.listContainers({
-      all: true,
-      filters: { name: [name] }
+  async removeNetwork(name: string): Promise<void> {
+    try {
+      await this.docker.getNetwork(name).remove();
+    } catch (error) {
+      if (!hasStatus(error, 404)) {
+        throw error;
+      }
+    }
+  }
+
+  async connectToNetwork(networkName: string, containerId: string, aliases: string[] = []): Promise<void> {
+    try {
+      await this.docker.getNetwork(networkName).connect({
+        Container: containerId,
+        EndpointConfig: { Aliases: aliases }
+      });
+    } catch (error) {
+      if (!/already exists|already attached/i.test(error instanceof Error ? error.message : '')) {
+        throw error;
+      }
+    }
+  }
+
+  async disconnectFromNetwork(networkName: string, containerId: string): Promise<void> {
+    try {
+      await this.docker.getNetwork(networkName).disconnect({ Container: containerId, Force: true });
+    } catch (error) {
+      if (!hasStatus(error, 404) && !/not connected/i.test(error instanceof Error ? error.message : '')) {
+        throw error;
+      }
+    }
+  }
+
+  async findContainerByLabels(labels: Record<string, string>): Promise<string | null> {
+    const matches = await this.docker.listContainers({
+      filters: { label: Object.entries(labels).map(([key, value]) => `${key}=${value}`) }
     });
 
-    return containers.map((container: { Id: string; State: string }) => ({
+    return matches[0]?.Id ?? null;
+  }
+
+  async listManagedContainers(
+    filter: { projectId?: string; serviceName?: string } = {}
+  ): Promise<ManagedContainerSummary[]> {
+    const label = [MANAGED_FILTER, `${DOCKER_LABELS.role}=app`];
+    if (filter.projectId) {
+      label.push(`${DOCKER_LABELS.projectId}=${filter.projectId}`);
+    }
+    if (filter.serviceName) {
+      label.push(`${DOCKER_LABELS.service}=${filter.serviceName}`);
+    }
+
+    const containers = await this.docker.listContainers({ all: true, filters: { label } });
+
+    return containers.map((container) => ({
       id: container.Id,
-      state: container.State
+      name: (container.Names[0] ?? '').replace(/^\//, ''),
+      state: container.State,
+      projectId: container.Labels[DOCKER_LABELS.projectId] ?? '',
+      serviceName: container.Labels[DOCKER_LABELS.service] ?? '',
+      deploymentId: container.Labels[DOCKER_LABELS.deploymentId] ?? ''
     }));
   }
 
-  async stopContainer(containerId: string): Promise<void> {
-    await this.docker.getContainer(containerId).stop({ t: 10 });
+  async inspectContainer(containerId: string): Promise<ContainerDetails | null> {
+    try {
+      const info = await this.docker.getContainer(containerId).inspect();
+      const health = info.State.Health?.Status;
+
+      return {
+        id: info.Id,
+        name: info.Name.replace(/^\//, ''),
+        running: info.State.Running && !info.State.Restarting,
+        restarting: info.State.Restarting,
+        exitCode: info.State.Running ? null : info.State.ExitCode,
+        outOfMemory: info.State.OOMKilled,
+        restartCount: info.RestartCount,
+        startedAt: info.State.StartedAt || null,
+        health: health === 'healthy' || health === 'unhealthy' || health === 'starting' ? health : 'none',
+        memoryLimitBytes: info.HostConfig.Memory || null
+      };
+    } catch (error) {
+      if (hasStatus(error, 404)) {
+        return null;
+      }
+      throw error;
+    }
   }
 
-  async removeContainer(containerId: string): Promise<void> {
-    await this.docker.getContainer(containerId).remove({ force: true });
+  async createVolume(name: string, labels: Record<string, string>): Promise<void> {
+    await this.docker.createVolume({ Name: name, Labels: { [DOCKER_LABELS.managed]: 'true', ...labels } });
   }
 
-  async startContainer(input: StartContainerInput): Promise<StartedContainerResult> {
-    const exposedPort = `${input.containerPort}/tcp`;
-    const additionalNetworkNames = (input.additionalNetworkNames ?? [])
-      .filter((networkName, index, items) => (
-        networkName.length > 0
-        && networkName !== input.networkName
-        && items.indexOf(networkName) === index
-      ));
-    const restartPolicyName = input.restartPolicy ?? 'unless-stopped';
+  async startContainer(input: StartContainerInput): Promise<{ containerId: string }> {
     const container = await this.docker.createContainer({
       name: input.name,
       Image: input.imageTag,
-      User: '1000:1000',
       Env: Object.entries(input.env).map(([key, value]) => `${key}=${value}`),
-      ExposedPorts: { [exposedPort]: {} },
-      ...(input.networkAliases && input.networkAliases.length > 0
-        ? {
-            NetworkingConfig: {
-              EndpointsConfig: {
-                [input.networkName]: {
-                  Aliases: input.networkAliases
-                }
-              }
-            }
-          }
-        : {}),
+      Labels: input.labels,
+      ExposedPorts: { [`${input.containerPort}/tcp`]: {} },
+      NetworkingConfig: {
+        EndpointsConfig: { [input.networkName]: { Aliases: input.networkAliases ?? [] } }
+      },
       ...(input.healthCheck
         ? {
             Healthcheck: {
@@ -145,30 +186,114 @@ export class DockerContainerRuntimeManager implements ContainerRuntimeManager {
           }
         : {}),
       HostConfig: {
-        PublishAllPorts: input.publishPort,
+        // No host ports: applications are only reachable through the platform's proxy.
+        NetworkMode: input.networkName,
         Memory: input.memoryMb * 1024 * 1024,
+        // Equal to the memory limit, so a leaking app is stopped instead of filling Docker's swap.
+        MemorySwap: input.memoryMb * 1024 * 1024,
         NanoCpus: input.cpuMillicores * 1_000_000,
-        PidsLimit: 256,
-        ReadonlyRootfs: false,
-        RestartPolicy: { Name: restartPolicyName },
-        NetworkMode: input.networkName
+        PidsLimit: 512,
+        Init: true,
+        RestartPolicy: { Name: input.restartPolicy ?? 'unless-stopped' },
+        SecurityOpt: ['no-new-privileges:true'],
+        CapDrop: input.hardened ? ['ALL'] : ['NET_RAW', 'MKNOD', 'AUDIT_WRITE', 'SYS_CHROOT', 'SETFCAP'],
+        LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '3' } },
+        Mounts: (input.volumes ?? []).map((volume) => ({
+          Type: 'volume' as const,
+          Source: volume.volumeName,
+          Target: volume.mountPath
+        }))
       }
     });
 
-    await container.start();
-    const inspected = await container.inspect();
-
-    for (const networkName of additionalNetworkNames) {
-      await this.docker.getNetwork(networkName).connect({
-        Container: inspected.Id
-      });
+    try {
+      await container.start();
+    } catch (error) {
+      await container.remove({ force: true }).catch(() => undefined);
+      throw error;
     }
 
-    const hostPort = inspected.NetworkSettings.Ports[exposedPort]?.[0]?.HostPort;
+    return { containerId: container.id };
+  }
 
-    return {
-      containerId: inspected.Id,
-      hostPort: hostPort ? Number(hostPort) : null
-    };
+  async startExistingContainer(containerId: string): Promise<void> {
+    try {
+      await this.docker.getContainer(containerId).start();
+    } catch (error) {
+      if (!hasStatus(error, 304)) {
+        throw error;
+      }
+    }
+  }
+
+  async restartContainer(containerId: string, timeoutSeconds: number): Promise<void> {
+    await this.docker.getContainer(containerId).restart({ t: timeoutSeconds });
+  }
+
+  async stopContainer(containerId: string, timeoutSeconds = DEFAULT_STOP_TIMEOUT_SECONDS): Promise<void> {
+    try {
+      await this.docker.getContainer(containerId).stop({ t: timeoutSeconds });
+    } catch (error) {
+      if (!hasStatus(error, 304, 404)) {
+        throw error;
+      }
+    }
+  }
+
+  async removeContainer(containerId: string): Promise<void> {
+    try {
+      // Named volumes are kept: `v` only removes anonymous ones.
+      await this.docker.getContainer(containerId).remove({ force: true, v: true });
+    } catch (error) {
+      if (!hasStatus(error, 404)) {
+        throw error;
+      }
+    }
+  }
+
+  async exec(containerId: string, command: string[], timeoutMs: number): Promise<ContainerExecResult> {
+    const exec = await this.docker.getContainer(containerId).exec({
+      Cmd: command,
+      AttachStdout: true,
+      AttachStderr: true
+    });
+    const stream = await exec.start({ hijack: true, stdin: false });
+    const output = new PassThrough();
+    const chunks: Buffer[] = [];
+    output.on('data', (chunk: Buffer) => chunks.push(chunk));
+    this.docker.modem.demuxStream(stream, output, output);
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        stream.destroy();
+        reject(new Error(`command timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      const finish = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      stream.on('end', finish);
+      stream.on('close', finish);
+      stream.on('error', (error: Error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+    });
+
+    const result = await exec.inspect();
+    return { exitCode: result.ExitCode ?? -1, output: Buffer.concat(chunks).toString('utf8') };
+  }
+
+  async readLogs(containerId: string, options: { tail: number; since?: number }): Promise<string> {
+    const raw = await this.docker.getContainer(containerId).logs({
+      stdout: true,
+      stderr: true,
+      timestamps: true,
+      follow: false,
+      tail: options.tail,
+      ...(options.since ? { since: options.since } : {})
+    }) as unknown as Buffer;
+
+    return decodeMultiplexed(Buffer.from(raw));
   }
 }

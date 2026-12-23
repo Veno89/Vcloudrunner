@@ -33,10 +33,8 @@ test('enqueue applies deterministic jobId based on deploymentId', async () => {
     deploymentId: 'dep-1',
     projectId: 'proj-1',
     projectSlug: 'proj-1',
-    gitRepositoryUrl: 'https://example.com/repo.git',
-    branch: 'main',
-    commitSha: 'abc123',
-    env: {},
+    source: { type: 'git', repositoryUrl: 'https://example.com/repo.git', branch: 'main', commitSha: 'abc123' },
+    sealedSecrets: 'sealed',
     runtime: {
       containerPort: 3000,
       memoryMb: 512,

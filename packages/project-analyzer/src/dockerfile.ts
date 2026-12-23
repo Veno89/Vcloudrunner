@@ -1,0 +1,202 @@
+import type { ServiceBuildConfig, ServiceVolume } from '@vcloudrunner/shared-types';
+
+import { DEFAULT_NODE_VERSION, DEFAULT_PYTHON_VERSION } from './versions.js';
+
+export const GENERATED_DOCKERFILE = 'Dockerfile.vcloudrunner';
+
+const APP = '/app';
+const SCRIPTS = '/vcloudrunner';
+const HEREDOC = 'VCLOUDRUNNER_SCRIPT';
+
+export interface GenerateDockerfileInput {
+  build: ServiceBuildConfig;
+  /** Folder of the service relative to the project, `.` for the project itself. */
+  sourceRoot: string;
+  port: number;
+  volumes?: readonly ServiceVolume[];
+}
+
+/** Writes a script without any quoting issues, whatever the command contains. */
+function script(path: string, lines: string[], options = '--chmod=0755'): string {
+  const body = lines.join('\n');
+  if (body.split('\n').includes(HEREDOC)) {
+    throw new Error('A command contains a reserved word');
+  }
+  return `COPY ${options} <<'${HEREDOC}' ${path}\n${body}\n${HEREDOC}`;
+}
+
+function commandScript(directory: string, command: string, loadsSecrets: boolean): string[] {
+  return [
+    '#!/bin/sh',
+    'set -e',
+    `cd "${directory}"`,
+    ...(loadsSecrets ? ['if [ -f /run/secrets/vcloudrunner_env ]; then set -a; . /run/secrets/vcloudrunner_env; set +a; fi'] : []),
+    command
+  ];
+}
+
+function serviceDirectory(sourceRoot: string, useProjectRoot: boolean) {
+  return useProjectRoot && sourceRoot !== '.' ? `${APP}/${sourceRoot}` : APP;
+}
+
+function packageManagerSetup(build: ServiceBuildConfig): string[] {
+  const version = build.packageManagerVersion;
+
+  switch (build.packageManager) {
+    case 'pnpm':
+      return [`RUN npm install -g pnpm@${version ?? 'latest-10'}`];
+    case 'yarn':
+      // The Node image ships Yarn 1. Later versions are started through Corepack.
+      return version && !version.startsWith('1') ? ['RUN npm install -g corepack@latest && corepack enable'] : [];
+    case 'bun':
+      return [`RUN npm install -g bun@${version ?? 'latest'}`];
+    default:
+      return version ? [`RUN npm install -g npm@${version}`] : [];
+  }
+}
+
+const CACHE_MOUNTS = [
+  '--mount=type=cache,id=vcloudrunner-home,target=/home/node/.cache,uid=1000,gid=1000',
+  '--mount=type=cache,id=vcloudrunner-npm,target=/home/node/.npm,uid=1000,gid=1000'
+].join(' ');
+
+const SECRET_MOUNT = '--mount=type=secret,id=vcloudrunner_env,uid=1000,required=false';
+
+function nodeSteps(input: GenerateDockerfileInput): string[] {
+  const { build, sourceRoot } = input;
+  const directory = serviceDirectory(sourceRoot, build.useProjectRoot === true);
+  const setup = packageManagerSetup(build);
+
+  return [
+    `FROM node:${build.runtimeVersion ?? DEFAULT_NODE_VERSION}-slim AS app`,
+    ...(build.systemPackages?.length
+      ? [`RUN apt-get update && apt-get install -y --no-install-recommends ${build.systemPackages.join(' ')} && rm -rf /var/lib/apt/lists/*`]
+      : []),
+    ...setup,
+    `RUN mkdir -p ${APP} ${SCRIPTS} && chown node:node ${APP} ${SCRIPTS}`,
+    'ENV NEXT_TELEMETRY_DISABLED=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false',
+    'USER node',
+    `WORKDIR ${APP}`,
+    'COPY --chown=node:node . .',
+    ...(build.installCommand
+      ? [
+          script(`${SCRIPTS}/install.sh`, commandScript(APP, build.installCommand, false)),
+          `RUN ${CACHE_MOUNTS} ${SCRIPTS}/install.sh`
+        ]
+      : []),
+    ...(build.buildCommand
+      ? [
+          script(`${SCRIPTS}/build.sh`, commandScript(directory, build.buildCommand, true)),
+          // Changing a setting must rebuild the app, but secrets are not part of the layer cache key.
+          'ARG VCLOUDRUNNER_ENV_REVISION=none',
+          `RUN ${CACHE_MOUNTS} ${SECRET_MOUNT} VCLOUDRUNNER_ENV_REVISION=$VCLOUDRUNNER_ENV_REVISION ${SCRIPTS}/build.sh`
+        ]
+      : [])
+  ];
+}
+
+function startSteps(input: GenerateDockerfileInput, owner: string): string[] {
+  const { build, sourceRoot, port } = input;
+  const directory = serviceDirectory(sourceRoot, build.useProjectRoot === true);
+  const volumes = (input.volumes ?? []).map((volume) => volume.mountPath);
+
+  if (!build.startCommand) {
+    throw new Error('A start command is required');
+  }
+
+  return [
+    // A new Docker volume copies the owner of the folder it is mounted on.
+    ...(volumes.length > 0
+      ? ['USER root', `RUN mkdir -p ${volumes.map((path) => `"${path}"`).join(' ')} && chown ${owner} ${volumes.map((path) => `"${path}"`).join(' ')}`, `USER ${owner.split(':')[0]}`]
+      : []),
+    script(`${SCRIPTS}/start.sh`, [
+      '#!/bin/sh',
+      'if [ "$VCLOUDRUNNER_WAIT_FOR_RELEASE" = "1" ]; then',
+      '  while [ ! -f /tmp/vcloudrunner-released ]; do sleep 0.2; done',
+      'fi',
+      `cd "${directory}"`,
+      // "exec" lets the app receive the stop signal, so it can finish cleanly.
+      /[;&|]/.test(build.startCommand) ? build.startCommand : `exec ${build.startCommand}`
+    ]),
+    `ENV NODE_ENV=production HOST=0.0.0.0 HOSTNAME=0.0.0.0 PORT=${port}`,
+    `EXPOSE ${port}`,
+    `CMD ["${SCRIPTS}/start.sh"]`
+  ];
+}
+
+function staticSteps(input: GenerateDockerfileInput): string[] {
+  const { build, sourceRoot, port } = input;
+  const output = (build.outputDirectory ?? '.').replace(/^\.\/|\/+$/g, '') || '.';
+  const directory = serviceDirectory(sourceRoot, build.useProjectRoot === true);
+  const caddyfile = [
+    '{',
+    '  admin off',
+    '  auto_https off',
+    '  persist_config off',
+    '}',
+    `:${port} {`,
+    '  root * /srv',
+    '  encode zstd gzip',
+    ...(build.spaFallback ? ['  try_files {path} {path}/ /index.html'] : ['  try_files {path} {path}/ {path}.html']),
+    '  file_server {',
+    '    hide .*',
+    '  }',
+    ...(build.spaFallback
+      ? []
+      : ['  handle_errors {', '    @custom404 {', '      expression {err.status_code} == 404', '      file /404.html', '    }', '    rewrite @custom404 /404.html', '    file_server', '  }']),
+    '}'
+  ];
+
+  return [
+    ...(build.buildCommand ? nodeSteps(input) : []),
+    'FROM caddy:2.8 AS server',
+    // The original binary asks for a privilege that hosted apps do not get. A plain copy does not.
+    'RUN cp /usr/bin/caddy /usr/local/bin/caddy-static',
+    script('/etc/caddy/Caddyfile', caddyfile, '--chmod=0644'),
+    build.buildCommand
+      ? `COPY --from=app --chown=1000:1000 ${output === '.' ? directory : `${directory}/${output}`} /srv`
+      : `COPY --chown=1000:1000 ${output === '.' ? '.' : output} /srv`,
+    'ENV XDG_CONFIG_HOME=/tmp XDG_DATA_HOME=/tmp',
+    'USER 1000:1000',
+    `EXPOSE ${port}`,
+    'CMD ["caddy-static", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]'
+  ];
+}
+
+function pythonSteps(input: GenerateDockerfileInput): string[] {
+  const { build } = input;
+
+  return [
+    `FROM python:${build.runtimeVersion ?? DEFAULT_PYTHON_VERSION}-slim AS app`,
+    `RUN useradd --create-home --uid 1000 app && mkdir -p ${APP} ${SCRIPTS} && chown app:app ${APP} ${SCRIPTS}`,
+    'ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PATH="/home/app/.local/bin:$PATH"',
+    'USER app',
+    `WORKDIR ${APP}`,
+    'COPY --chown=app:app . .',
+    ...(build.installCommand
+      ? [
+          script(`${SCRIPTS}/install.sh`, commandScript(APP, build.installCommand, false)),
+          `RUN --mount=type=cache,id=vcloudrunner-pip,target=/home/app/.cache/pip,uid=1000,gid=1000 ${SCRIPTS}/install.sh`
+        ]
+      : []),
+    ...startSteps(input, 'app:app')
+  ];
+}
+
+/** Production Dockerfile for a detected project. Not used when the project brings its own. */
+export function generateDockerfile(input: GenerateDockerfileInput): string {
+  const steps = ((): string[] => {
+    switch (input.build.kind) {
+      case 'static':
+        return staticSteps(input);
+      case 'node':
+        return [...nodeSteps(input), ...startSteps(input, 'node:node')];
+      case 'python':
+        return pythonSteps(input);
+      case 'dockerfile':
+        throw new Error('The project has its own Dockerfile');
+    }
+  })();
+
+  return `# Generated by Vcloudrunner for this deployment only.\n${steps.join('\n')}\n`;
+}

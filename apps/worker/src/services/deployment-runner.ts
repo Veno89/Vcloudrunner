@@ -1,341 +1,280 @@
 import {
+  DOCKER_LABELS,
   buildProjectServiceInternalHostname,
-  isPublicWebServiceTarget,
-  type DeploymentJobPayload
+  type DeploymentJobPayload,
+  type DeploymentJobSecrets
 } from '@vcloudrunner/shared-types';
 
 import { env } from '../config/env.js';
 import { logger } from '../logger/logger.js';
-import { normalizeDeploymentSourceRoot } from './deployment-source-root.js';
-import { buildPublicRuntimeUrl } from './public-url.js';
+import { DeploymentFailure } from '../workers/deployment-errors.js';
+import type { AppNetworks } from './app-networks.js';
+import { ReadinessError, type ReadinessProbe } from './readiness-probe.js';
 import type { ContainerRuntimeManager } from './runtime/container-runtime-manager.js';
-import type { DeploymentImageBuilder } from './runtime/deployment-image-builder.js';
+import type { DeploymentImageBuilder, PreparedImage } from './runtime/deployment-image-builder.js';
 import type {
-  DeploymentWorkspaceManager,
-  PreparedDeploymentWorkspace
-} from './runtime/deployment-workspace-manager.js';
+  RuntimeExecutionHooks,
+  RuntimeExecutionResult,
+  RuntimeExecutor
+} from './runtime/runtime-executor.js';
 
-export class DeploymentRunner {
+const GRACEFUL_STOP_SECONDS = 30;
+const RELEASE_COMMAND_TIMEOUT_MS = 10 * 60_000;
+/** Docker resolves container names as DNS labels, which are limited to 63 characters. */
+const MAX_SLUG_LENGTH = 32;
+
+function getErrorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function volumeNameFor(projectId: string, serviceName: string, volume: string) {
+  return `vcloudrunner-data-${projectId.slice(0, 13)}-${serviceName}-${volume}`;
+}
+
+export class DeploymentRunner implements RuntimeExecutor {
+  private readonly paused = new Map<string, string[]>();
+
   constructor(
-    private readonly workspaceManager: DeploymentWorkspaceManager,
     private readonly imageBuilder: DeploymentImageBuilder,
-    private readonly runtimeManager: ContainerRuntimeManager
+    private readonly runtime: ContainerRuntimeManager,
+    private readonly networks: AppNetworks,
+    private readonly readiness: Pick<ReadinessProbe, 'waitUntilReady'>
   ) {}
 
-  private networkEnsured = false;
+  async run(
+    job: DeploymentJobPayload,
+    secrets: DeploymentJobSecrets,
+    hooks: RuntimeExecutionHooks
+  ): Promise<RuntimeExecutionResult> {
+    const serviceName = job.serviceName ?? 'app';
+    const containerName = `vcloudrunner-${job.projectSlug.slice(0, MAX_SLUG_LENGTH)}-${job.deploymentId.slice(0, 8)}`;
 
-  private getErrorMessage(error: unknown) {
-    return error instanceof Error ? error.message : String(error);
-  }
+    await this.removeLeftovers(job, serviceName);
 
-  private isNetworkAlreadyExistsError(error: unknown): boolean {
-    if (!(error instanceof Error)) {
-      return false;
-    }
+    hooks.onStage('preparing');
+    const image = await this.imageBuilder.prepareImage(job, secrets, hooks);
+    let containerId: string | null = null;
 
-    const statusCode = (error as unknown as { statusCode?: unknown }).statusCode;
-
-    return (
-      (typeof statusCode === 'number' && statusCode === 409) ||
-      /already exists/i.test(error.message)
-    );
-  }
-
-  private isCleanupResourceMissingError(error: unknown, resource: 'container' | 'image'): boolean {
-    const statusCode = (error as unknown as { statusCode?: unknown }).statusCode;
-    const message = this.getErrorMessage(error);
-
-    if (typeof statusCode === 'number' && statusCode === 404) {
-      return true;
-    }
-
-    return resource === 'container'
-      ? /no such container/i.test(message)
-      : /no such image/i.test(message);
-  }
-
-  private async removeContainerForce(containerId: string) {
-    await this.runtimeManager.removeContainer(containerId);
-  }
-
-  private async removeImageForce(imageTag: string) {
-    await this.imageBuilder.removeImage(imageTag);
-  }
-
-  private async prepareWorkspace(
-    deploymentId: string,
-    sourceRoot?: string | null
-  ): Promise<PreparedDeploymentWorkspace> {
-    return this.workspaceManager.prepareWorkspace(deploymentId, { sourceRoot });
-  }
-
-  private async removeWorkspace(workspaceDir: string) {
-    await this.workspaceManager.cleanupWorkspace(workspaceDir);
-  }
-
-  private async cleanupWorkspaceBestEffort(input: {
-    deploymentId: string;
-    workspaceDir: string;
-    reason: 'post-run' | 'deployment-error';
-  }) {
     try {
-      await this.removeWorkspace(input.workspaceDir);
-    } catch (error) {
-      logger.warn('failed removing deployment workspace after error', {
-        deploymentId: input.deploymentId,
-        workspaceDir: input.workspaceDir,
-        reason: input.reason,
-        message: this.getErrorMessage(error)
-      });
-    }
-  }
+      hooks.signal.throwIfAborted();
+      hooks.onStage('starting');
+      containerId = await this.startContainer({ job, secrets, serviceName, containerName, image });
 
-  private async ensureDeploymentNetwork(): Promise<string> {
-    const networkName = env.DEPLOYMENT_NETWORK_NAME;
-    if (this.networkEnsured) return networkName;
-
-    const networks = await this.runtimeManager.listNetworksByName(networkName);
-    const exact = networks.find((network) => network.name === networkName);
-    if (!exact) {
-      try {
-        await this.runtimeManager.createNetwork(networkName);
-        logger.info('created deployment network', { networkName });
-      } catch (error) {
-        if (!this.isNetworkAlreadyExistsError(error)) {
-          throw error;
-        }
-
-        const refreshedNetworks = await this.runtimeManager.listNetworksByName(networkName);
-        const refreshedExact = refreshedNetworks.find((network) => network.name === networkName);
-
-        if (!refreshedExact) {
-          throw error;
-        }
+      if (image.generated && job.build?.releaseCommand && job.source.type !== 'built-image') {
+        await this.runReleaseCommand(containerId, job.build.releaseCommand, hooks);
       }
-    }
-    this.networkEnsured = true;
-    return networkName;
-  }
 
-  async run(job: DeploymentJobPayload) {
-    const sourceRoot = normalizeDeploymentSourceRoot(job.serviceSourceRoot);
-    const shouldPublishPort = isPublicWebServiceTarget({
-      kind: job.serviceKind,
-      exposure: job.serviceExposure
-    });
-    const workspace = await this.prepareWorkspace(job.deploymentId, sourceRoot);
-    const imageTag = `vcloudrunner/${job.projectSlug}:${job.deploymentId}`;
-    const containerName = `vcloudrunner-${job.projectSlug}-${job.deploymentId.slice(0, 8)}`;
-    const serviceHostname = buildProjectServiceInternalHostname(
-      job.projectSlug,
-      job.serviceName ?? 'app'
-    );
-    const additionalNetworkNames = env.PLATFORM_DOCKER_NETWORK_NAME.trim().length > 0
-      ? [env.PLATFORM_DOCKER_NETWORK_NAME.trim()]
-      : [];
+      hooks.onStage('checking');
+      await this.waitUntilReady(job, containerId, containerName, hooks.signal);
 
-    const containerPort = job.runtime?.containerPort ?? env.DEPLOYMENT_DEFAULT_CONTAINER_PORT;
-    const memoryMb = job.runtime?.memoryMb ?? env.DEPLOYMENT_DEFAULT_MEMORY_MB;
-    const cpuMillicores = job.runtime?.cpuMillicores ?? env.DEPLOYMENT_DEFAULT_CPU_MILLICORES;
-
-    let createdContainerId: string | null = null;
-    let imageBuilt = false;
-
-    try {
-      await this.removeContainerByName(containerName);
-
-      await this.imageBuilder.buildRuntimeImage({
-        deploymentId: job.deploymentId,
-        gitRepositoryUrl: job.gitRepositoryUrl,
-        branch: job.branch,
-        repoDir: workspace.repoDir,
-        imageTag,
-        sourceRoot,
-        ...(job.gitAccessToken ? { gitAccessToken: job.gitAccessToken } : {})
-      });
-      imageBuilt = true;
-
-      logger.info('starting container', {
-        containerName,
-        containerPort,
-        memoryMb,
-        cpuMillicores,
-        serviceName: job.serviceName ?? null,
-        serviceSourceRoot: sourceRoot
-      });
-
-      const networkName = await this.ensureDeploymentNetwork();
-      const startResult = await this.runtimeManager.startContainer({
-        name: containerName,
-        imageTag,
-        env: job.env,
-        networkName,
-        networkAliases: [serviceHostname],
-        additionalNetworkNames,
-        containerPort,
-        publishPort: shouldPublishPort,
-        memoryMb,
-        cpuMillicores,
-        healthCheck: job.runtime?.healthCheck,
-        restartPolicy: job.runtime?.restartPolicy
-      });
-      createdContainerId = startResult.containerId;
-
-      return {
-        containerId: startResult.containerId,
-        containerName,
-        imageTag,
-        hostPort: startResult.hostPort,
-        runtimeUrl:
-          shouldPublishPort && startResult.hostPort
-            ? buildPublicRuntimeUrl(`${job.projectSlug}.${env.PLATFORM_DOMAIN}`)
-            : null,
-        internalPort: containerPort,
-        projectPath: workspace.projectPath
-      };
+      return { containerId, containerName, imageTag: image.imageTag, internalPort: job.runtime.containerPort };
     } catch (error) {
-      await this.cleanupFailedRun({
-        containerId: createdContainerId,
-        imageTag: imageBuilt ? imageTag : null,
-        deploymentId: job.deploymentId,
-        originalError: error
-      });
+      if (containerId) {
+        await this.copyLastOutput(containerId, hooks);
+      }
+      await this.discard(job, { containerId: containerId ?? '', imageTag: image.imageTag });
       throw error;
-    } finally {
-      await this.cleanupWorkspaceBestEffort({
-        deploymentId: job.deploymentId,
-        workspaceDir: workspace.workspaceDir,
-        reason: 'post-run'
+    }
+  }
+
+  async discard(
+    job: DeploymentJobPayload,
+    result: Pick<RuntimeExecutionResult, 'containerId' | 'imageTag'>
+  ): Promise<void> {
+    if (result.containerId) {
+      await this.runtime.removeContainer(result.containerId);
+    }
+
+    // The image of a rollback belongs to an earlier version and must survive a failed attempt.
+    if (job.source.type !== 'built-image') {
+      await this.imageBuilder.removeImage(result.imageTag).catch((error: unknown) => {
+        logger.warn('could not remove an unused image', { imageTag: result.imageTag, message: getErrorMessage(error) });
       });
     }
+
+    await this.resumePrevious(job.deploymentId);
   }
 
-  async cleanupCancelledRun(input: {
-    deploymentId: string;
-    containerId: string;
-    imageTag: string;
+  async retirePrevious(job: DeploymentJobPayload): Promise<void> {
+    this.paused.delete(job.deploymentId);
+    const containers = await this.runtime.listManagedContainers({
+      projectId: job.projectId,
+      serviceName: job.serviceName ?? 'app'
+    });
+
+    for (const container of containers) {
+      if (container.deploymentId === job.deploymentId) {
+        continue;
+      }
+      await this.runtime.stopContainer(container.id, GRACEFUL_STOP_SECONDS);
+      await this.runtime.removeContainer(container.id);
+    }
+  }
+
+  /** Two versions must never write to the same files, so storage means the old one stops first. */
+  private replacesInPlace(job: DeploymentJobPayload) {
+    return (job.volumes?.length ?? 0) > 0;
+  }
+
+  private async startContainer(input: {
+    job: DeploymentJobPayload;
+    secrets: DeploymentJobSecrets;
+    serviceName: string;
+    containerName: string;
+    image: PreparedImage;
   }) {
-    const failures: string[] = [];
+    const { job, secrets, serviceName, containerName, image } = input;
+    const networkName = await this.networks.ensure(job.projectId);
+    const ownerLabels = {
+      [DOCKER_LABELS.managed]: 'true',
+      [DOCKER_LABELS.projectId]: job.projectId,
+      [DOCKER_LABELS.service]: serviceName
+    };
+    const volumes = (job.volumes ?? []).map((volume) => ({
+      ...volume,
+      volumeName: volumeNameFor(job.projectId, serviceName, volume.name)
+    }));
 
-    try {
-      await this.removeContainerForce(input.containerId);
-    } catch (error) {
-      if (!this.isCleanupResourceMissingError(error, 'container')) {
-        logger.warn('failed removing container after cancellation', {
-          deploymentId: input.deploymentId,
-          containerId: input.containerId,
-          message: this.getErrorMessage(error)
-        });
-        failures.push(`container remove failed: ${this.getErrorMessage(error)}`);
-      }
+    for (const volume of volumes) {
+      await this.runtime.createVolume(volume.volumeName, { ...ownerLabels, [DOCKER_LABELS.role]: 'app-data' });
     }
 
-    try {
-      await this.removeImageForce(input.imageTag);
-    } catch (error) {
-      if (!this.isCleanupResourceMissingError(error, 'image')) {
-        logger.warn('failed removing image after cancellation', {
-          deploymentId: input.deploymentId,
-          imageTag: input.imageTag,
-          message: this.getErrorMessage(error)
-        });
-        failures.push(`image remove failed: ${this.getErrorMessage(error)}`);
-      }
+    if (this.replacesInPlace(job)) {
+      await this.pausePrevious(job, serviceName);
     }
 
-    if (failures.length > 0) {
-      throw new Error(`deployment runtime cleanup incomplete: ${failures.join('; ')}`);
-    }
+    const hasReleaseCommand = image.generated && Boolean(job.build?.releaseCommand) && job.source.type !== 'built-image';
+    const { containerId } = await this.runtime.startContainer({
+      name: containerName,
+      imageTag: image.imageTag,
+      env: {
+        ...(hasReleaseCommand ? { VCLOUDRUNNER_WAIT_FOR_RELEASE: '1' } : {}),
+        // Set last by the platform: an app that listens elsewhere could never be reached.
+        ...secrets.env,
+        PORT: String(job.runtime.containerPort)
+      },
+      labels: {
+        ...ownerLabels,
+        [DOCKER_LABELS.role]: 'app',
+        [DOCKER_LABELS.deploymentId]: job.deploymentId
+      },
+      networkName,
+      networkAliases: [buildProjectServiceInternalHostname(job.projectSlug, serviceName)],
+      containerPort: job.runtime.containerPort,
+      memoryMb: job.runtime.memoryMb,
+      cpuMillicores: job.runtime.cpuMillicores,
+      volumes,
+      hardened: image.generated,
+      ...(job.runtime.healthCheck ? { healthCheck: job.runtime.healthCheck } : {}),
+      ...(job.runtime.restartPolicy ? { restartPolicy: job.runtime.restartPolicy } : {})
+    });
+
+    return containerId;
   }
 
-  private async removeContainerByName(containerName: string) {
-    try {
-      const matches = await this.runtimeManager.listContainersByName(containerName);
+  /**
+   * Generated images wait for `/tmp/vcloudrunner-released` before starting the app when a release
+   * command is set, so migrations finish before the new code runs.
+   */
+  private async runReleaseCommand(containerId: string, command: string, hooks: RuntimeExecutionHooks) {
+    hooks.onLog(`Running before start: ${command}`);
+    const result = await this.runtime.exec(
+      containerId,
+      ['sh', '-c', `(${command}) 2>&1 && touch /tmp/vcloudrunner-released`],
+      RELEASE_COMMAND_TIMEOUT_MS
+    );
 
-      if (matches.length === 0) {
-        return;
-      }
-
-      let removedCount = 0;
-
-      for (const item of matches) {
-        try {
-          if (item.state === 'running') {
-            await this.runtimeManager.stopContainer(item.id);
-          }
-        } catch (error) {
-          logger.warn('failed stopping stale container before retry', {
-            containerName,
-            containerId: item.id,
-            message: error instanceof Error ? error.message : String(error)
-          });
-        }
-
-        try {
-          await this.runtimeManager.removeContainer(item.id);
-          removedCount += 1;
-        } catch (error) {
-          logger.warn('failed removing stale container before retry', {
-            containerName,
-            containerId: item.id,
-            message: error instanceof Error ? error.message : String(error)
-          });
-        }
-      }
-
-      if (removedCount > 0) {
-        logger.info('removed stale deployment container before run', { containerName, removedCount });
-      }
-    } catch (error) {
-      logger.warn('failed to remove stale container before run', {
-        containerName,
-        message: error instanceof Error ? error.message : String(error)
-      });
-    }
-  }
-
-  private async cleanupFailedRun(input: {
-    deploymentId: string;
-    containerId: string | null;
-    imageTag: string | null;
-    originalError: unknown;
-  }) {
-    const failures: string[] = [];
-
-    if (input.containerId) {
-      try {
-        await this.removeContainerForce(input.containerId);
-      } catch (error) {
-        if (!this.isCleanupResourceMissingError(error, 'container')) {
-          logger.warn('failed removing container after deployment error', {
-            deploymentId: input.deploymentId,
-            containerId: input.containerId,
-            message: this.getErrorMessage(error)
-          });
-          failures.push(`container remove failed: ${this.getErrorMessage(error)}`);
-        }
-      }
+    for (const line of result.output.split(/\r?\n/).filter((item) => item.trim().length > 0).slice(-200)) {
+      hooks.onLog(line);
     }
 
-    if (input.imageTag) {
-      try {
-        await this.removeImageForce(input.imageTag);
-      } catch (error) {
-        if (!this.isCleanupResourceMissingError(error, 'image')) {
-          logger.warn('failed removing image after deployment error', {
-            deploymentId: input.deploymentId,
-            imageTag: input.imageTag,
-            message: this.getErrorMessage(error)
-          });
-          failures.push(`image remove failed: ${this.getErrorMessage(error)}`);
-        }
-      }
-    }
-
-    if (failures.length > 0) {
-      throw new Error(
-        `${this.getErrorMessage(input.originalError)} (deployment failure cleanup incomplete: ${failures.join('; ')})`
+    if (result.exitCode !== 0) {
+      throw new DeploymentFailure(
+        'DEPLOYMENT_RELEASE_COMMAND_FAILED',
+        `"${command}" failed with exit code ${result.exitCode}.`,
+        false
       );
+    }
+  }
+
+  private async waitUntilReady(
+    job: DeploymentJobPayload,
+    containerId: string,
+    containerName: string,
+    signal: AbortSignal
+  ) {
+    try {
+      await this.readiness.waitUntilReady({
+        containerId,
+        containerName,
+        port: (job.serviceKind ?? 'web') === 'web' ? job.runtime.containerPort : null,
+        ...(job.build?.healthCheckPath ? { path: job.build.healthCheckPath } : {}),
+        timeoutMs: env.DEPLOYMENT_READY_TIMEOUT_MS,
+        signal
+      });
+    } catch (error) {
+      if (error instanceof ReadinessError) {
+        throw new DeploymentFailure(
+          error.reason === 'out-of-memory' ? 'DEPLOYMENT_OUT_OF_MEMORY' : 'DEPLOYMENT_NOT_READY',
+          error.message,
+          false
+        );
+      }
+      throw error;
+    }
+  }
+
+  private async copyLastOutput(containerId: string, hooks: RuntimeExecutionHooks) {
+    try {
+      const output = await this.runtime.readLogs(containerId, { tail: 60 });
+      const lines = output.split(/\r?\n/).filter((line) => line.length > 0);
+      if (lines.length > 0) {
+        hooks.onLog('Last messages from the application:');
+        for (const line of lines) {
+          hooks.onLog(line.replace(/^\S+Z\s/, ''), 'error');
+        }
+      }
+    } catch (error) {
+      logger.warn('could not read the output of a failed application', { containerId, message: getErrorMessage(error) });
+    }
+  }
+
+  private async pausePrevious(job: DeploymentJobPayload, serviceName: string) {
+    const paused: string[] = [];
+    this.paused.set(job.deploymentId, paused);
+
+    for (const container of await this.listPrevious(job, serviceName)) {
+      if (container.state === 'running' || container.state === 'restarting') {
+        paused.push(container.id);
+        await this.runtime.stopContainer(container.id, GRACEFUL_STOP_SECONDS);
+      }
+    }
+  }
+
+  /** Only starts what this deployment paused: an app that a person stopped stays stopped. */
+  private async resumePrevious(deploymentId: string) {
+    const containerIds = this.paused.get(deploymentId) ?? [];
+    this.paused.delete(deploymentId);
+
+    for (const containerId of containerIds) {
+      await this.runtime.startExistingContainer(containerId).catch((error: unknown) => {
+        logger.error('could not start the previous version again', { containerId, message: getErrorMessage(error) });
+      });
+    }
+  }
+
+  private async listPrevious(job: DeploymentJobPayload, serviceName: string) {
+    const containers = await this.runtime.listManagedContainers({ projectId: job.projectId, serviceName });
+    return containers.filter((container) => container.deploymentId !== job.deploymentId);
+  }
+
+  /** A retried job may find the container of its own interrupted attempt. */
+  private async removeLeftovers(job: DeploymentJobPayload, serviceName: string) {
+    const containers = await this.runtime.listManagedContainers({ projectId: job.projectId, serviceName });
+    for (const container of containers) {
+      if (container.deploymentId === job.deploymentId) {
+        await this.runtime.removeContainer(container.id);
+      }
     }
   }
 }

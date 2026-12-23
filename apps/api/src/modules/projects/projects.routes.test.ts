@@ -1743,7 +1743,8 @@ test('delete project allows current owners with projects:write scope', async (t)
 
     assert.equal(res.statusCode, 204);
     assert.deepEqual(capturedInput, {
-      projectId
+      projectId,
+      deleteData: false
     });
   });
 });

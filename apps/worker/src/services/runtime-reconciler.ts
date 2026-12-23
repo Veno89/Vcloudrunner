@@ -1,0 +1,112 @@
+import type { AppNetworks } from './app-networks.js';
+import type { DeploymentContainerRow } from './deployment-state.repository.js';
+import type { IngressManager } from './ingress/ingress-manager.js';
+import type { ContainerRuntimeManager, ManagedContainerSummary } from './runtime/container-runtime-manager.js';
+
+interface ReconcilerState {
+  listDeploymentContainers(): Promise<DeploymentContainerRow[]>;
+  listActiveDeploymentIds(): Promise<string[]>;
+  listBusyServices(): Promise<Array<{ projectId: string; serviceName: string }>>;
+  markFailed(deploymentId: string, message: string, code?: string): Promise<void>;
+}
+
+interface ReconcilerLogger {
+  info(message: string, metadata?: Record<string, unknown>): void;
+  warn(message: string, metadata?: Record<string, unknown>): void;
+}
+
+function getErrorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Brings Docker in line with what the database says should run. It repairs the effects of
+ * restarts and crashes, and never starts an application that a person stopped.
+ */
+export class RuntimeReconciler {
+  private running = false;
+
+  constructor(
+    private readonly state: ReconcilerState,
+    private readonly runtime: ContainerRuntimeManager,
+    private readonly networks: AppNetworks,
+    private readonly ingress: IngressManager,
+    private readonly logger: ReconcilerLogger
+  ) {}
+
+  async reconcile(): Promise<{ started: number; stopped: number; removed: number; lost: number }> {
+    const result = { started: 0, stopped: 0, removed: 0, lost: 0 };
+    if (this.running) {
+      return result;
+    }
+
+    this.running = true;
+    try {
+      // Services with a deployment in progress belong to the deployment, not to this sweep.
+      const busy = new Set((await this.state.listBusyServices()).map((item) => `${item.projectId}/${item.serviceName}`));
+      const active = new Set(await this.state.listActiveDeploymentIds());
+      const [rows, containers] = [await this.state.listDeploymentContainers(), await this.runtime.listManagedContainers()];
+      const isBusy = (item: { projectId: string; serviceName: string }) => busy.has(`${item.projectId}/${item.serviceName}`);
+      const byDeployment = new Map(containers.map((container) => [container.deploymentId, container]));
+      const expected = new Map(rows.map((row) => [row.deployment_id, row]));
+
+      for (const row of rows) {
+        if (isBusy({ projectId: row.project_id, serviceName: row.service_name })) {
+          continue;
+        }
+        await this.reconcileDeployment(row, byDeployment.get(row.deployment_id), result);
+      }
+
+      for (const container of containers) {
+        if (expected.has(container.deploymentId) || active.has(container.deploymentId) || isBusy(container)) {
+          continue;
+        }
+        this.logger.info('removing the container of a replaced version', { containerId: container.id, deploymentId: container.deploymentId });
+        await this.runtime.stopContainer(container.id);
+        await this.runtime.removeContainer(container.id);
+        result.removed += 1;
+      }
+
+      for (const projectId of new Set(rows.filter((row) => row.status === 'running').map((row) => row.project_id))) {
+        await this.networks.ensure(projectId);
+      }
+    } finally {
+      this.running = false;
+    }
+
+    await this.ingress.syncRoutes();
+    return result;
+  }
+
+  private async reconcileDeployment(
+    row: DeploymentContainerRow,
+    container: ManagedContainerSummary | undefined,
+    result: { started: number; stopped: number; lost: number }
+  ) {
+    try {
+      if (!container) {
+        if (row.status === 'running') {
+          await this.state.markFailed(
+            row.deployment_id,
+            'The container of this application was removed outside Vcloudrunner. Deploy it again to bring it back.',
+            'CONTAINER_MISSING'
+          );
+          result.lost += 1;
+        }
+        return;
+      }
+
+      const up = container.state === 'running' || container.state === 'restarting';
+      if (row.status === 'running' && !up) {
+        this.logger.info('starting an application that should be running', { deploymentId: row.deployment_id });
+        await this.runtime.startExistingContainer(container.id);
+        result.started += 1;
+      } else if (row.status === 'stopped' && up) {
+        await this.runtime.stopContainer(container.id);
+        result.stopped += 1;
+      }
+    } catch (error) {
+      this.logger.warn('could not reconcile an application', { deploymentId: row.deployment_id, message: getErrorMessage(error) });
+    }
+  }
+}

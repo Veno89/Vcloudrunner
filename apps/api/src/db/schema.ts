@@ -16,15 +16,21 @@ import {
 import {
   DEFAULT_PROJECT_SERVICE_NAME,
   createDefaultProjectServices,
-  type ProjectServiceDefinition
+  type DeploymentStage,
+  type ProjectServiceDefinition,
+  type ProjectSourceType,
+  type ProjectVisibility
 } from '@vcloudrunner/shared-types';
+
+export type SourceSnapshotStatus = 'pending' | 'choosing' | 'receiving' | 'ready' | 'cancelled' | 'failed';
 
 export const deploymentStatus = pgEnum('deployment_status', [
   'queued',
   'building',
   'running',
   'failed',
-  'stopped'
+  'stopped',
+  'superseded'
 ]);
 
 export const projectMemberRole = pgEnum('project_member_role', [
@@ -200,15 +206,45 @@ export const projects = pgTable('projects', {
   userId: uuid('user_id').notNull().references(() => users.id),
   name: varchar('name', { length: 64 }).notNull(),
   slug: varchar('slug', { length: 64 }).notNull(),
-  gitRepositoryUrl: text('git_repository_url').notNull(),
+  sourceType: varchar('source_type', { length: 16 }).$type<ProjectSourceType>().notNull().default('git'),
+  sourceFolderId: varchar('source_folder_id', { length: 64 }),
+  sourceFolderPath: text('source_folder_path'),
+  sourceImage: text('source_image'),
+  gitRepositoryUrl: text('git_repository_url'),
   defaultBranch: varchar('default_branch', { length: 255 }).notNull().default('main'),
   githubInstallationId: integer('github_installation_id'),
   services: jsonb('services').$type<ProjectServiceDefinition[]>().notNull().default(createDefaultProjectServices()),
+  visibility: varchar('visibility', { length: 16 }).$type<ProjectVisibility>().notNull().default('local'),
+  networkPort: integer('network_port'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
   projectsSlugUnique: uniqueIndex('projects_slug_unique').on(table.slug),
-  projectsUserIdIdx: index('projects_user_id_idx').on(table.userId)
+  projectsUserIdIdx: index('projects_user_id_idx').on(table.userId),
+  projectsNetworkPortUnique: uniqueIndex('projects_network_port_unique').on(table.networkPort)
+}));
+
+export const sourceSnapshots = pgTable('source_snapshots', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  folderId: varchar('folder_id', { length: 64 }),
+  folderName: varchar('folder_name', { length: 255 }),
+  folderPath: text('folder_path'),
+  status: varchar('status', { length: 16 }).$type<SourceSnapshotStatus>().notNull().default('pending'),
+  fileCount: integer('file_count').notNull().default(0),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull().default(0),
+  contentHash: varchar('content_hash', { length: 64 }),
+  analysis: jsonb('analysis').$type<Record<string, unknown>>(),
+  report: jsonb('report').$type<Record<string, unknown>>(),
+  sealedEnv: text('sealed_env'),
+  errorCode: varchar('error_code', { length: 64 }),
+  errorMessage: text('error_message'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
+}, (table) => ({
+  sourceSnapshotsProjectIdIdx: index('source_snapshots_project_id_idx').on(table.projectId),
+  sourceSnapshotsUserIdIdx: index('source_snapshots_user_id_idx').on(table.userId)
 }));
 
 export const deployments = pgTable('deployments', {
@@ -216,6 +252,11 @@ export const deployments = pgTable('deployments', {
   projectId: uuid('project_id').notNull().references(() => projects.id),
   serviceName: varchar('service_name', { length: 32 }).notNull().default(DEFAULT_PROJECT_SERVICE_NAME),
   status: deploymentStatus('status').notNull().default('queued'),
+  stage: varchar('stage', { length: 24 }).$type<DeploymentStage>(),
+  imageTag: varchar('image_tag', { length: 255 }),
+  sourceSnapshotId: uuid('source_snapshot_id').references(() => sourceSnapshots.id, { onDelete: 'set null' }),
+  errorCode: varchar('error_code', { length: 64 }),
+  errorMessage: text('error_message'),
   commitSha: varchar('commit_sha', { length: 64 }),
   branch: varchar('branch', { length: 255 }),
   buildLogsUrl: text('build_logs_url'),
@@ -249,7 +290,7 @@ export const containers = pgTable('containers', {
   containerId: varchar('container_id', { length: 128 }).notNull(),
   image: varchar('image', { length: 255 }).notNull(),
   internalPort: integer('internal_port').notNull(),
-  hostPort: integer('host_port').notNull(),
+  hostPort: integer('host_port'),
   isHealthy: boolean('is_healthy').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
@@ -395,6 +436,8 @@ export const projectDatabases = pgTable('project_databases', {
   databaseName: varchar('database_name', { length: 63 }).notNull(),
   username: varchar('username', { length: 63 }).notNull(),
   encryptedPassword: text('encrypted_password').notNull(),
+  /** Setting that receives the complete address, usually DATABASE_URL. */
+  envKey: varchar('env_key', { length: 255 }),
   connectionHost: varchar('connection_host', { length: 255 }),
   connectionPort: integer('connection_port'),
   connectionSslMode: varchar('connection_ssl_mode', { length: 16 }),

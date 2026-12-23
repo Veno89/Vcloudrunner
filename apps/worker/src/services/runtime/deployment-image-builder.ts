@@ -1,39 +1,18 @@
-import { DeploymentFailure } from '../../workers/deployment-errors.js';
-import {
-  ROOT_DEPLOYMENT_SOURCE_ROOT,
-  normalizeDeploymentSourceRoot
-} from '../deployment-source-root.js';
+import type { DeploymentJobPayload, DeploymentJobSecrets } from '@vcloudrunner/shared-types';
 
-export interface PreparedRuntimeImage {
-  buildFilePath: string;
-  buildContextPath: string;
-}
+import type { RuntimeExecutionHooks } from './runtime-executor.js';
 
-export interface BuildRuntimeImageInput {
-  deploymentId: string;
-  gitRepositoryUrl: string;
-  branch: string;
-  repoDir: string;
+export interface PreparedImage {
   imageTag: string;
-  sourceRoot?: string | null;
-  gitAccessToken?: string;
+  /** Built from a Dockerfile this platform wrote, so it is known to run without privileges. */
+  generated: boolean;
 }
 
 export interface DeploymentImageBuilder {
-  buildRuntimeImage(input: BuildRuntimeImageInput): Promise<PreparedRuntimeImage>;
+  prepareImage(
+    job: DeploymentJobPayload,
+    secrets: DeploymentJobSecrets,
+    hooks: RuntimeExecutionHooks
+  ): Promise<PreparedImage>;
   removeImage(imageTag: string): Promise<void>;
-}
-
-export function getMissingBuildFileError(sourceRoot?: string | null) {
-  const normalizedSourceRoot = normalizeDeploymentSourceRoot(sourceRoot);
-  const scope =
-    normalizedSourceRoot === ROOT_DEPLOYMENT_SOURCE_ROOT
-      ? 'repository root or common subpaths'
-      : `selected service root "${normalizedSourceRoot}" or its common subpaths`;
-
-  return new DeploymentFailure(
-    'DEPLOYMENT_DOCKERFILE_NOT_FOUND',
-    `DEPLOYMENT_DOCKERFILE_NOT_FOUND: no Dockerfile found in ${scope}`,
-    false
-  );
 }

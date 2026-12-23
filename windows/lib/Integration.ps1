@@ -1,0 +1,137 @@
+# Folder helper, shortcuts, automatic start and removal.
+
+function Get-VcrAgentStatePath { return Join-Path (Get-VcrHome) 'agent.pid' }
+
+function Get-VcrAgentProcess {
+    $path = Get-VcrAgentStatePath
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    $parts = ([IO.File]::ReadAllText($path)).Trim().Split('|')
+    if ($parts.Count -ne 2) { return $null }
+    $process = Get-Process -Id ([int]$parts[0]) -ErrorAction SilentlyContinue
+    # Windows reuses process numbers, so the start time has to match as well.
+    if (-not $process -or [Math]::Abs($process.StartTime.ToUniversalTime().Ticks - [long]$parts[1]) -gt 20000000) { return $null }
+    return $process
+}
+
+function Test-VcrAgentRunning { return $null -ne (Get-VcrAgentProcess) }
+
+function Start-VcrAgent {
+    # The helper opens the folder window, so it has to run in the desktop session of the user.
+    if (Test-VcrAgentRunning) { return }
+    $script = Join-Path $script:VcrRoot 'windows/agent/Start-FolderHelper.ps1'
+    $shell = (Get-Process -Id $PID).Path
+    $arguments = @('-NoLogo', '-NoProfile')
+    if ($script:VcrIsWindows) { $arguments += @('-Sta', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass') }
+    $arguments += @('-File', $script, '-HomePath', (Get-VcrHome))
+    $options = @{ FilePath = $shell; ArgumentList = (($arguments | ForEach-Object { ConvertTo-VcrArgument $_ }) -join ' '); PassThru = $true }
+    if ($script:VcrIsWindows) { $options['WindowStyle'] = 'Hidden' }
+    else {
+        $options['RedirectStandardOutput'] = Join-Path (Get-VcrHome) 'agent.out'
+        $options['RedirectStandardError'] = Join-Path (Get-VcrHome) 'agent.err'
+    }
+    $process = Start-Process @options
+    Start-Sleep -Milliseconds 400
+    if ($process.HasExited) { Write-VcrNote "The folder helper stopped right away. Details: $(Join-Path (Get-VcrHome) 'agent.log')"; return }
+    [IO.File]::WriteAllText((Get-VcrAgentStatePath), "$($process.Id)|$($process.StartTime.ToUniversalTime().Ticks)")
+}
+
+function Stop-VcrAgent {
+    $process = Get-VcrAgentProcess
+    if ($process) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        [void]$process.WaitForExit(5000)
+    }
+    Remove-Item -LiteralPath (Get-VcrAgentStatePath) -Force -ErrorAction SilentlyContinue
+}
+
+function New-VcrShortcut([string]$Path, [string]$Action, [string]$Description, [bool]$Hidden) {
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($Path)
+    $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $window = $(if ($Hidden) { '-WindowStyle Hidden ' } else { '' })
+    $shortcut.Arguments = "-NoLogo -NoProfile -ExecutionPolicy Bypass $window-File `"$(Join-Path $script:VcrRoot 'windows\Vcloudrunner.ps1')`" $Action"
+    $shortcut.WorkingDirectory = $script:VcrRoot
+    $shortcut.Description = $Description
+    $shortcut.IconLocation = "$env:SystemRoot\System32\imageres.dll,20"
+    $shortcut.Save()
+}
+
+function Get-VcrStartMenuFolder { return Join-Path ([Environment]::GetFolderPath('Programs')) 'Vcloudrunner' }
+function Get-VcrStartupShortcut { return Join-Path ([Environment]::GetFolderPath('Startup')) 'Vcloudrunner.lnk' }
+
+function Install-VcrShortcuts {
+    if (-not $script:VcrIsWindows) { return }
+    $folder = Get-VcrStartMenuFolder
+    if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder | Out-Null }
+    $entries = @(
+        @('Vcloudrunner', 'start', 'Start Vcloudrunner and open the dashboard'),
+        @('Stop Vcloudrunner', 'stop', 'Stop Vcloudrunner and all applications'),
+        @('Restart Vcloudrunner', 'restart', 'Restart Vcloudrunner'),
+        @('Vcloudrunner - More actions', 'menu', 'Check, repair, update and other actions')
+    )
+    foreach ($entry in $entries) { New-VcrShortcut (Join-Path $folder "$($entry[0]).lnk") $entry[1] $entry[2] $false }
+    New-VcrShortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Vcloudrunner.lnk') 'start' 'Start Vcloudrunner and open the dashboard' $false
+    Write-VcrOk 'Shortcuts are on the desktop and in the Start menu'
+}
+
+function Set-VcrAutostart([bool]$Enabled) {
+    if (-not $script:VcrIsWindows) { Write-VcrNote 'Automatic start is only available on Windows.'; return }
+    $path = Get-VcrStartupShortcut
+    if (-not $Enabled) {
+        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        Write-VcrOk 'Vcloudrunner no longer starts by itself.'
+        return
+    }
+    New-VcrShortcut $path 'start -NoBrowser' 'Start Vcloudrunner after signing in' $true
+    Write-VcrOk 'Vcloudrunner starts after you sign in to Windows.'
+    Write-Host ''
+    Write-Host '  Good to know:'
+    Write-Host '  - Docker Desktop belongs to your Windows account, so nothing runs before you sign in.'
+    Write-Host '    After a restart or a Windows update, sign in once to bring your applications back.'
+    Write-Host '  - While the laptop sleeps, applications cannot be reached. To keep it awake with the lid'
+    Write-Host '    closed, see Settings > System > Power. Vcloudrunner does not change this for you.'
+}
+
+function Test-VcrAutostart { return $script:VcrIsWindows -and (Test-Path -LiteralPath (Get-VcrStartupShortcut)) }
+
+function Uninstall-Vcr {
+    Write-VcrTitle 'Removing Vcloudrunner'
+    Write-Host '  This removes the services, shortcuts and hosted applications from Docker.'
+    Write-Host '  Your original project folders are never touched.'
+    if (-not (Confirm-Vcr '  Continue?')) { return }
+
+    Start-VcrDockerDesktop
+    Stop-VcrAgent
+    if ($script:VcrIsWindows) {
+        Remove-Item -LiteralPath (Get-VcrStartMenuFolder) -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Get-VcrStartupShortcut) -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Vcloudrunner.lnk') -Force -ErrorAction SilentlyContinue
+    }
+
+    # Asked before anything is removed, and only an exact answer deletes data.
+    $deleteData = $false
+    if (-not $script:VcrNonInteractive) {
+        Write-Host ''
+        Write-Host '  Databases, uploaded files and settings are kept unless you type DELETE.'
+        $deleteData = (Read-Host '  Type DELETE to erase them for good, or press Enter to keep them') -ceq 'DELETE'
+    }
+
+    $filter = @('--filter', 'label=vcloudrunner.managed=true')
+    $containers = @((Invoke-VcrTool 'docker' (@('ps', '--all', '--quiet') + $filter)).Output -split "`r?`n" | Where-Object { $_ })
+    if ($containers.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('rm', '--force') + $containers) 180) }
+    $down = @('down', '--remove-orphans')
+    if ($deleteData) { $down += '--volumes' }
+    [void](Invoke-VcrCompose $down 180)
+    $networks = @((Invoke-VcrTool 'docker' (@('network', 'ls', '--quiet') + $filter)).Output -split "`r?`n" | Where-Object { $_ })
+    if ($networks.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('network', 'rm') + $networks) 60) }
+
+    if ($deleteData) {
+        $volumes = @((Invoke-VcrTool 'docker' (@('volume', 'ls', '--quiet') + $filter)).Output -split "`r?`n" | Where-Object { $_ })
+        if ($volumes.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('volume', 'rm') + $volumes) 60) }
+        Remove-Item -LiteralPath (Get-VcrHome) -Recurse -Force -ErrorAction SilentlyContinue
+        Write-VcrOk 'Removed, including all data. You can delete the program folder now.'
+        return
+    }
+    Write-VcrOk 'Removed. Data and settings are kept, so installing again brings everything back.'
+    Write-VcrStep "Settings: $(Get-VcrHome)"
+}

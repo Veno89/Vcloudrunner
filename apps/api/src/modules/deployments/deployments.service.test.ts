@@ -19,6 +19,12 @@ process.env.REDIS_URL = 'redis://localhost:6379';
 process.env.ENCRYPTION_KEY = '12345678901234567890123456789012';
 
 const { DeploymentsService } = await import('./deployments.service.js');
+const { openJson } = await import('@vcloudrunner/shared-types/sealed');
+const { DeploymentRollbackNotAllowedError, ProjectSourceMissingError } = await import('../../server/domain-errors.js');
+
+function openSecrets(sealed: string) {
+  return openJson<{ env: Record<string, string>; gitAccessToken?: string }>(process.env.ENCRYPTION_KEY!, sealed);
+}
 
 const project = {
   id: '00000000-0000-0000-0000-000000000001',
@@ -469,15 +475,15 @@ test('createDeployment uses the primary public service runtime defaults and queu
 
   assert.ok(enqueuePayload);
   const queuedFrontendPayload = enqueuePayload as Record<string, unknown> & {
-    env: Record<string, string>;
+    sealedSecrets: string;
+    source: { type: string };
     runtime: unknown;
   };
   assert.equal(queuedFrontendPayload.deploymentId, createdDeployment.id);
   assert.equal(queuedFrontendPayload.projectId, project.id);
   assert.equal(queuedFrontendPayload.projectSlug, project.slug);
   assert.equal(queuedFrontendPayload.correlationId, 'corr-services-1');
-  assert.equal(queuedFrontendPayload.gitRepositoryUrl, project.gitRepositoryUrl);
-  assert.equal(queuedFrontendPayload.branch, project.defaultBranch);
+  assert.deepEqual(queuedFrontendPayload.source, { type: 'git', repositoryUrl: project.gitRepositoryUrl, branch: 'main' });
   assert.equal(queuedFrontendPayload.commitSha, undefined);
   assert.equal(queuedFrontendPayload.serviceName, 'frontend');
   assert.equal(queuedFrontendPayload.serviceKind, 'web');
@@ -489,9 +495,9 @@ test('createDeployment uses the primary public service runtime defaults and queu
     cpuMillicores: 500
   });
   assert.deepEqual(queuedFrontendPayload.publicRouteHosts, [
-    'demo-project.platform.local'
+    'demo-project.localhost'
   ]);
-  assert.deepEqual(queuedFrontendPayload.env, {
+  assert.deepEqual(openSecrets(queuedFrontendPayload.sealedSecrets).env, {
     VCLOUDRUNNER_PROJECT_SLUG: 'demo-project',
     VCLOUDRUNNER_PROJECT_SERVICE_NAMES: 'worker,frontend',
     VCLOUDRUNNER_SERVICE_NAME: 'frontend',
@@ -608,15 +614,15 @@ test('createDeployment uses an explicitly requested named service and its runtim
 
   assert.ok(enqueuePayload);
   const queuedWorkerPayload = enqueuePayload as Record<string, unknown> & {
-    env: Record<string, string>;
+    sealedSecrets: string;
+    source: { type: string };
     runtime: unknown;
   };
   assert.equal(queuedWorkerPayload.deploymentId, createdDeployment.id);
   assert.equal(queuedWorkerPayload.projectId, project.id);
   assert.equal(queuedWorkerPayload.projectSlug, project.slug);
   assert.equal(queuedWorkerPayload.correlationId, 'corr-services-explicit-1');
-  assert.equal(queuedWorkerPayload.gitRepositoryUrl, project.gitRepositoryUrl);
-  assert.equal(queuedWorkerPayload.branch, project.defaultBranch);
+  assert.equal(queuedWorkerPayload.source.type, 'git');
   assert.equal(queuedWorkerPayload.commitSha, undefined);
   assert.equal(queuedWorkerPayload.serviceName, 'worker');
   assert.equal(queuedWorkerPayload.serviceKind, 'worker');
@@ -628,7 +634,7 @@ test('createDeployment uses an explicitly requested named service and its runtim
     cpuMillicores: 700
   });
   assert.deepEqual(queuedWorkerPayload.publicRouteHosts, []);
-  assert.deepEqual(queuedWorkerPayload.env, {
+  assert.deepEqual(openSecrets(queuedWorkerPayload.sealedSecrets).env, {
     DATABASE_URL: 'postgres://internal-db',
     VCLOUDRUNNER_PROJECT_SLUG: 'demo-project',
     VCLOUDRUNNER_PROJECT_SERVICE_NAMES: 'frontend,worker',
@@ -680,7 +686,7 @@ test('createDeployment injects linked managed database environment variables for
 
   assert.ok(enqueuePayload);
   assert.deepEqual(
-    (enqueuePayload as { env: Record<string, string> }).env,
+    openSecrets((enqueuePayload as { sealedSecrets: string }).sealedSecrets).env,
     {
       PRIMARY_DB_DATABASE_URL: 'postgresql://user:pass@postgres:5432/db?sslmode=disable',
       PRIMARY_DB_DATABASE_HOST: 'postgres',
@@ -768,7 +774,7 @@ test('createDeployment includes claimed custom domains for the public service ro
 
   const service = buildService({
     domainsResult: [
-      { host: 'demo-project.platform.local' },
+      { host: 'demo-project.localhost' },
       { host: 'app.example.com' },
       { host: 'www.example.com' }
     ],
@@ -784,7 +790,7 @@ test('createDeployment includes claimed custom domains for the public service ro
 
   assert.ok(enqueuePayload);
   assert.deepEqual((enqueuePayload as { publicRouteHosts: string[] }).publicRouteHosts, [
-    'demo-project.platform.local',
+    'demo-project.localhost',
     'app.example.com',
     'www.example.com'
   ]);
@@ -1020,3 +1026,76 @@ for (const disallowedStatus of ['failed', 'stopped'] as const) {
     );
   });
 }
+
+function createRollbackHarness(source: Record<string, unknown>, options: { currentId?: string; projectOverrides?: Record<string, unknown>; snapshotId?: string } = {}) {
+  const enqueued: Array<Record<string, unknown>> = [];
+  const controlled: string[] = [];
+  const service = new DeploymentsService(
+    {} as never,
+    { enqueue: async (payload: Record<string, unknown>) => { enqueued.push(payload); return { id: 'job' }; } } as never,
+    {
+      deploymentsRepository: {
+        findById: async () => source,
+        findCurrentByService: async () => (options.currentId ? { id: options.currentId, status: 'running' } : undefined),
+        findLatestReadySnapshot: async () => (options.snapshotId ? { id: options.snapshotId } : undefined),
+        createIfNoActiveDeployment: async () => createdDeployment,
+        markFailed: async () => undefined
+      } as never,
+      projectsRepository: { findById: async () => ({ ...project, sourceType: 'git', ...options.projectOverrides }) } as never,
+      projectDomainsRepository: { listDomains: async () => [] } as never,
+      environmentRepository: { listByProject: async () => [] } as never,
+      runtime: {
+        start: async (id: string) => { controlled.push(`start ${id}`); },
+        stop: async (id: string) => { controlled.push(`stop ${id}`); },
+        restart: async (id: string) => { controlled.push(`restart ${id}`); }
+      } as never
+    }
+  );
+  return { service, enqueued, controlled };
+}
+
+test('rollback starts the stored image and leaves the current version running', async () => {
+  const { service, enqueued, controlled } = createRollbackHarness(
+    { id: 'dep-old', status: 'superseded', serviceName: 'app', imageTag: 'vcloudrunner/demo-project:old', metadata: {} },
+    { currentId: 'dep-current' }
+  );
+
+  await service.rollbackToDeployment({ projectId: project.id, deploymentId: 'dep-old', correlationId: 'corr' });
+
+  assert.deepEqual(enqueued[0]?.source, { type: 'built-image', imageTag: 'vcloudrunner/demo-project:old', fromDeploymentId: 'dep-old' });
+  assert.deepEqual(controlled, []);
+});
+
+test('rollback refuses the current version and versions that are no longer stored', async () => {
+  const current = createRollbackHarness({ id: 'dep-1', status: 'running', serviceName: 'app', imageTag: 'x' }, { currentId: 'dep-1' });
+  await assert.rejects(
+    current.service.rollbackToDeployment({ projectId: project.id, deploymentId: 'dep-1', correlationId: 'corr' }),
+    DeploymentRollbackNotAllowedError
+  );
+
+  const removed = createRollbackHarness({ id: 'dep-2', status: 'superseded', serviceName: 'app', imageTag: null });
+  await assert.rejects(
+    removed.service.rollbackToDeployment({ projectId: project.id, deploymentId: 'dep-2', correlationId: 'corr' }),
+    /no longer stored/
+  );
+});
+
+test('folder projects deploy their latest copy, and explain when there is none', async () => {
+  const withCopy = createRollbackHarness({}, { projectOverrides: { sourceType: 'folder', gitRepositoryUrl: null }, snapshotId: 'snap-1' });
+  await withCopy.service.createDeployment({ projectId: project.id, correlationId: 'corr' });
+  assert.deepEqual(withCopy.enqueued[0]?.source, { type: 'folder', snapshotId: 'snap-1' });
+
+  const withoutCopy = createRollbackHarness({}, { projectOverrides: { sourceType: 'folder', gitRepositoryUrl: null } });
+  await assert.rejects(
+    withoutCopy.service.createDeployment({ projectId: project.id, correlationId: 'corr' }),
+    ProjectSourceMissingError
+  );
+});
+
+test('starting a project skips services that already run', async () => {
+  const { service, controlled } = createRollbackHarness({}, { currentId: 'dep-1' });
+
+  assert.deepEqual(await service.controlServices({ projectId: project.id, action: 'start' }), { services: [] });
+  assert.deepEqual(await service.controlServices({ projectId: project.id, action: 'stop' }), { services: ['app'] });
+  assert.deepEqual(controlled, ['stop dep-1']);
+});

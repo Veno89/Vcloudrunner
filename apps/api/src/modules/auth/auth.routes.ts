@@ -26,7 +26,7 @@ const changePasswordSchema = z.object({
 });
 
 export const createAuthRoutes = (
-  authService: Pick<AuthService, 'getViewer' | 'upsertViewerProfile' | 'register' | 'login' | 'changePassword'>
+  authService: Pick<AuthService, 'getViewer' | 'upsertViewerProfile' | 'register' | 'login' | 'changePassword' | 'isRegistrationOpen'>
 ): FastifyPluginAsync => async (app) => {
   app.get('/auth/me', async (request) => {
     return {
@@ -43,13 +43,20 @@ export const createAuthRoutes = (
     };
   });
 
-  app.post('/auth/register', async (request, reply) => {
+  app.get('/auth/setup', async () => {
+    return { data: { registrationOpen: await authService.isRegistrationOpen() } };
+  });
+
+  // Password checks are deliberately slow, and guessing is limited per address.
+  const credentialLimit = { config: { rateLimit: { max: 10, timeWindow: 60_000 } } };
+
+  app.post('/auth/register', credentialLimit, async (request, reply) => {
     const input = registerSchema.parse(request.body);
     const result = await authService.register(input);
     return reply.code(201).send({ data: result });
   });
 
-  app.post('/auth/login', async (request) => {
+  app.post('/auth/login', credentialLimit, async (request) => {
     const input = loginSchema.parse(request.body);
     const result = await authService.login(input);
     return { data: result };

@@ -1,4 +1,8 @@
-export type DeploymentStatus = 'queued' | 'building' | 'running' | 'failed' | 'stopped';
+// Node ESM resolution needs the extension; bundlers accept it as well.
+export * from './hosting.js';
+import type { DeploymentSource, ServiceBuildConfig, ServiceVolume } from './hosting.js';
+
+export type DeploymentStatus = 'queued' | 'building' | 'running' | 'failed' | 'stopped' | 'superseded';
 
 export type ProjectServiceKind = 'web' | 'worker';
 
@@ -28,6 +32,8 @@ export interface ProjectServiceDefinition {
   sourceRoot: string;
   exposure: ProjectServiceExposure;
   runtime?: ProjectServiceRuntimeOverrides;
+  build?: ServiceBuildConfig;
+  volumes?: ServiceVolume[];
 }
 
 export interface ProjectServiceTarget {
@@ -163,7 +169,7 @@ export interface ProjectDto {
   userId: string;
   name: string;
   slug: string;
-  gitRepositoryUrl: string;
+  gitRepositoryUrl: string | null;
   defaultBranch: string;
   services: ProjectServiceDefinition[];
   createdAt: string;
@@ -171,15 +177,8 @@ export interface ProjectDto {
 }
 
 export const QUEUE_NAMES = {
-  deployment: 'deployment-jobs',
-  deploymentStop: 'deployment-stop-jobs'
+  deployment: 'deployment-jobs'
 } as const;
-
-export interface DeploymentStopJobPayload {
-  deploymentId: string;
-  containerId: string;
-  routeHosts: string[];
-}
 
 export interface DeploymentRuntimeConfig {
   containerPort: number;
@@ -194,16 +193,23 @@ export interface DeploymentJobPayload {
   projectId: string;
   projectSlug: string;
   correlationId?: string;
-  gitRepositoryUrl: string;
-  branch: string;
-  commitSha?: string;
+  source: DeploymentSource;
   serviceName?: string;
   serviceKind?: ProjectServiceKind;
   serviceSourceRoot?: string;
   serviceExposure?: ProjectServiceExposure;
   publicRouteHosts?: string[];
-  env: Record<string, string>;
+  build?: ServiceBuildConfig;
+  volumes?: ServiceVolume[];
+  /** Ignore the layer cache for this build. */
+  noCache?: boolean;
+  /** Encrypted DeploymentJobSecrets. Decrypted values never enter the queue. */
+  sealedSecrets: string;
   runtime: DeploymentRuntimeConfig;
+}
+
+export interface DeploymentJobSecrets {
+  env: Record<string, string>;
   gitAccessToken?: string;
 }
 

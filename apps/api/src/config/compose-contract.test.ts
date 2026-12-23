@@ -4,10 +4,66 @@ import { dirname, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const currentDir = dirname(fileURLToPath(import.meta.url));
-const composeFile = readFileSync(resolve(currentDir, '../../../../docker-compose.yml'), 'utf8');
+import { parse } from 'yaml';
 
-test('compose api service pins dev auth off for the production-like stack', () => {
-  assert.match(composeFile, /api:\s*(?:.|\r?\n)*?ENABLE_DEV_AUTH:\s+false/);
-  assert.doesNotMatch(composeFile, /ENABLE_DEV_AUTH:\s+\$\{ENABLE_DEV_AUTH:-false\}/);
+interface ComposeService {
+  restart?: string;
+  ports?: string[];
+  volumes?: string[];
+  networks?: string[] | Record<string, unknown>;
+  environment?: Record<string, unknown>;
+  healthcheck?: unknown;
+  privileged?: boolean;
+  network_mode?: string;
+  profiles?: string[];
+}
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+const compose = parse(readFileSync(resolve(root, 'docker-compose.yml'), 'utf8'), { merge: true }) as {
+  name: string;
+  services: Record<string, ComposeService>;
+};
+const services = Object.entries(compose.services);
+
+test('the project name is fixed, so data is found again after the folder is renamed', () => {
+  assert.equal(compose.name, 'vcloudrunner');
+});
+
+test('only the proxy publishes ports, and only on this computer by default', () => {
+  for (const [name, service] of services) {
+    for (const port of service.ports ?? []) {
+      assert.equal(name, 'caddy', `${name} must not publish ports`);
+      assert.match(port, /^(127\.0\.0\.1:|\$\{VCR_NETWORK_BIND:-127\.0\.0\.1\}:)/);
+    }
+  }
+});
+
+test('only the worker can reach Docker, and nothing runs privileged', () => {
+  for (const [name, service] of services) {
+    const hasSocket = (service.volumes ?? []).some((volume) => volume.includes('docker.sock'));
+    assert.equal(hasSocket, name === 'worker', name);
+    assert.notEqual(service.privileged, true);
+    assert.equal(service.network_mode, undefined);
+  }
+});
+
+test('every service comes back after a restart and reports its health', () => {
+  for (const [name, service] of services) {
+    assert.equal(service.restart, 'unless-stopped', name);
+    if (!service.profiles) {
+      assert.ok(service.healthcheck, `${name} needs a health check`);
+    }
+  }
+});
+
+test('hosted applications use another database server than the platform', () => {
+  const environment = compose.services.api?.environment ?? {};
+  assert.match(String(environment.DATABASE_URL), /@postgres:5432/);
+  assert.match(String(environment.MANAGED_POSTGRES_ADMIN_URL), /@apps-postgres:5432/);
+});
+
+test('development sign-in is never enabled in the stack', () => {
+  for (const [, service] of services) {
+    assert.equal(service.environment?.ENABLE_DEV_AUTH, undefined);
+  }
 });

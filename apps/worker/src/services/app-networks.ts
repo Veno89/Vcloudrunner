@@ -1,0 +1,103 @@
+import { DOCKER_LABELS } from '@vcloudrunner/shared-types';
+
+import { env } from '../config/env.js';
+import { logger } from '../logger/logger.js';
+import type { ContainerRuntimeManager } from './runtime/container-runtime-manager.js';
+
+const SUBNET_PREFIX = '10.213';
+const SUBNET_ATTEMPTS = 8;
+
+/** Name under which hosted applications reach the application database server. */
+export const APP_DATABASE_HOST = 'vcloudrunner-database';
+
+/**
+ * Docker sends a container's traffic, and its published ports, through the network whose name
+ * comes first in the alphabet. These names must sort after `vcloudrunner-platform`: otherwise
+ * attaching the proxy to a new project interrupts every address for a few seconds.
+ */
+export function projectNetworkName(projectId: string) {
+  return `vcloudrunner-project-${projectId.slice(0, 13)}`;
+}
+
+/**
+ * Gives every project its own network, so hosted applications can reach neither each other nor the
+ * platform. Only the proxy and the application database server are attached to it.
+ */
+export class AppNetworks {
+  constructor(private readonly runtime: ContainerRuntimeManager) {}
+
+  private platformContainer(service: string) {
+    return this.runtime.findContainerByLabels({
+      'com.docker.compose.project': env.PLATFORM_COMPOSE_PROJECT,
+      'com.docker.compose.service': service
+    });
+  }
+
+  async findProxyContainer(): Promise<string | null> {
+    return this.platformContainer('caddy');
+  }
+
+  async ensure(projectId: string): Promise<string> {
+    const name = projectNetworkName(projectId);
+    let networks = await this.runtime.listNetworks();
+    let network = networks.find((item) => item.name === name);
+
+    if (!network) {
+      await this.create(name, projectId, new Set(networks.flatMap((item) => item.subnets)));
+      networks = await this.runtime.listNetworks();
+      network = networks.find((item) => item.name === name);
+    }
+
+    for (const [service, aliases] of [['caddy', []], ['apps-postgres', [APP_DATABASE_HOST]]] as const) {
+      const containerId = await this.platformContainer(service);
+      if (containerId && !network?.containerIds.includes(containerId)) {
+        await this.runtime.connectToNetwork(name, containerId, [...aliases]);
+      }
+    }
+
+    return name;
+  }
+
+  async remove(projectId: string): Promise<void> {
+    const name = projectNetworkName(projectId);
+    const network = (await this.runtime.listNetworks()).find((item) => item.name === name);
+    if (!network) {
+      return;
+    }
+
+    for (const containerId of network.containerIds) {
+      await this.runtime.disconnectFromNetwork(name, containerId);
+    }
+    await this.runtime.removeNetwork(name);
+  }
+
+  private async create(name: string, projectId: string, usedSubnets: Set<string>) {
+    const labels = { [DOCKER_LABELS.projectId]: projectId };
+    let attempts = 0;
+
+    // Docker's default pools allow roughly 30 networks. Small explicit ones avoid that limit.
+    for (let index = 0; index < 256 && attempts < SUBNET_ATTEMPTS; index += 1) {
+      const subnet = `${SUBNET_PREFIX}.${index}.0/24`;
+      if (usedSubnets.has(subnet)) {
+        continue;
+      }
+
+      attempts += 1;
+      try {
+        await this.runtime.createNetwork({ name, subnet, labels });
+        return;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/already exists/i.test(message)) {
+          return;
+        }
+        if (!/overlap/i.test(message)) {
+          throw error;
+        }
+      }
+    }
+
+    logger.warn('no free application subnet found; using a Docker default network range', { name });
+    await this.runtime.createNetwork({ name, labels });
+  }
+}

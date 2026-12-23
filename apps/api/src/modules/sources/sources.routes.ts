@@ -1,0 +1,178 @@
+import type { FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
+
+import type { HostMetrics } from '@vcloudrunner/shared-types';
+
+import { UnauthorizedError } from '../../server/domain-errors.js';
+import type { WorkerRuntime } from '../../services/worker-runtime.client.js';
+import { ensureProjectAccess, requireActor, requireScope } from '../auth/auth-utils.js';
+import { projectServicesSchema } from '../projects/project-services.schema.js';
+import type { ProjectsService } from '../projects/projects.service.js';
+import type { FolderImportsService } from './folder-imports.service.js';
+import type { HostAgentService } from './host-agent.service.js';
+import type { ProjectLaunchService } from './project-launch.service.js';
+
+const idParamsSchema = z.object({ id: z.string().uuid() });
+const projectParamsSchema = z.object({ projectId: z.string().uuid() });
+
+const startImportSchema = z.object({
+  projectId: z.string().uuid().optional(),
+  chooseFolder: z.boolean().optional(),
+  noCache: z.boolean().optional()
+});
+
+const settingKeySchema = z.string().min(1).max(255).regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Names may only contain letters, digits and underscores');
+
+const launchSchema = z.object({
+  name: z.string().trim().min(1).max(64),
+  source: z.discriminatedUnion('type', [
+    z.object({ type: z.literal('folder'), importId: z.string().uuid() }),
+    z.object({
+      type: z.literal('git'),
+      repositoryUrl: z.string().url().max(2048),
+      branch: z.string().trim().min(1).max(255).regex(/^[^-\s][^\s]*$/).default('main'),
+      githubInstallationId: z.number().int().positive().optional()
+    }),
+    z.object({ type: z.literal('image'), image: z.string().trim().min(1).max(512).regex(/^[a-z0-9][\w./:@-]*$/i, 'This is not a valid image name') })
+  ]),
+  services: projectServicesSchema,
+  settings: z.array(z.discriminatedUnion('from', [
+    z.object({ key: settingKeySchema, from: z.literal('value'), value: z.string().max(65_536) }),
+    z.object({ key: settingKeySchema, from: z.literal('generated') }),
+    z.object({ key: settingKeySchema, from: z.literal('folder') }),
+    z.object({ key: settingKeySchema, from: z.literal('app-url') })
+  ])).max(500).default([]),
+  databases: z.array(z.object({
+    name: z.string().min(1).max(48).regex(/^[a-z][a-z0-9-]*$/),
+    envKey: settingKeySchema,
+    serviceNames: z.array(z.string()).max(12)
+  })).max(5).default([])
+});
+
+const visibilitySchema = z.object({ visibility: z.enum(['local', 'network', 'public']) });
+
+export interface SourcesRoutesDependencies {
+  folderImports: FolderImportsService;
+  launchService: ProjectLaunchService;
+  agent: HostAgentService;
+  projectsService: ProjectsService;
+  runtime: Pick<WorkerRuntime, 'getOverview'>;
+}
+
+/** Routes used by the dashboard. */
+export const createSourcesRoutes = (dependencies: SourcesRoutesDependencies): FastifyPluginAsync => async (app) => {
+  const { folderImports, launchService, agent, projectsService, runtime } = dependencies;
+
+  app.post('/folder-imports', async (request, reply) => {
+    const actor = requireActor(request);
+    const payload = startImportSchema.parse(request.body ?? {});
+    requireScope(actor, 'projects:write');
+    if (payload.projectId) {
+      requireScope(actor, 'deployments:write');
+      await ensureProjectAccess(projectsService, { projectId: payload.projectId, actor });
+    }
+    return reply.code(202).send({ data: await folderImports.start({ userId: actor.userId, ...payload }) });
+  });
+
+  app.get('/folder-imports/:id', async (request) => {
+    const actor = requireActor(request);
+    requireScope(actor, 'projects:read');
+    return { data: await folderImports.get(actor.userId, idParamsSchema.parse(request.params).id) };
+  });
+
+  app.delete('/folder-imports/:id', async (request, reply) => {
+    const actor = requireActor(request);
+    requireScope(actor, 'projects:write');
+    await folderImports.cancel(actor.userId, idParamsSchema.parse(request.params).id);
+    return reply.code(204).send();
+  });
+
+  app.post('/launch', async (request, reply) => {
+    const actor = requireActor(request);
+    requireScope(actor, 'projects:write');
+    requireScope(actor, 'deployments:write');
+    const payload = launchSchema.parse(request.body);
+    return reply.code(201).send({
+      data: await launchService.launch({ ...payload, userId: actor.userId, correlationId: request.id })
+    });
+  });
+
+  app.put('/projects/:projectId/visibility', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = projectParamsSchema.parse(request.params);
+    requireScope(actor, 'projects:write');
+    await ensureProjectAccess(projectsService, { projectId, actor });
+    return { data: await launchService.setVisibility(projectId, visibilitySchema.parse(request.body).visibility) };
+  });
+
+  app.get('/system', async (request) => {
+    const actor = requireActor(request);
+    requireScope(actor, 'projects:read');
+    // The overview has to work while a part of the platform is down.
+    const overview = await runtime.getOverview().catch(() => null);
+    return { data: { host: agent.getHostMetrics(), folderHelperConnected: agent.isConnected(), runtime: overview } };
+  });
+};
+
+const hostSchema = z.object({
+  computerName: z.string().max(255),
+  operatingSystem: z.string().max(255),
+  cpuPercent: z.number().min(0).max(100).nullable(),
+  memoryTotalBytes: z.number().nonnegative(),
+  memoryFreeBytes: z.number().nonnegative(),
+  diskTotalBytes: z.number().nonnegative(),
+  diskFreeBytes: z.number().nonnegative(),
+  lanAddresses: z.array(z.string().ip()).max(16)
+});
+
+const folderSchema = z.object({
+  folderId: z.string().regex(/^[0-9a-f]{32}$/),
+  name: z.string().min(1).max(255),
+  path: z.string().min(1).max(4096)
+});
+
+const resultSchema = z.object({
+  status: z.enum(['done', 'cancelled', 'failed']),
+  code: z.string().max(64).optional(),
+  message: z.string().max(2000).optional(),
+  unreadable: z.number().int().nonnegative().optional()
+});
+
+/** Routes used by the folder helper on this computer, protected by its own token. */
+export const createHostAgentRoutes = (
+  dependencies: Pick<SourcesRoutesDependencies, 'agent' | 'folderImports'>
+): FastifyPluginAsync => async (app) => {
+  const { agent, folderImports } = dependencies;
+
+  app.addContentTypeParser('application/gzip', (_request, payload, done) => done(null, payload));
+  app.addHook('onRequest', async (request) => {
+    if (!agent.authenticate(request.headers.authorization)) {
+      throw new UnauthorizedError();
+    }
+    agent.touch();
+  });
+
+  app.post('/poll', async (request, reply) => {
+    const host = z.object({ host: hostSchema.optional() }).safeParse(request.body);
+    const abandoned = new AbortController();
+    request.raw.socket.once('close', () => abandoned.abort());
+    const task = await agent.poll(host.success ? (host.data.host as HostMetrics | undefined) ?? null : null, abandoned.signal);
+    // Lines instead of JSON: Windows PowerShell 5.1 comes without a small JSON reader.
+    return reply.type('text/plain').send(task ? `id=${task.id}\nfolderId=${task.folderId ?? ''}\n` : '');
+  });
+
+  app.post('/tasks/:id/folder', async (request) => {
+    await folderImports.folderChosen(idParamsSchema.parse(request.params).id, folderSchema.parse(request.body));
+    return { data: { ok: true } };
+  });
+
+  app.put('/tasks/:id/content', { config: { rateLimit: false } }, async (request) => {
+    await folderImports.receive(idParamsSchema.parse(request.params).id, request.body as NodeJS.ReadableStream as never);
+    return { data: { ok: true } };
+  });
+
+  app.post('/tasks/:id/result', async (request) => {
+    await folderImports.finish(idParamsSchema.parse(request.params).id, resultSchema.parse(request.body));
+    return { data: { ok: true } };
+  });
+};
