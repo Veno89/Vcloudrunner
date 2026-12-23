@@ -21,7 +21,7 @@ in a dashboard, without commands.
 | Websites (HTML, Vite, React, Vue, Svelte, Astro, Phaser games) | Built and served |
 | Next.js, Express, Fastify, NestJS and other Node.js servers | npm, pnpm, yarn and bun, with the versions the project asks for |
 | WebSocket servers | Connections stay open while other projects are deployed |
-| Python (Flask, Django, FastAPI) | Basic detection, less tested than Node.js |
+| Python | Flask is tested. Django and FastAPI are recognised, but not tested yet |
 | Anything with a Dockerfile, or a finished Docker image | Yes |
 | PostgreSQL and Redis | Created with one click, separate for each project |
 | Several services in one project, background workers | Yes |

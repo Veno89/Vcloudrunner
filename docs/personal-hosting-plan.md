@@ -143,5 +143,5 @@ warnings, and no way to use a project that is not on GitHub.
 - Everything in [Windows verification](windows-verification.md).
 - zod 4 (the installed version 3 has a known problem with very large requests, which the API limits to 1 MB).
 - The server part of Everlasting Oblivion needs UDP, which neither the proxy nor a tunnel carries.
-- Python projects are detected, but were not tested end to end.
+- Django and FastAPI projects are detected, but were not tested end to end. Flask was.
 

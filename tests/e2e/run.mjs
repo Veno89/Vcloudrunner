@@ -135,6 +135,11 @@ const tests = {
     assert.equal(JSON.parse((await platform.open(app.slug)).text).visits, 1, 'data survives an update');
   },
 
+  async python() {
+    const app = await deploy('python-app', { settings: [{ key: 'GREETING', from: 'value', value: 'hej' }] });
+    assert.deepEqual(JSON.parse((await platform.open(app.slug)).text), { python: true, greeting: 'hej' });
+  },
+
   async redis() {
     const app = await deploy('redis-app');
     await platform.open(app.slug, '/add');
