@@ -9,7 +9,9 @@ import { PageLayout } from '@/components/page-layout';
 import { ProjectList } from '@/components/project-list';
 import { Button } from '@/components/ui/button';
 import { describeStatus, getProjectStatus, hasFailedUpdate, needsAttention } from '@/lib/app-state';
+import type { BackupSummary } from '@/lib/backups';
 import type { PlatformOverview } from '@/lib/hosting';
+import { hostingApi } from '@/lib/hosting-api';
 import { loadOverview } from '@/lib/page-data';
 
 export const dynamic = 'force-dynamic';
@@ -25,7 +27,7 @@ function summarize(overview: PlatformOverview): string {
 }
 
 export default async function OverviewPage() {
-  const { overview, error } = await loadOverview('/');
+  const [{ overview, error }, backups] = await Promise.all([loadOverview('/'), hostingApi<BackupSummary>('GET', '/backups/summary').catch(() => null)]);
   if (!overview) {
     return (
       <PageLayout>
@@ -55,6 +57,12 @@ export default async function OverviewPage() {
       ) : null}
       {freeDisk !== null && freeDisk < 10 * 1024 ** 3 ? (
         <Notice level="warning" title="Little disk space is left" actions={<Button asChild size="sm" variant="outline"><Link href="/settings/storage">Show what uses it</Link></Button>}>Deployments may fail. Free up space on this computer, or delete projects you no longer need.</Notice>
+      ) : null}
+
+      {backups?.problem ? (
+        <Notice level="error" title="Your data is not backed up" actions={<Button asChild size="sm" variant="outline"><Link href="/backups">Open backups</Link></Button>}>{backups.problem}</Notice>
+      ) : backups && !backups.lastSuccessAt && overview.projects.length > 0 ? (
+        <Notice title="There is no backup yet" actions={<Button asChild size="sm" variant="outline"><Link href="/backups">Set up backups</Link></Button>}>Databases and files of your applications only exist on this computer.</Notice>
       ) : null}
 
       {overview.projects.length === 0 ? <FirstProject /> : (

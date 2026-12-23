@@ -472,6 +472,24 @@ export class PlatformOwnerRequiredError extends DomainError {
   }
 }
 
+export class BackupNotFoundError extends DomainError {
+  constructor() {
+    super('BACKUP_NOT_FOUND', 'This backup does not exist any more.', 404);
+  }
+}
+
+export class BackupNotUsableError extends DomainError {
+  constructor(message = 'This backup cannot be used for that.') {
+    super('BACKUP_NOT_USABLE', message, 409);
+  }
+}
+
+export class BackupRunningError extends DomainError {
+  constructor() {
+    super('BACKUP_RUNNING', 'A backup is being made at the moment. Wait until it has finished.', 409);
+  }
+}
+
 export class NotEnoughDiskSpaceError extends DomainError {
   constructor(freeBytes: number) {
     super('NOT_ENOUGH_DISK_SPACE', `Only ${Math.round(freeBytes / 1024 ** 2)} MB are free on this computer. A deployment needs at least 2 GB. Free up space and try again.`, 409);

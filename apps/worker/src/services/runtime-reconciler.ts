@@ -31,7 +31,9 @@ export class RuntimeReconciler {
     private readonly runtime: ContainerRuntimeManager,
     private readonly networks: AppNetworks,
     private readonly ingress: IngressManager,
-    private readonly logger: ReconcilerLogger
+    private readonly logger: ReconcilerLogger,
+    /** Containers that a backup holds still at this moment. */
+    private readonly heldByBackup: ReadonlySet<string> = new Set()
   ) {}
 
   async reconcile(): Promise<{ started: number; stopped: number; removed: number; lost: number }> {
@@ -92,6 +94,15 @@ export class RuntimeReconciler {
             'CONTAINER_MISSING'
           );
           result.lost += 1;
+        }
+        return;
+      }
+
+      if (container.state === 'paused') {
+        // Left behind by a backup that was interrupted, for example by a power cut.
+        if (!this.heldByBackup.has(container.id)) {
+          this.logger.warn('continuing an application that was left paused', { deploymentId: row.deployment_id });
+          await this.runtime.unpauseContainer(container.id);
         }
         return;
       }

@@ -186,7 +186,7 @@ export class ProjectLaunchService {
     return { localHttps: enabled, address: nextUrl, changedSettings };
   }
 
-  private async findFreeSlug(base: string): Promise<string> {
+  async findFreeSlug(base: string): Promise<string> {
     const rows = await this.db.select({ slug: projects.slug }).from(projects)
       .where(or(eq(projects.slug, base), and(like(projects.slug, `${base}-%`))));
     const taken = new Set(rows.map((row) => row.slug));

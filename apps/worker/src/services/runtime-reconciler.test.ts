@@ -8,6 +8,7 @@ interface Setup {
   containers?: Array<{ id: string; state: string; service?: string }>;
   busy?: string[];
   active?: string[];
+  held?: string[];
 }
 
 async function reconcile(setup: Setup) {
@@ -27,12 +28,14 @@ async function reconcile(setup: Setup) {
         id: `c-${item.id}`, name: item.id, state: item.state, projectId: 'p1', serviceName: item.service ?? 'app', deploymentId: item.id
       })),
       startExistingContainer: async (id: string) => { calls.push(`start ${id}`); },
+      unpauseContainer: async (id: string) => { calls.push(`unpause ${id}`); },
       stopContainer: async (id: string) => { calls.push(`stop ${id}`); },
       removeContainer: async (id: string) => { calls.push(`remove ${id}`); }
     } as never,
     { ensure: async (id: string) => { calls.push(`network ${id}`); return 'n'; } } as never,
     { syncRoutes: async () => { calls.push('routes'); } },
-    { info() {}, warn() {} }
+    { info() {}, warn() {} },
+    new Set(setup.held)
   );
 
   await reconciler.reconcile();
@@ -67,4 +70,14 @@ test('does not interfere with a service that is being deployed', async () => {
 
 test('reports an application whose container was deleted by hand', async () => {
   assert.deepEqual(await reconcile({ rows: [{ id: 'a', status: 'running' }] }), ['failed a', 'network p1', 'routes']);
+});
+
+test('continues an application that an interrupted backup left paused', async () => {
+  const calls = await reconcile({ rows: [{ id: 'a', status: 'running' }], containers: [{ id: 'a', state: 'paused' }] });
+  assert.deepEqual(calls, ['unpause c-a', 'network p1', 'routes']);
+});
+
+test('leaves an application paused while a backup copies its files', async () => {
+  const calls = await reconcile({ rows: [{ id: 'a', status: 'running' }], containers: [{ id: 'a', state: 'paused' }], held: ['c-a'] });
+  assert.deepEqual(calls, ['network p1', 'routes']);
 });

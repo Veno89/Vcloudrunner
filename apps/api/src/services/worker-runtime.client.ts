@@ -1,5 +1,5 @@
-import type { RuntimeOverview, StorageUsage } from '@vcloudrunner/shared-types';
-import { deriveInternalToken } from '@vcloudrunner/shared-types/sealed';
+import type { BackupTaskInput, BackupTaskState, RuntimeOverview, StorageUsage } from '@vcloudrunner/shared-types';
+import { deriveInternalToken, sealJson } from '@vcloudrunner/shared-types/sealed';
 
 import { env } from '../config/env.js';
 import { RuntimeActionRejectedError, RuntimeUnavailableError } from '../server/domain-errors.js';
@@ -22,6 +22,8 @@ export interface WorkerRuntime {
   restart(deploymentId: string): Promise<void>;
   readLogs(deploymentId: string, options: { tail: number; since?: number }): Promise<RuntimeLogLine[]>;
   syncRoutes(): Promise<void>;
+  startBackupTask(input: BackupTaskInput): Promise<string>;
+  getBackupTask(taskId: string): Promise<BackupTaskState>;
   getStorageUsage(): Promise<StorageUsage>;
   cleanUpStorage(): Promise<{ versions: number; networks: number; copies: number }>;
   removeLeftoverFiles(volumeName: string): Promise<void>;
@@ -35,12 +37,13 @@ export class WorkerRuntimeClient implements WorkerRuntime {
     private readonly fetchFn: typeof fetch = fetch
   ) {}
 
-  private async request<T>(method: string, path: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<T> {
+  private async request<T>(method: string, path: string, timeoutMs = DEFAULT_TIMEOUT_MS, text?: string): Promise<T> {
     let response: Response;
     try {
       response = await this.fetchFn(`${this.baseUrl}${path}`, {
         method,
         headers: { 'x-internal-token': deriveInternalToken(env.ENCRYPTION_KEY, 'worker-internal-api') },
+        ...(text === undefined ? {} : { body: text }),
         signal: AbortSignal.timeout(timeoutMs)
       });
     } catch {
@@ -79,6 +82,16 @@ export class WorkerRuntimeClient implements WorkerRuntime {
     const query = new URLSearchParams({ tail: String(options.tail), ...(options.since ? { since: String(options.since) } : {}) });
     const { lines } = await this.request<{ lines: RuntimeLogLine[] }>('GET', `/runtime/deployments/${deploymentId}/logs?${query}`);
     return lines;
+  }
+
+  async startBackupTask(input: BackupTaskInput) {
+    // Sealed, because it contains the settings of every project.
+    const { taskId } = await this.request<{ taskId: string }>('POST', '/runtime/backup-tasks', DEFAULT_TIMEOUT_MS, sealJson(env.ENCRYPTION_KEY, input));
+    return taskId;
+  }
+
+  getBackupTask(taskId: string) {
+    return this.request<BackupTaskState>('GET', `/runtime/backup-tasks/${taskId}`);
   }
 
   getStorageUsage() {

@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 
 const ALGORITHM = 'aes-256-gcm';
 
@@ -50,4 +50,14 @@ export function tokensMatch(expected: string, actual: string | undefined): boole
   const left = createHash('sha256').update(expected).digest();
   const right = createHash('sha256').update(actual).digest();
   return timingSafeEqual(left, right);
+}
+
+/** Turns a recovery password into a key. Slow on purpose, so guessing takes very long. */
+export function deriveRecoveryKey(password: string, salt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    scrypt(password.normalize('NFKC'), Buffer.from(salt, 'hex'), 32, { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (error, key) => {
+      if (error) reject(error);
+      else resolve(key.toString('hex'));
+    });
+  });
 }

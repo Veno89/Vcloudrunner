@@ -1,6 +1,7 @@
 import {
   DOCKER_LABELS,
   buildProjectServiceInternalHostname,
+  volumeNameFor,
   type DeploymentJobPayload,
   type DeploymentJobSecrets
 } from '@vcloudrunner/shared-types';
@@ -28,10 +29,6 @@ const MAX_SLUG_LENGTH = 32;
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
-}
-
-export function volumeNameFor(projectId: string, serviceName: string, volume: string) {
-  return `vcloudrunner-data-${projectId.slice(0, 13)}-${serviceName}-${volume}`;
 }
 
 export class DeploymentRunner implements RuntimeExecutor {

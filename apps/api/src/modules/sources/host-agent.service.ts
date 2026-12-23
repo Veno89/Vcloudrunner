@@ -11,6 +11,17 @@ export interface HostAgentTask {
   id: string;
   /** Set to copy a folder that was chosen before. Empty to let the person choose one. */
   folderId: string | null;
+  /** Empty for copying a project folder. */
+  kind?: 'choose-backup-folder' | 'save-backup' | 'open-backup';
+  /** Further details for the helper, one line each. */
+  fields?: Record<string, string>;
+}
+
+/** Lines instead of JSON: Windows PowerShell 5.1 comes without a small JSON reader. */
+export function describeTask(task: HostAgentTask): string {
+  return Object.entries({ id: task.id, folderId: task.folderId ?? '', ...(task.kind ? { kind: task.kind } : {}), ...task.fields })
+    .map(([key, value]) => `${key}=${value.replace(/[\r\n]/g, ' ')}\n`)
+    .join('');
 }
 
 /**

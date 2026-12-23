@@ -22,6 +22,7 @@ const settings = Object.fromEntries(readFileSync(settingsFile, 'utf8').split(/\r
 const platform = new Platform({ dashboardPort: Number(settings.VCR_DASHBOARD_PORT), appsPort: Number(settings.VCR_APPS_PORT), helperToken: settings.HOST_AGENT_TOKEN });
 const project = (name) => join(here, 'projects', name);
 const created = [];
+const TEST_FOLDER = 'E:\\e2e backups';
 
 async function deploy(folder, options = {}) {
   const source = await platform.importFolder(project(folder), {}, options.entries);
@@ -218,6 +219,70 @@ const tests = {
     await eventually(async () => assert.equal((await platform.api('GET', `/overview?projectId=${app.id}`)).projects.length, 1), 60);
   },
 
+  async backups() {
+    const { folderPath } = (await platform.api('GET', '/backups')).settings;
+    assert.ok(folderPath === null || folderPath === TEST_FOLDER, 'this installation has a real backup folder, which the test would replace. Use a test installation.');
+    await platform.api('DELETE', '/backups/folder');
+    const [shop, notes] = [await deploy('postgres-app', { name: 'backup shop', settings: [{ key: 'PUBLIC_URL', from: 'app-url' }] }), await deploy('storage-app', { name: 'backup notes' })];
+    await platform.open(shop.slug, '/add');
+    await platform.open(notes.slug, '/write');
+
+    const { id } = await platform.api('POST', '/backups', { projectIds: [shop.id, notes.id] });
+    const backup = await platform.waitForBackup(id);
+    try {
+      assert.equal(backup.status, 'ready', backup.errorMessage);
+      assert.deepEqual([backup.checked.databases.map((database) => database.tables), backup.checked.files], [[1], 1]);
+
+      // Changes after the backup stay in the original and are missing in the copies.
+      await platform.open(shop.slug, '/add');
+      await platform.open(notes.slug, '/write');
+      const restored = [];
+      for (const [original, name] of [[shop, 'e2e backup shop copy'], [notes, 'e2e backup notes copy']]) {
+        const { restoreId, projectId } = await platform.api('POST', `/backups/${id}/restore`, { projectId: original.id, name });
+        created.push(projectId);
+        const restore = await platform.waitForRestore(restoreId);
+        assert.equal(restore.status, 'done', restore.errorMessage);
+        const [latest] = await platform.waitForDeployment(projectId);
+        assert.equal(latest.status, 'running', latest.errorMessage);
+        restored.push(projectId);
+      }
+      assert.equal(JSON.parse((await platform.open('e2e-backup-shop-copy')).text).visits, 1);
+      assert.equal(JSON.parse((await platform.open(shop.slug)).text).visits, 2);
+      assert.equal((await platform.open('e2e-backup-notes-copy')).text, 'x');
+      assert.equal((await platform.open(notes.slug)).text, 'xx');
+      const settings = await platform.api('GET', `/projects/${restored[0]}/environment-variables`);
+      assert.match(settings.find((setting) => setting.key === 'PUBLIC_URL').value, /\/\/e2e-backup-shop-copy\.localhost/);
+      // The copy owns its table, so the next migration of the project works as well.
+      await platform.open('e2e-backup-shop-copy', '/add');
+      assert.equal(JSON.parse((await platform.open('e2e-backup-shop-copy')).text).visits, 2);
+
+      // A copy in a folder of the person, and back again as if it came from elsewhere.
+      await platform.helperTask('choose-backup-folder', () => platform.api('POST', '/backups/folder'), async (task) => {
+        await platform.helper('POST', `/backup-tasks/${task.id}/folder`, JSON.stringify({ folderId: 'c'.repeat(32), path: TEST_FOLDER }));
+        await platform.helper('POST', `/backup-tasks/${task.id}/result`, '{"status":"done"}');
+      });
+      let file;
+      await platform.helperTask('save-backup', async () => undefined, async (task) => {
+        assert.equal(task.name, backup.fileName);
+        file = await platform.download(`/agent/v1/backup-tasks/${task.id}/content`);
+        assert.equal(file.length, Number(task.size));
+        await platform.helper('POST', `/backup-tasks/${task.id}/result`, '{"status":"done"}');
+      });
+      assert.equal((await platform.waitForBackup(id)).copyStatus, 'copied');
+      await platform.api('DELETE', '/backups/folder');
+
+      let importedId;
+      await platform.helperTask('open-backup', async () => { importedId = (await platform.api('POST', '/backups/import')).id; }, async (task) => {
+        await platform.helper('PUT', `/backup-tasks/${task.id}/content`, file, 'application/octet-stream');
+        await platform.helper('POST', `/backup-tasks/${task.id}/result`, '{"status":"done"}');
+      });
+      await eventually(async () => assert.equal((await platform.api('GET', '/backups')).backups.find((item) => item.id === importedId).status, 'ready'));
+      await platform.api('DELETE', `/backups/${importedId}`);
+    } finally {
+      await platform.api('DELETE', `/backups/${id}`);
+    }
+  },
+
   async refusals() {
     await assert.rejects(platform.api('POST', '/auth/register', { name: 'x', email: 'other@example.com', password: 'long enough password' }), { code: 'REGISTRATION_CLOSED' });
     assert.equal((await request(platform.dashboardPort, 'evil.example.com')).status, 421);
@@ -256,7 +321,7 @@ async function openSocket(port, host) {
 }
 
 /** These restart parts of the platform, or clean up what others may be about to use. */
-const ALONE = new Set(['interruptions', 'housekeeping']);
+const ALONE = new Set(['interruptions', 'housekeeping', 'backups']);
 const selected = process.argv.slice(2).length > 0 ? process.argv.slice(2) : Object.keys(tests);
 let failures = 0;
 

@@ -259,6 +259,50 @@ export const resourceSamples = pgTable('resource_samples', {
   resourceSamplesPk: primaryKey({ columns: [table.projectId, table.sampledAt], name: 'resource_samples_pk' })
 }));
 
+export const platformSettings = pgTable('platform_settings', {
+  key: varchar('key', { length: 64 }).primaryKey(),
+  value: jsonb('value').$type<Record<string, unknown>>().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
+});
+
+export type BackupStatus = 'receiving' | 'locked' | 'running' | 'ready' | 'failed';
+
+export const backups = pgTable('backups', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  origin: varchar('origin', { length: 16 }).$type<'local' | 'imported'>().notNull().default('local'),
+  trigger: varchar('trigger', { length: 16 }).$type<'manual' | 'scheduled'>().notNull().default('manual'),
+  status: varchar('status', { length: 16 }).$type<BackupStatus>().notNull().default('running'),
+  /** What is happening right now, in words for the dashboard. */
+  step: text('step'),
+  contents: jsonb('contents').$type<Array<Record<string, unknown>>>().notNull().default([]),
+  sealedKey: text('sealed_key'),
+  sealedAbout: text('sealed_about'),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull().default(0),
+  checked: jsonb('checked').$type<Record<string, unknown>>(),
+  checkedAt: timestamp('checked_at', { withTimezone: true }),
+  copyStatus: varchar('copy_status', { length: 16 }).$type<'pending' | 'copying' | 'copied' | 'failed'>(),
+  copyError: text('copy_error'),
+  copyAttemptedAt: timestamp('copy_attempted_at', { withTimezone: true }),
+  errorMessage: text('error_message'),
+  madeAt: timestamp('made_at', { withTimezone: true }).defaultNow().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  finishedAt: timestamp('finished_at', { withTimezone: true })
+}, (table) => ({
+  backupsCreatedAtIdx: index('backups_created_at_idx').on(table.createdAt)
+}));
+
+export const backupRestores = pgTable('backup_restores', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  backupId: uuid('backup_id').references(() => backups.id, { onDelete: 'set null' }),
+  projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
+  projectName: varchar('project_name', { length: 64 }).notNull(),
+  status: varchar('status', { length: 16 }).$type<'running' | 'done' | 'failed'>().notNull().default('running'),
+  step: text('step'),
+  errorMessage: text('error_message'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  finishedAt: timestamp('finished_at', { withTimezone: true })
+});
+
 export const deployments = pgTable('deployments', {
   id: uuid('id').defaultRandom().primaryKey(),
   projectId: uuid('project_id').notNull().references(() => projects.id),

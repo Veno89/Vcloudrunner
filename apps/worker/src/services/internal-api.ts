@@ -1,17 +1,22 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
-import { deriveInternalToken, tokensMatch } from '@vcloudrunner/shared-types/sealed';
+import type { BackupTaskInput } from '@vcloudrunner/shared-types';
+import { deriveInternalToken, openJson, tokensMatch } from '@vcloudrunner/shared-types/sealed';
 
 import { env } from '../config/env.js';
+import type { BackupTasks } from './backup/backup-tasks.js';
 import { RuntimeControlError, type RuntimeControl } from './runtime-control.js';
 import type { StorageMaintenance } from './storage-maintenance.js';
 
 const DEPLOYMENT_PATH = /^\/runtime\/deployments\/([0-9a-f-]{36})\/(start|stop|restart|logs)$/;
 const VOLUME_PATH = /^\/runtime\/leftover-files\/(vcloudrunner-data-[a-z0-9-]{1,120})$/;
+const BACKUP_TASK_PATH = /^\/runtime\/backup-tasks\/([0-9a-f-]{36})$/;
+const MAX_BODY_BYTES = 32 * 1024 * 1024;
 const PROJECT_PATH = /^\/runtime\/projects\/([0-9a-f-]{36})$/;
 
 export interface InternalApiDependencies {
   control: Pick<RuntimeControl, 'start' | 'stop' | 'restart' | 'logs' | 'getOverview'>;
+  backups: Pick<BackupTasks, 'start' | 'get'>;
   storage: Pick<StorageMaintenance, 'usage' | 'cleanUp' | 'removeLeftoverFiles'>;
   syncRoutes(): Promise<void>;
   /** Removes everything a deleted project left behind in Docker. */
@@ -23,6 +28,19 @@ function send(response: ServerResponse, status: number, body: unknown) {
   const text = JSON.stringify(body);
   response.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(text) });
   response.end(text);
+}
+
+async function readBody(request: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of request as AsyncIterable<Buffer>) {
+    bytes += chunk.length;
+    if (bytes > MAX_BODY_BYTES) {
+      throw new RuntimeControlError('TOO_LARGE', 'The request is too large.');
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 /**
@@ -52,6 +70,18 @@ export function createInternalApi(dependencies: InternalApiDependencies): Server
       return;
     }
 
+    if (route === 'POST /runtime/backup-tasks') {
+      // Sealed, because it contains the settings of every project.
+      const input = openJson<BackupTaskInput>(env.ENCRYPTION_KEY, await readBody(request));
+      send(response, 202, { taskId: dependencies.backups.start(input) });
+      return;
+    }
+    const backupTask = BACKUP_TASK_PATH.exec(url.pathname);
+    if (backupTask && request.method === 'GET') {
+      const task = dependencies.backups.get(backupTask[1]!);
+      send(response, task ? 200 : 404, task ?? { code: 'NOT_FOUND', message: 'This work was interrupted.' });
+      return;
+    }
     if (route === 'GET /runtime/storage') {
       send(response, 200, await dependencies.storage.usage());
       return;

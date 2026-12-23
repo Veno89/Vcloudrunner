@@ -55,6 +55,56 @@ export class Platform {
     return request(this.dashboardPort, 'localhost', `/agent/v1${path}`, { method, body, headers: { authorization: `Bearer ${this.helperToken}`, 'content-type': type, ...extra } });
   }
 
+  /** The raw bytes of an answer for the folder helper. */
+  download(path) {
+    return new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: this.dashboardPort, path, agent: false, headers: { host: 'localhost', authorization: `Bearer ${this.helperToken}` } }, (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('end', () => resolve(Buffer.concat(chunks)));
+        response.on('error', reject);
+      }).on('error', reject);
+    });
+  }
+
+  /** Starts something with `trigger` and answers the request of this kind to the folder helper. */
+  helperTask(kind, trigger, answer) {
+    const result = this.imports.then(async () => {
+      let waiting = this.helper('POST', '/poll', '{}');
+      await sleep(150);
+      await trigger();
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const { text } = await waiting;
+        const task = Object.fromEntries(text.split('\n').filter(Boolean).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+        if (task.kind === kind) return answer(task);
+        // Older backups of the installation may be waiting to be copied as well.
+        if (task.kind) await this.helper('POST', `/backup-tasks/${task.id}/result`, '{"status":"failed","message":"Not copied by the test"}');
+        waiting = this.helper('POST', '/poll', '{}');
+      }
+      throw new Error(`The folder helper was not asked for ${kind}`);
+    });
+    this.imports = result.catch(() => undefined);
+    return result;
+  }
+
+  async waitForBackup(id, timeoutSeconds = 60) {
+    for (let attempt = 0; attempt < timeoutSeconds * 2; attempt += 1) {
+      const backup = (await this.api('GET', '/backups')).backups.find((item) => item.id === id);
+      if (backup && !backup.step) return backup;
+      await sleep(500);
+    }
+    throw new Error('The backup did not finish');
+  }
+
+  async waitForRestore(id, timeoutSeconds = 120) {
+    for (let attempt = 0; attempt < timeoutSeconds * 2; attempt += 1) {
+      const restore = (await this.api('GET', '/backups')).restores.find((item) => item.id === id);
+      if (restore?.status !== 'running') return restore;
+      await sleep(500);
+    }
+    throw new Error('The restore did not finish');
+  }
+
   /** One at a time, because there is only one folder helper on a computer. */
   importFolder(...input) {
     const result = this.imports.then(() => this.deliverFolder(...input));

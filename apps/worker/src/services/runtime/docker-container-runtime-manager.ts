@@ -232,6 +232,10 @@ export class DockerContainerRuntimeManager implements ContainerRuntimeManager {
     }
   }
 
+  async unpauseContainer(containerId: string): Promise<void> {
+    await this.docker.getContainer(containerId).unpause();
+  }
+
   async restartContainer(containerId: string, timeoutSeconds: number): Promise<void> {
     await this.docker.getContainer(containerId).restart({ t: timeoutSeconds });
   }

@@ -76,6 +76,7 @@ export interface ContainerRuntimeManager {
   restartContainer(containerId: string, timeoutSeconds: number): Promise<void>;
   stopContainer(containerId: string, timeoutSeconds?: number): Promise<void>;
   removeContainer(containerId: string): Promise<void>;
+  unpauseContainer(containerId: string): Promise<void>;
   /** Runs a command. With `until`, the call returns as soon as the output matches. */
   exec(containerId: string, command: string[], timeoutMs: number, until?: RegExp): Promise<ContainerExecResult>;
   putFiles(containerId: string, directory: string, files: ContainerFile[]): Promise<void>;

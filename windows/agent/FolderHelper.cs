@@ -1,9 +1,11 @@
 // Vcloudrunner folder helper.
 //
 // Compiled at start by Windows PowerShell 5.1, so this file is limited to C# 5 and ASCII.
-// It only makes outgoing requests to the platform on this computer. The platform can ask for two
-// things: "let the person choose a folder" and "copy a folder that was chosen before". Folder ids
-// are created here and mapped to paths in a private file, so no caller can name a path.
+// It only makes outgoing requests to the platform on this computer. The platform can ask it to:
+//   - let the person choose a project folder, or copy one that was chosen before
+//   - let the person choose the backup folder, and store backups in it
+//   - let the person choose a backup file from another computer
+// Folder ids are created here and mapped to paths in a private file, so no caller can name a path.
 
 using System;
 using System.Collections.Generic;
@@ -73,7 +75,7 @@ namespace Vcloudrunner
 
         // ---- Talking to the platform ----
 
-        static HttpWebRequest CreateRequest(string method, string path, int timeout)
+        internal static HttpWebRequest CreateRequest(string method, string path, int timeout)
         {
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(baseUrl + "/agent/v1" + path);
             request.Method = method;
@@ -85,7 +87,7 @@ namespace Vcloudrunner
             return request;
         }
 
-        static string Send(string method, string path, string json, int timeout)
+        internal static string Send(string method, string path, string json, int timeout)
         {
             HttpWebRequest request = CreateRequest(method, path, timeout);
             byte[] body = Encoding.UTF8.GetBytes(json);
@@ -95,7 +97,7 @@ namespace Vcloudrunner
             return ReadResponse(request);
         }
 
-        static string ReadResponse(HttpWebRequest request)
+        internal static string ReadResponse(HttpWebRequest request)
         {
             try
             {
@@ -132,16 +134,24 @@ namespace Vcloudrunner
         static void Handle(Dictionary<string, string> task)
         {
             string id = task["id"];
+            string resultPath = "/tasks/" + id + "/result";
             try
             {
                 if (!Regex.IsMatch(id, "^[0-9a-f-]{36}$")) throw new HelperException("BAD_TASK", "Unknown task.");
-                string folderId;
+                string folderId, kind;
                 task.TryGetValue("folderId", out folderId);
+                if (task.TryGetValue("kind", out kind) && kind.Length > 0)
+                {
+                    resultPath = "/backup-tasks/" + id + "/result";
+                    string status = Backups.Handle(kind, id, folderId, task, home);
+                    Send("POST", resultPath, "{\"status\":\"" + status + "\"}", 60000);
+                    return;
+                }
 
                 string path;
                 if (string.IsNullOrEmpty(folderId))
                 {
-                    path = FolderDialog.Choose();
+                    path = FolderDialog.Choose("Choose the folder of your project");
                     if (path == null)
                     {
                         Send("POST", "/tasks/" + id + "/result", "{\"status\":\"cancelled\"}", 30000);
@@ -164,8 +174,8 @@ namespace Vcloudrunner
                 HelperException known = error as HelperException;
                 Log("task failed: " + error.GetType().Name + ": " + error.Message);
                 string code = known != null ? known.Code : "COPY_FAILED";
-                string message = known != null ? known.Message : "The folder could not be copied: " + error.Message;
-                try { Send("POST", "/tasks/" + id + "/result", "{\"status\":\"failed\",\"code\":" + Json(code) + ",\"message\":" + Json(message) + "}", 30000); }
+                string message = known != null ? known.Message : "This did not work: " + error.Message;
+                try { Send("POST", resultPath, "{\"status\":\"failed\",\"code\":" + Json(code) + ",\"message\":" + Json(message) + "}", 30000); }
                 catch (Exception sendError) { Log("could not report the problem: " + sendError.Message); }
             }
         }
@@ -247,6 +257,108 @@ namespace Vcloudrunner
         {
             try { File.AppendAllText(Path.Combine(home, "agent.log"), DateTime.Now.ToString("s") + " " + message + Environment.NewLine); }
             catch (IOException) { }
+        }
+    }
+
+    // Stores backups in a folder of the person, which may be on an external drive.
+    public static class Backups
+    {
+        // Only files with names of this form are ever written or deleted.
+        static readonly Regex FileName = new Regex(@"^vcloudrunner-\d{8}-\d{6}-[0-9a-f]{8}\.vcrbackup$");
+
+        public static string Handle(string kind, string id, string folderId, Dictionary<string, string> task, string home)
+        {
+            if (kind == "choose-backup-folder")
+            {
+                string path = FolderDialog.Choose("Choose a folder for backups, best on another drive");
+                if (path == null) return "cancelled";
+                CheckWritable(path);
+                FolderHelper.Send("POST", "/backup-tasks/" + id + "/folder", "{\"folderId\":" + FolderHelper.Json(ChosenFolders.Remember(home, path)) + ",\"path\":" + FolderHelper.Json(path) + "}", 30000);
+                return "done";
+            }
+            if (kind == "save-backup")
+            {
+                string path = ChosenFolders.Find(home, folderId ?? "");
+                if (path == null) throw new HelperException("FOLDER_UNKNOWN", "The backup folder was not chosen on this computer. Choose it again.");
+                Save(id, path, task);
+                return "done";
+            }
+            if (kind == "open-backup")
+            {
+                string file = FolderDialog.ChooseFile("Choose a backup of Vcloudrunner", "Backups of Vcloudrunner (*.vcrbackup)|*.vcrbackup");
+                if (file == null) return "cancelled";
+                SendFile(id, file);
+                return "done";
+            }
+            throw new HelperException("BAD_TASK", "The folder helper is older than Vcloudrunner. Start Vcloudrunner again.");
+        }
+
+        static void CheckWritable(string path)
+        {
+            if (!Directory.Exists(path)) throw new HelperException("FOLDER_MISSING", "The backup folder " + path + " is not available. If it is on another drive, connect the drive.");
+            string test = Path.Combine(path, ".vcloudrunner-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                File.WriteAllText(test, "");
+                File.Delete(test);
+            }
+            catch (UnauthorizedAccessException) { throw new HelperException("ACCESS_DENIED", "Windows does not allow saving files in " + path + ". Choose another folder."); }
+            catch (IOException error) { throw new HelperException("FOLDER_NOT_WRITABLE", "Files cannot be saved in " + path + ": " + error.Message); }
+        }
+
+        static void Save(string id, string folder, Dictionary<string, string> task)
+        {
+            string name = task["name"];
+            long size = long.Parse(task["size"], CultureInfo.InvariantCulture);
+            if (!FileName.IsMatch(name)) throw new HelperException("BAD_TASK", "Unknown file name.");
+            CheckWritable(folder);
+            string root = Path.GetPathRoot(folder);
+            if (!string.IsNullOrEmpty(root) && !root.StartsWith("\\\\"))
+            {
+                long free = new DriveInfo(root).AvailableFreeSpace;
+                if (free < size + 50L * 1024 * 1024) throw new HelperException("DRIVE_FULL", "There is not enough space in the backup folder. " + (free / 1024 / 1024) + " MB are free, " + (size / 1024 / 1024) + " MB are needed.");
+            }
+
+            string target = Path.Combine(folder, name);
+            string partial = target + ".part";
+            try
+            {
+                HttpWebRequest request = FolderHelper.CreateRequest("GET", "/backup-tasks/" + id + "/content", 30 * 60 * 1000);
+                using (WebResponse response = request.GetResponse())
+                using (Stream source = response.GetResponseStream())
+                using (FileStream file = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    source.CopyTo(file, 1024 * 1024);
+                    // Until this returns, the data may only be in the memory of Windows.
+                    file.Flush(true);
+                }
+                if (new FileInfo(partial).Length != size) throw new HelperException("COPY_INCOMPLETE", "The copy is incomplete. It is tried again later.");
+                if (File.Exists(target)) File.Delete(target);
+                File.Move(partial, target);
+            }
+            finally { if (File.Exists(partial)) File.Delete(partial); }
+
+            string remove;
+            if (!task.TryGetValue("remove", out remove)) return;
+            foreach (string old in remove.Split('|'))
+            {
+                if (!FileName.IsMatch(old) || old == name) continue;
+                try { File.Delete(Path.Combine(folder, old)); }
+                catch (Exception error) { FolderHelper.Log("could not delete an old backup copy: " + error.Message); }
+            }
+        }
+
+        static void SendFile(string id, string path)
+        {
+            using (FileStream file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                HttpWebRequest request = FolderHelper.CreateRequest("PUT", "/backup-tasks/" + id + "/content", 60 * 60 * 1000);
+                request.ContentType = "application/octet-stream";
+                request.ContentLength = file.Length;
+                request.AllowWriteStreamBuffering = false;
+                using (Stream target = request.GetRequestStream()) file.CopyTo(target, 1024 * 1024);
+                FolderHelper.ReadResponse(request);
+            }
         }
     }
 
@@ -631,7 +743,7 @@ namespace Vcloudrunner
 
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
 
-        public static string Choose()
+        public static string Choose(string title)
         {
             const uint PickFolders = 0x20, FileSystemOnly = 0x40, PathMustExist = 0x800;
             const uint FileSystemPath = 0x80058000;
@@ -648,7 +760,7 @@ namespace Vcloudrunner
                     uint options;
                     dialog.GetOptions(out options);
                     dialog.SetOptions(options | PickFolders | FileSystemOnly | PathMustExist);
-                    dialog.SetTitle("Choose the folder of your project");
+                    dialog.SetTitle(title);
                     dialog.SetOkButtonLabel("Use this folder");
                     int result = dialog.Show(owner.Handle);
                     if (result == Cancelled) return null;
@@ -662,14 +774,26 @@ namespace Vcloudrunner
                 catch (Exception error)
                 {
                     FolderHelper.Log("the modern folder window is not available: " + error.Message);
-                    using (FolderBrowserDialog simple = new FolderBrowserDialog { Description = "Choose the folder of your project", ShowNewFolderButton = false })
+                    using (FolderBrowserDialog simple = new FolderBrowserDialog { Description = title, ShowNewFolderButton = true })
                         return simple.ShowDialog(owner) == DialogResult.OK ? simple.SelectedPath : null;
                 }
             }
         }
+        public static string ChooseFile(string title, string filter)
+        {
+            using (Form owner = new Form { TopMost = true, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, Opacity = 0, Width = 1, Height = 1, StartPosition = FormStartPosition.CenterScreen })
+            using (OpenFileDialog dialog = new OpenFileDialog { Title = title, Filter = filter, CheckFileExists = true })
+            {
+                owner.Show();
+                SetForegroundWindow(owner.Handle);
+                return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.FileName : null;
+            }
+        }
 #else
-        // Development computers without Windows have no folder window.
-        public static string Choose()
+        // Development computers without Windows have no windows to choose in.
+        public static string ChooseFile(string title, string filter) { return Choose(title); }
+
+        public static string Choose(string title)
         {
             string file = Environment.GetEnvironmentVariable("VCR_TEST_FOLDER_FILE");
             if (string.IsNullOrEmpty(file)) throw new HelperException("NO_WINDOW", "Choosing a folder is only possible on Windows.");

@@ -28,6 +28,8 @@ import { FolderImportsService } from '../modules/sources/folder-imports.service.
 import { HostAgentService } from '../modules/sources/host-agent.service.js';
 import { ProjectLaunchService } from '../modules/sources/project-launch.service.js';
 import { createHostAgentRoutes, createSourcesRoutes } from '../modules/sources/sources.routes.js';
+import { createBackupHelperRoutes, createBackupsRoutes } from '../modules/backups/backups.routes.js';
+import { BackupsService } from '../modules/backups/backups.service.js';
 import { createPlatformRoutes } from '../modules/platform/platform.routes.js';
 import { OverviewServiceReader } from '../modules/overview/overview.service.js';
 import { WorkerRuntimeClient } from '../services/worker-runtime.client.js';
@@ -157,6 +159,10 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
     runtime
   );
 
+  const backups = new BackupsService(dbClient, {
+    runtime, agent, projectsService, environmentService, databasesService: projectDatabasesService, deploymentsService, launchService, logger: app.log
+  });
+
   const corsAllowedOrigins = env.CORS_ALLOWED_ORIGINS
     .split(',')
     .map((item) => item.trim())
@@ -210,9 +216,14 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
     await folderImports.recoverInterrupted().catch((error: unknown) => {
       app.log.warn({ error }, 'interrupted folder imports could not be cleaned up');
     });
+    await backups.recoverInterrupted().catch((error: unknown) => {
+      app.log.warn({ error }, 'interrupted backups could not be closed');
+    });
+    backups.start();
   });
 
   app.addHook('onClose', async () => {
+    backups.stop();
     alertMonitor.stop();
     projectDomainDiagnosticsRefresh.stop();
     await Promise.allSettled([deploymentQueue.close(), redisClient.quit()]);
@@ -294,7 +305,9 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
     routeApp.register(createGitHubRoutes(githubAppService), { prefix: '/v1' });
     routeApp.register(createSourcesRoutes({ folderImports, launchService, agent, projectsService, overview }), { prefix: '/v1' });
     routeApp.register(createPlatformRoutes({ db: dbClient, runtime, projectsService }), { prefix: '/v1' });
+    routeApp.register(createBackupsRoutes({ db: dbClient, backups }), { prefix: '/v1' });
     routeApp.register(createHostAgentRoutes({ agent, folderImports }), { prefix: '/agent/v1' });
+    routeApp.register(createBackupHelperRoutes({ agent, backups }), { prefix: '/agent/v1' });
   });
 
   return app;

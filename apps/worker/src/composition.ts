@@ -3,6 +3,9 @@ import Docker from 'dockerode';
 import { env } from './config/env.js';
 import { logger } from './logger/logger.js';
 import { AppNetworks } from './services/app-networks.js';
+import { BackupTasks } from './services/backup/backup-tasks.js';
+import { DatabaseCopies } from './services/backup/database-copies.js';
+import { FileCopies } from './services/backup/file-copies.js';
 import { createDeploymentEventSink } from './services/deployment-event-sink.factory.js';
 import { DatabaseTls } from './services/database-tls.js';
 import { DeploymentRunner } from './services/deployment-runner.js';
@@ -39,6 +42,8 @@ export function composeWorker() {
   const control = new RuntimeControl(repository, runtime, networks, readiness, ingress, docker);
   const storage = new StorageMaintenance(docker, repository, imageBuilder, networks);
   const history = new ResourceHistory(() => control.sampleProjects(), (samples, keepDays) => repository.addResourceSamples(samples, keepDays));
+  const fileCopies = new FileCopies(docker, runtime);
+  const backups = new BackupTasks(new DatabaseCopies(docker, runtime), fileCopies);
   const reconciler = new RuntimeReconciler(
     {
       listDeploymentContainers: () => repository.listDeploymentContainers(),
@@ -49,7 +54,8 @@ export function composeWorker() {
     runtime,
     networks,
     ingress,
-    logger
+    logger,
+    fileCopies.paused
   );
 
   return {
@@ -78,6 +84,7 @@ export function composeWorker() {
     internalApi: createInternalApi({
       control,
       storage,
+      backups,
       syncRoutes: () => ingress.syncRoutes(),
       removeProject: async (projectId, options) => {
         await retention.removeProject(projectId, options);

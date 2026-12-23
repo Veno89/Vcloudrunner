@@ -9,7 +9,7 @@ import type { OverviewServiceReader } from '../overview/overview.service.js';
 import { projectServicesSchema } from '../projects/project-services.schema.js';
 import type { ProjectsService } from '../projects/projects.service.js';
 import type { FolderImportsService } from './folder-imports.service.js';
-import type { HostAgentService } from './host-agent.service.js';
+import { describeTask, type HostAgentService } from './host-agent.service.js';
 import type { ProjectLaunchService } from './project-launch.service.js';
 
 const idParamsSchema = z.object({ id: z.string().uuid() });
@@ -167,8 +167,7 @@ export const createHostAgentRoutes = (
     const abandoned = new AbortController();
     request.raw.socket.once('close', () => abandoned.abort());
     const task = await agent.poll(host.success ? (host.data.host as HostMetrics | undefined) ?? null : null, abandoned.signal);
-    // Lines instead of JSON: Windows PowerShell 5.1 comes without a small JSON reader.
-    return reply.type('text/plain').send(task ? `id=${task.id}\nfolderId=${task.folderId ?? ''}\n` : '');
+    return reply.type('text/plain').send(task ? describeTask(task) : '');
   });
 
   app.post('/tasks/:id/folder', async (request) => {

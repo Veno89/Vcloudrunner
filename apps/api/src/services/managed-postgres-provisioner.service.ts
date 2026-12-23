@@ -145,6 +145,9 @@ async function verifyRuntimeConnection(input: ManagedPostgresRuntimeConnectionIn
   }
 }
 
+/** Early versions created application databases on the server of the platform itself. */
+export const LEGACY_DATABASE_HOST = 'postgres';
+
 export function buildManagedPostgresConnectionString(input: {
   host: string;
   port: number;
@@ -426,7 +429,7 @@ export function createConfiguredManagedPostgresProvisioner(): ManagedPostgresPro
     runtimeHost: env.MANAGED_POSTGRES_RUNTIME_HOST,
     runtimePort: env.MANAGED_POSTGRES_RUNTIME_PORT,
     runtimeSslMode: env.MANAGED_POSTGRES_RUNTIME_SSL_MODE,
-    legacyHost: 'postgres',
+    legacyHost: LEGACY_DATABASE_HOST,
     legacyAdminUrl: env.DATABASE_URL
   });
 }
