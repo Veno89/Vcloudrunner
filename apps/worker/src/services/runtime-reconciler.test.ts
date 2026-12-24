@@ -9,6 +9,7 @@ interface Setup {
   busy?: string[];
   active?: string[];
   held?: string[];
+  beingRemoved?: string[];
 }
 
 async function reconcile(setup: Setup) {
@@ -35,7 +36,8 @@ async function reconcile(setup: Setup) {
     { ensure: async (id: string) => { calls.push(`network ${id}`); return 'n'; } } as never,
     { syncRoutes: async () => { calls.push('routes'); } },
     { info() {}, warn() {} },
-    new Set(setup.held)
+    new Set(setup.held),
+    new Set(setup.beingRemoved)
   );
 
   await reconciler.reconcile();
@@ -48,6 +50,11 @@ test('starts applications that should run and leaves stopped ones alone', async 
     containers: [{ id: 'a', state: 'exited' }, { id: 'b', state: 'exited', service: 'jobs' }]
   });
   assert.deepEqual(calls, ['start c-a', 'network p1', 'routes']);
+});
+
+test('a project that is being deleted is left alone', async () => {
+  const setup = { rows: [{ id: 'a', status: 'running' as const }, { id: 'gone', status: 'running' as const }], containers: [{ id: 'a', state: 'exited' }, { id: 'old', state: 'running' }] };
+  assert.deepEqual(await reconcile({ ...setup, beingRemoved: ['p1'] }), ['routes']);
 });
 
 test('stops an application that a person stopped but Docker started again', async () => {

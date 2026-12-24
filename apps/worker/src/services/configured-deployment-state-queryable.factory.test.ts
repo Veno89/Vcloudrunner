@@ -18,6 +18,12 @@ test('createConfiguredDeploymentStateQueryable wires the configured database poo
       }
     ) {}
 
+    readonly listeners = new Map<string, (error: Error) => void>();
+
+    on(event: string, listener: (error: Error) => void) {
+      this.listeners.set(event, listener);
+    }
+
     async query() {
       return { rows: [] };
     }
@@ -26,6 +32,9 @@ test('createConfiguredDeploymentStateQueryable wires the configured database poo
   const pool = createConfiguredDeploymentStateQueryable({
     PoolClass: FakePool as never
   }) as unknown as FakePool;
+
+  // Without this listener, a restart of the database would end the worker.
+  pool.listeners.get('error')!(new Error('terminating connection'));
 
   assert.deepEqual(pool.options, {
     connectionString: env.DATABASE_URL,

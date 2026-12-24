@@ -93,7 +93,9 @@ warnings, and no way to use a project that is not on GitHub.
 9. **Replace, then retire**. A new version must answer before traffic moves and the old one stops.
    Services with persistent storage stop the old version first, because two copies must not write to
    the same files. Images of recent versions are kept, so a rollback restarts the real old version.
-10. **The worker stays the only privileged component**, with a narrow authenticated internal API
+10. **Published ports belong to a service with one network** (`edge`). Docker Desktop leads the ports of a
+    container through any one of its networks after a restart, and the proxy has one network per project.
+11. **The worker stays the only privileged component**, with a narrow authenticated internal API
     keyed by deployment id. Nothing exposes Docker itself.
 
 ## Phases
@@ -143,7 +145,8 @@ and an application database were kept and usable.
 
 ### Open
 
-- Everything in [Windows verification](windows-verification.md).
+- What [Windows verification](windows-verification.md#still-open-on-the-laptop) lists as open: a Cloudflare tunnel,
+  sleep, online-only OneDrive files.
 - zod 4 (the installed version 3 has a known problem with very large requests, which the API limits to 1 MB).
 - The server part of Everlasting Oblivion needs UDP, which neither the proxy nor a tunnel carries.
 - Django and FastAPI projects are detected, but were not tested end to end. Flask was.

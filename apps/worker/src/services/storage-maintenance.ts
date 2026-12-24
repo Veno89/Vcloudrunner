@@ -18,7 +18,7 @@ const CLEANUP_INTERVAL_MS = 24 * 60 * 60_000;
 type MaintenanceState = Pick<DeploymentStateRepository, 'listProjectIds' | 'listStoredImages' | 'listActiveDeploymentIds' | 'listSnapshotIds'>;
 
 interface DockerDiskUsage {
-  Images?: Array<{ Id: string; RepoTags?: string[] | null; Size: number; SharedSize: number }> | null;
+  Images?: Array<{ Id: string; RepoTags?: string[] | null; Labels?: Record<string, string> | null; Size: number; SharedSize: number }> | null;
   Volumes?: Array<{ Name: string; CreatedAt?: string; Labels?: Record<string, string> | null; UsageData?: { Size: number } | null }> | null;
   BuildCache?: Array<{ Size: number; InUse: boolean; Shared: boolean }> | null;
 }
@@ -33,8 +33,8 @@ async function directorySize(directory: string): Promise<number> {
 
 /**
  * Shows what uses the disk and removes leftovers. Only things this platform created are ever
- * touched: images it named, networks and volumes with its labels, and its own folders. Files that
- * an application stored are never removed automatically.
+ * touched: images it built or recorded, networks and volumes with its labels, and its own folders.
+ * Files that an application stored are never removed automatically.
  */
 export class StorageMaintenance {
   private lastCleanupAt = Date.now();
@@ -47,10 +47,14 @@ export class StorageMaintenance {
     private readonly directories = { snapshots: env.SNAPSHOT_DIR, builds: env.WORK_DIR, backups: env.BACKUP_DIR }
   ) {}
 
-  private async findUnusedImages(tags: string[]) {
+  /**
+   * The name alone does not say who made an image: another copy or an early version of the platform
+   * uses the same names. Only images with the label of this platform count as its leftovers.
+   */
+  private async findUnusedImages(images: Array<{ tags: string[]; labels: Record<string, string> }>) {
     const stored = new Set(await this.state.listStoredImages());
     const active = new Set(await this.state.listActiveDeploymentIds());
-    return tags.filter((tag) => {
+    return images.filter((image) => image.labels[DOCKER_LABELS.managed] === 'true').flatMap((image) => image.tags).filter((tag) => {
       const deploymentId = VERSION_IMAGE.exec(tag)?.[1];
       return deploymentId !== undefined && !stored.has(tag) && !active.has(deploymentId);
     });
@@ -64,8 +68,8 @@ export class StorageMaintenance {
       directorySize(this.directories.backups)
     ]);
     const known = new Set(projectIds);
-    const images = (usage.Images ?? []).map((image) => ({ tags: image.RepoTags ?? [], bytes: image.Size - Math.max(0, image.SharedSize) }));
-    const unused = new Set(await this.findUnusedImages(images.flatMap((image) => image.tags)));
+    const images = (usage.Images ?? []).map((image) => ({ tags: image.RepoTags ?? [], labels: image.Labels ?? {}, bytes: image.Size - Math.max(0, image.SharedSize) }));
+    const unused = new Set(await this.findUnusedImages(images));
     const versions = images.filter((image) => image.tags.some((tag) => VERSION_IMAGE.test(tag)));
     const leftovers = versions.filter((image) => image.tags.every((tag) => unused.has(tag)));
     const volumes = (usage.Volumes ?? []).map((volume) => ({ ...volume, labels: volume.Labels ?? {}, bytes: Math.max(0, volume.UsageData?.Size ?? 0) }));
@@ -101,7 +105,7 @@ export class StorageMaintenance {
   async cleanUp(): Promise<{ versions: number; networks: number; copies: number }> {
     this.lastCleanupAt = Date.now();
     const listed = await this.docker.listImages({ filters: { reference: ['vcloudrunner/*'] } });
-    const unused = await this.findUnusedImages(listed.flatMap((image) => image.RepoTags ?? []));
+    const unused = await this.findUnusedImages(listed.map((image) => ({ tags: image.RepoTags ?? [], labels: image.Labels ?? {} })));
     for (const tag of unused) {
       await this.images.removeImage(tag);
     }

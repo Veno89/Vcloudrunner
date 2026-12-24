@@ -47,3 +47,24 @@ test('only a project with a database of an early version reaches the platform da
   await service.ensure('legacy');
   assert.deepEqual(calls, ['connect postgres postgres']);
 });
+
+test('a network can be removed although the proxy is attached again at that moment', async () => {
+  const name = projectNetworkName('p1');
+  const calls: string[] = [];
+  let present = true;
+  let refusals = 1;
+  const service = new AppNetworks({
+    listNetworks: async () => (present ? [{ name, subnets: [], containerIds: ['caddy'] }] : []),
+    disconnectFromNetwork: async (_name: string, id: string) => { calls.push(`disconnect ${id}`); },
+    removeNetwork: async () => {
+      if (refusals > 0) { refusals -= 1; throw new Error('error while removing network: network has active endpoints'); }
+      present = false;
+    }
+  } as never);
+  await service.remove('p1');
+  assert.deepEqual(calls, ['disconnect caddy', 'disconnect caddy']);
+
+  present = true;
+  refusals = 100;
+  await assert.rejects(service.remove('p1'), /active endpoints/);
+});

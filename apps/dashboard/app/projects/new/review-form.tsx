@@ -47,6 +47,8 @@ interface ReviewFormProps {
 export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
   const router = useRouter();
   const analysis = source.analysis!;
+  // Happens when the folder around the project was chosen, which is easy to do in the folder window.
+  const onlyInSubfolder = analysis.candidates.length === 1 && analysis.candidates[0]!.root !== '.' ? analysis.candidates[0]!.root : null;
   const presets = useMemo(() => resourcePresets(capacity.system?.docker.memoryBytes ?? null), [capacity]);
   const [name, setName] = useState(analysis.suggestedName);
   const [selected, setSelected] = useState<string[]>(analysis.recommended);
@@ -152,8 +154,9 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
 
       <section aria-labelledby="applications" className="space-y-3">
         <div>
-          <h2 id="applications" className="text-base font-semibold">{analysis.needsChoice ? 'What should run here?' : 'What was found'}</h2>
-          {analysis.needsChoice ? <p className="text-sm text-muted-foreground">This folder contains several things that can run. The suggestion is selected. Change it if you meant something else.</p> : null}
+          <h2 id="applications" className="text-base font-semibold">{analysis.needsChoice && !onlyInSubfolder ? 'What should run here?' : 'What was found'}</h2>
+          {analysis.needsChoice && !onlyInSubfolder ? <p className="text-sm text-muted-foreground">This folder contains several things that can run. The suggestion is selected. Change it if you meant something else.</p> : null}
+          {onlyInSubfolder ? <p className="text-sm text-muted-foreground">It is in the subfolder &quot;{onlyInSubfolder}&quot;. If you meant another project, choose the folder of that project itself.</p> : null}
         </div>
         <ul className="divide-y rounded-lg border bg-card">
           {analysis.candidates.map((candidate) => {

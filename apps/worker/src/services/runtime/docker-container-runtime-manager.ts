@@ -163,6 +163,18 @@ export class DockerContainerRuntimeManager implements ContainerRuntimeManager {
     }
   }
 
+  async readLastStop(containerId: string, sinceMs: number): Promise<Pick<ContainerDetails, 'exitCode' | 'outOfMemory'>> {
+    // With an end in the past, Docker sends what it remembers and closes the connection.
+    const stream = await this.docker.getEvents({
+      since: Math.floor(sinceMs / 1_000), until: Date.now() / 1_000, filters: { container: [containerId], event: ['oom', 'die'] }
+    });
+    let text = '';
+    for await (const chunk of stream) text += String(chunk);
+    const events = text.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line) as { Action?: string; Actor?: { Attributes?: Record<string, string> } });
+    const exitCode = Number(events.filter((event) => event.Action === 'die').at(-1)?.Actor?.Attributes?.exitCode ?? NaN);
+    return { exitCode: Number.isInteger(exitCode) ? exitCode : null, outOfMemory: events.some((event) => event.Action === 'oom') };
+  }
+
   async createVolume(name: string, labels: Record<string, string>): Promise<void> {
     await this.docker.createVolume({ Name: name, Labels: { [DOCKER_LABELS.managed]: 'true', ...labels } });
   }

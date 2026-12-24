@@ -13,6 +13,10 @@ export function createDbClient() {
     statement_timeout: env.DB_POOL_STATEMENT_TIMEOUT_MS
   });
 
+  // The database restarts now and then. The pool opens new connections by itself, but without a
+  // listener the lost ones would end the whole program.
+  pool.on('error', (error: Error) => console.warn(JSON.stringify({ level: 40, timestamp: new Date().toISOString(), service: 'api', message: 'lost a database connection', error: error.message })));
+
   return drizzle(pool, { schema });
 }
 

@@ -33,7 +33,9 @@ export class RuntimeReconciler {
     private readonly ingress: IngressManager,
     private readonly logger: ReconcilerLogger,
     /** Containers that a backup holds still at this moment. */
-    private readonly heldByBackup: ReadonlySet<string> = new Set()
+    private readonly heldByBackup: ReadonlySet<string> = new Set(),
+    /** Projects that are being deleted. Repairing them would bring back what was just removed. */
+    private readonly beingRemoved: ReadonlySet<string> = new Set()
   ) {}
 
   async reconcile(): Promise<{ started: number; stopped: number; removed: number; lost: number }> {
@@ -47,7 +49,9 @@ export class RuntimeReconciler {
       // Services with a deployment in progress belong to the deployment, not to this sweep.
       const busy = new Set((await this.state.listBusyServices()).map((item) => `${item.projectId}/${item.serviceName}`));
       const active = new Set(await this.state.listActiveDeploymentIds());
-      const [rows, containers] = [await this.state.listDeploymentContainers(), await this.runtime.listManagedContainers()];
+      const [allRows, allContainers] = [await this.state.listDeploymentContainers(), await this.runtime.listManagedContainers()];
+      const rows = allRows.filter((row) => !this.beingRemoved.has(row.project_id));
+      const containers = allContainers.filter((container) => !this.beingRemoved.has(container.projectId));
       const isBusy = (item: { projectId: string; serviceName: string }) => busy.has(`${item.projectId}/${item.serviceName}`);
       const byDeployment = new Map(containers.map((container) => [container.deploymentId, container]));
       const expected = new Map(rows.map((row) => [row.deployment_id, row]));
@@ -70,7 +74,9 @@ export class RuntimeReconciler {
       }
 
       for (const projectId of new Set(rows.filter((row) => row.status === 'running').map((row) => row.project_id))) {
-        await this.networks.ensure(projectId);
+        if (!this.beingRemoved.has(projectId)) {
+          await this.networks.ensure(projectId);
+        }
       }
     } finally {
       this.running = false;

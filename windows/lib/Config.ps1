@@ -43,10 +43,12 @@ function New-VcrSecret([int]$Bytes = 32) {
 }
 
 function Test-VcrPortFree([int]$Port) {
+    # Reserving a port is enough. Listening on it would make Windows ask whether PowerShell may
+    # be reached from the network.
     foreach ($address in @([Net.IPAddress]::Loopback, [Net.IPAddress]::Any)) {
-        $listener = New-Object Net.Sockets.TcpListener($address, $Port)
-        $listener.ExclusiveAddressUse = $true
-        try { $listener.Start() } catch { return $false } finally { $listener.Stop() }
+        $socket = New-Object Net.Sockets.Socket([Net.Sockets.AddressFamily]::InterNetwork, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+        $socket.ExclusiveAddressUse = $true
+        try { $socket.Bind((New-Object Net.IPEndPoint($address, $Port))) } catch { return $false } finally { $socket.Close() }
     }
     return $true
 }

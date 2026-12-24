@@ -24,7 +24,7 @@ export class AccessStateReader {
   }
 
   private async isHomeNetworkOpen() {
-    const id = await this.find('caddy');
+    const id = await this.find('edge');
     const details = id ? await this.docker.getContainer(id).inspect().catch(() => null) : null;
     return Object.entries(details?.HostConfig.PortBindings as Record<string, Array<{ HostIp?: string }> | null> ?? {})
       .some(([port, bindings]) => /^81\d\d\/tcp$/.test(port) && (bindings ?? []).some((binding) => !LOOPBACK.test(binding.HostIp ?? '')));

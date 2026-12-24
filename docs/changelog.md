@@ -4,6 +4,36 @@ Reverse-chronological summary of all major additions and changes.
 
 ---
 
+## 2026-12-24
+
+### First run on a real Windows computer
+Tested on Windows 11 with Docker Desktop 4.103. See [Windows verification](windows-verification.md).
+
+- After a restart of Docker or the proxy, every address answered "403", and deleting a project could cut
+  off all of them. The published ports now belong to a small service of their own (`edge`).
+- "Trust secure addresses" never worked on Windows. It does now, and the same menu entry switches it off.
+- The first start made Windows ask whether PowerShell may be reached from the network. It no longer does.
+- Cleaning up could delete images with the same names that an earlier installation had made. Only images
+  with the label of this platform are removed now. Uninstalling with DELETE removes its images as well.
+- The control service and the deployment service survive a restart of the platform database.
+- Deleting a project no longer fails when the regular check runs at the same moment.
+- An application that runs out of memory while it starts is explained as such, also when Docker has
+  already restarted it.
+- Files behind paths of more than 260 characters are copied instead of being left out silently.
+- The address for phones and the network check ignore VPN connections.
+- An application that was stopped by hand can be started again after uninstalling and installing.
+- Docker Desktop is also found where its installer puts it for a single user.
+- The automatic start never waits for an answer in an invisible window.
+- Clearer messages: Docker Desktop is closed, not installed yet, a project was only found in a subfolder.
+- New tests for the parts that only exist on Windows: `npm run test:windows`, also in CI.
+
+### First use on a Windows 10 laptop
+- After a restart of Windows, the launcher could stop with "You cannot call a method on a null-valued
+  expression", and the folder helper stayed away. Its process number had gone to a program of Windows.
+- A forgotten password of the dashboard can be replaced: "More actions", Set a new password for the
+  dashboard.
+- After a failed update, the page no longer says that visitors notice nothing.
+
 ## 2026-12-23
 
 ### Personal hosting on Windows

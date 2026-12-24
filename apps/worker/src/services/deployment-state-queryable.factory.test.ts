@@ -18,6 +18,8 @@ test('createDeploymentStateQueryable wires the configured database pool options'
       }
     ) {}
 
+    on() {}
+
     async query() {
       return { rows: [] };
     }

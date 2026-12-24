@@ -7,7 +7,7 @@ export type PoolConstructor = new (options: {
   idleTimeoutMillis: number;
   connectionTimeoutMillis: number;
   statement_timeout: number;
-}) => Queryable;
+}) => Queryable & { on(event: 'error', listener: (error: Error) => void): unknown };
 
 interface CreateDeploymentStateQueryableOptions {
   PoolClass?: PoolConstructor;

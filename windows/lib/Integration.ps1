@@ -8,8 +8,11 @@ function Get-VcrAgentProcess {
     $parts = ([IO.File]::ReadAllText($path)).Trim().Split('|')
     if ($parts.Count -ne 2) { return $null }
     $process = Get-Process -Id ([int]$parts[0]) -ErrorAction SilentlyContinue
-    # Windows reuses process numbers, so the start time has to match as well.
-    if (-not $process -or [Math]::Abs($process.StartTime.ToUniversalTime().Ticks - [long]$parts[1]) -gt 20000000) { return $null }
+    if (-not $process) { return $null }
+    # Windows reuses process numbers, so the start time has to match as well. It is hidden for
+    # processes of Windows itself, which can get the number of the helper after a restart.
+    $started = $process.StartTime
+    if ($null -eq $started -or [Math]::Abs($started.ToUniversalTime().Ticks - [long]$parts[1]) -gt 20000000) { return $null }
     return $process
 }
 
@@ -52,6 +55,7 @@ function New-VcrShortcut([string]$Path, [string]$Action, [string]$Description, [
     $shortcut.Arguments = "-NoLogo -NoProfile -ExecutionPolicy Bypass $window-File `"$(Join-Path $script:VcrRoot 'windows\Vcloudrunner.ps1')`" $Action"
     $shortcut.WorkingDirectory = $script:VcrRoot
     $shortcut.Description = $Description
+    if ($Hidden) { $shortcut.WindowStyle = 7 }
     $shortcut.IconLocation = "$env:SystemRoot\System32\imageres.dll,20"
     $shortcut.Save()
 }
@@ -82,7 +86,8 @@ function Set-VcrAutostart([bool]$Enabled) {
         Write-VcrOk 'Vcloudrunner no longer starts by itself.'
         return
     }
-    New-VcrShortcut $path 'start -NoBrowser' 'Start Vcloudrunner after signing in' $true
+    # Nobody sees this window, so a question in it would wait forever.
+    New-VcrShortcut $path 'start -NoBrowser -NonInteractive' 'Start Vcloudrunner after signing in' $true
     Write-VcrOk 'Vcloudrunner starts after you sign in to Windows.'
     Write-Host ''
     Write-Host '  Good to know:'
@@ -94,11 +99,36 @@ function Set-VcrAutostart([bool]$Enabled) {
 
 function Test-VcrAutostart { return $script:VcrIsWindows -and (Test-Path -LiteralPath (Get-VcrStartupShortcut)) }
 
+function Edit-VcrTrustedCertificates([string]$AddFile) {
+    # Uses the certificate store of the current user only. Windows itself asks for confirmation,
+    # which it cannot do for Import-Certificate and Remove-Item. Returns false when it is declined.
+    $store = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'CurrentUser')
+    $store.Open('ReadWrite')
+    try {
+        if ($AddFile) {
+            $certificate = New-Object Security.Cryptography.X509Certificates.X509Certificate2($AddFile)
+            if ($store.Certificates.Find('FindByThumbprint', $certificate.Thumbprint, $false).Count -eq 0) { $store.Add($certificate) }
+        }
+        else {
+            foreach ($certificate in @($store.Certificates | Where-Object { $_.Subject -like '*Vcloudrunner on this computer*' })) { $store.Remove($certificate) }
+        }
+        return $true
+    }
+    catch [Security.Cryptography.CryptographicException] { return $false }
+    finally { $store.Close() }
+}
+
+function Test-VcrTrustedHttps {
+    return $script:VcrIsWindows -and @(Get-ChildItem Cert:\CurrentUser\Root | Where-Object { $_.Subject -like '*Vcloudrunner on this computer*' }).Count -gt 0
+}
+
 function Set-VcrTrustedHttps([bool]$Enabled) {
-    # Uses the certificate store of the current user only. Windows itself asks for confirmation.
-    $name = 'Vcloudrunner on this computer'
     if (-not $Enabled) {
-        if ($script:VcrIsWindows) { Get-ChildItem Cert:\CurrentUser\Root | Where-Object { $_.Subject -like "*$name*" } | Remove-Item }
+        if ($script:VcrIsWindows -and -not (Edit-VcrTrustedCertificates)) {
+            Write-VcrNote 'Windows still trusts the certificates of Vcloudrunner, because the removal was not confirmed.'
+            Write-VcrStep 'To remove them, choose Yes in the warning of Windows. It may be behind other windows.'
+            return
+        }
         Write-VcrOk 'Browsers no longer trust the certificates of Vcloudrunner.'
         return
     }
@@ -112,7 +142,7 @@ function Set-VcrTrustedHttps([bool]$Enabled) {
     Write-Host '  Windows now asks whether you trust the certificate authority of this installation.'
     Write-Host '  Its key never leaves this computer. Only confirm it if you started this action yourself.'
     if (-not (Confirm-Vcr '  Continue?' $true)) { return }
-    Import-Certificate -FilePath $file -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+    if (-not (Edit-VcrTrustedCertificates $file)) { Stop-WithProblem 'Windows did not accept the certificate.' 'Try again and choose Yes in the security warning of Windows. It may be behind other windows.' }
     Write-VcrOk 'Chrome and Edge accept the secure addresses after a restart of the browser.'
     Write-VcrStep 'Firefox keeps its own list: import the same file under Settings > Privacy > View certificates.'
     Write-VcrStep $file
@@ -154,6 +184,10 @@ function Uninstall-Vcr {
     if ($deleteData) {
         $volumes = @((Invoke-VcrTool 'docker' (@('volume', 'ls', '--quiet') + $filter)).Output -split "`r?`n" | Where-Object { $_ })
         if ($volumes.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('volume', 'rm') + $volumes) 60) }
+        # Several gigabytes that nothing else uses: the platform itself and the versions it built.
+        $images = @(@(@('image', 'ls', '--quiet') + $filter), @('image', 'ls', '--quiet', 'vcloudrunner-platform/*') |
+                ForEach-Object { (Invoke-VcrTool 'docker' $_).Output -split "`r?`n" } | Where-Object { $_ } | Sort-Object -Unique)
+        if ($images.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('image', 'rm', '--force') + $images) 300) }
         Remove-Item -LiteralPath (Get-VcrHome) -Recurse -Force -ErrorAction SilentlyContinue
         Write-VcrOk 'Removed, including all data. You can delete the program folder now.'
         Write-VcrStep 'Backups that were copied to a folder of yours are still there.'

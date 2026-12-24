@@ -7,7 +7,7 @@ const { AccessStateReader } = await import('./access-state.js');
 function read(input: { hostIp?: string; tunnel?: number | 'silent' }) {
   return new AccessStateReader(
     { getContainer: () => ({ inspect: async () => ({ HostConfig: { PortBindings: { '8000/tcp': [{ HostIp: '0.0.0.0' }], '8100/tcp': [{ HostIp: input.hostIp ?? '127.0.0.1' }] } } }) }) } as never,
-    { findContainerByLabels: async (labels) => (labels['com.docker.compose.service'] === 'cloudflared' && input.tunnel === undefined ? null : 'id') },
+    { findContainerByLabels: async (labels) => (labels['com.docker.compose.service'] === 'edge' || (labels['com.docker.compose.service'] === 'cloudflared' && input.tunnel !== undefined) ? 'id' : null) },
     (async () => { if (input.tunnel === 'silent') throw new Error('refused'); return new Response(JSON.stringify({ readyConnections: input.tunnel })); }) as typeof fetch
   ).read();
 }

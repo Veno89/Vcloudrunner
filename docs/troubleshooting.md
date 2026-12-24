@@ -41,6 +41,7 @@ First steps that solve most problems:
 | "The application did not start correctly" | Read its last messages. Often a setting is wrong or the port differs. Applications should listen on the port in the setting `PORT` and on all addresses (`0.0.0.0`), not only on `localhost` |
 | "A change to the database failed" | A migration stopped. The message names it. The old version keeps running |
 | An update shows the old content | Reload the page with Ctrl+F5. If that does not help, **Rebuild without cache** |
+| No notification appears when an update fails | Windows Settings, System, Notifications: they have to be switched on, also for Windows PowerShell |
 
 ## Opening an application
 
@@ -49,9 +50,10 @@ First steps that solve most problems:
 | "This site can't be reached" for `http://name.localhost` | Use Chrome, Edge or Firefox. Some other programs do not know these addresses |
 | "… is not running" | Start it in the dashboard |
 | "No application here" | The project was renamed or deleted. Open it from the dashboard |
-| A warning about the certificate for `https://name.localhost` | "More actions", **Trust secure addresses**, then restart the browser |
+| A warning about the certificate for `https://name.localhost` | "More actions", **Trust secure addresses**, choose Yes in the security warning of Windows, then restart the browser. Firefox keeps its own list, see the text in that window |
 | A phone cannot open the address | Same Wi-Fi? No guest network? Home network switched on in "More actions"? Connection set to **Private network** in Windows? |
 | It worked yesterday, and today the phone cannot find it | The router gave your computer another address. The current one is shown under **Access** |
+| You forgot the password of the dashboard, or your password manager lost it | "More actions", **Set a new password for the dashboard**. Projects and data are kept |
 | Signing in works on the computer, but not on the phone | The application only allows sign-in over a secure connection. Use the internet access instead |
 
 ## Internet access

@@ -115,11 +115,16 @@ export class Platform {
   /** Imports a folder: asks for it like the dashboard, and delivers it like the folder helper. */
   async deliverFolder(folder, input = {}, entries = null) {
     // The first call makes the helper known to the platform, and its answer is the task itself.
-    const waiting = this.helper('POST', '/poll', '{}');
+    // Notifications, and tasks of a test run that was interrupted, may be waiting in front of it.
+    let waiting = this.helper('POST', '/poll', '{}');
     await sleep(150);
     const { id } = await this.api('POST', '/folder-imports', input);
-    const task = Object.fromEntries((await waiting).text.split('\n').filter(Boolean).map((line) => line.split('=')));
-    if (task.id !== id) throw new Error('Another folder helper took the task. Stop it before running these tests.');
+    for (;;) {
+      const { text } = await waiting;
+      if (text.startsWith(`id=${id}\n`)) break;
+      if (!text) throw new Error('Another folder helper took the task. Stop it before running these tests.');
+      waiting = this.helper('POST', '/poll', '{}');
+    }
 
     const folderId = createHash('md5').update(folder).digest('hex');
     await this.helper('POST', `/tasks/${id}/folder`, JSON.stringify({ folderId, name: folder.split(sep).at(-1), path: folder }));

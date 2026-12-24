@@ -8,7 +8,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('menu', 'install', 'start', 'stop', 'restart', 'open', 'check', 'repair', 'diagnostics', 'update', 'autostart-on', 'autostart-off', 'network-on', 'network-off', 'internet-on', 'internet-off', 'https-on', 'https-off', 'uninstall')]
+    [ValidateSet('menu', 'install', 'start', 'stop', 'restart', 'open', 'check', 'repair', 'diagnostics', 'update', 'autostart-on', 'autostart-off', 'network-on', 'network-off', 'internet-on', 'internet-off', 'https-on', 'https-off', 'password', 'uninstall')]
     [string]$Action = 'menu',
     [switch]$NoBrowser,
     [switch]$NonInteractive,
@@ -22,11 +22,12 @@ $script:VcrNoBrowser = [bool]$NoBrowser
 $script:VcrNonInteractive = [bool]$NonInteractive
 $script:VcrNoHelper = [bool]$NoHelper
 
-foreach ($file in @('Core', 'Config', 'Checks', 'Platform', 'Integration')) { . (Join-Path $PSScriptRoot "lib/$file.ps1") }
+foreach ($file in @('Core', 'Config', 'Checks', 'Platform', 'Integration', 'Account')) { . (Join-Path $PSScriptRoot "lib/$file.ps1") }
+if ($script:VcrIsWindows) { Add-VcrDockerToPath (Get-VcrDockerFolders) }
 
 function Install-Vcr {
     Write-VcrTitle 'Checking this computer'
-    $checks = Get-VcrChecks
+    $checks = Get-VcrChecks $true
     Show-VcrChecks $checks
     # A stopped engine or a busy port is handled while starting.
     $blocking = @($checks | Where-Object { $_.Status -eq 'failed' -and $_.Id -notin @('engine', 'ports') })
@@ -108,6 +109,7 @@ function Invoke-VcrAction([string]$Name) {
             Write-VcrTitle 'Checking this computer'
             Show-VcrChecks (Get-VcrChecks)
             Write-VcrTitle 'Checking Vcloudrunner'
+            if (-not (Test-Path -LiteralPath (Get-VcrConfigPath))) { Write-VcrNote 'Not installed yet. Choose "Install and start".'; return }
             [void](Show-VcrServiceStates)
             if (Test-VcrAgentRunning) { Write-VcrOk 'Folder helper' } else { Write-VcrProblem 'Folder helper is not running. Start Vcloudrunner to bring it back.' }
         }
@@ -122,6 +124,7 @@ function Invoke-VcrAction([string]$Name) {
         'internet-off' { Disable-VcrTunnel }
         'https-on' { Set-VcrTrustedHttps $true }
         'https-off' { Set-VcrTrustedHttps $false }
+        'password' { Set-VcrPassword }
         'uninstall' { Uninstall-Vcr }
     }
 }
@@ -157,13 +160,15 @@ function Show-VcrMenu {
         if (Test-VcrAutostart) { Write-Host '  9  Turn off automatic start' } else { Write-Host '  9  Start automatically after signing in' }
         Write-Host ' 10  Home network: let other devices open chosen applications'
         Write-Host ' 11  Internet access: publish chosen applications through Cloudflare'
-        Write-Host ' 12  Trust secure addresses (https://...localhost)'
+        if (Test-VcrTrustedHttps) { Write-Host ' 12  No longer trust secure addresses (https://...localhost)' } else { Write-Host ' 12  Trust secure addresses (https://...localhost)' }
+        Write-Host ' 13  Set a new password for the dashboard'
         Write-Host '  0  Close this window'
         Write-Host '     (type "uninstall" to remove Vcloudrunner)' -ForegroundColor DarkGray
         $choice = (Read-Host '  Your choice').Trim().ToLowerInvariant()
-        $actions = @{ '1' = 'start'; '2' = 'stop'; '3' = 'restart'; '4' = 'open'; '5' = 'check'; '6' = 'repair'; '7' = 'update'; '8' = 'diagnostics'; '12' = 'https-on'; 'uninstall' = 'uninstall' }
+        $actions = @{ '1' = 'start'; '2' = 'stop'; '3' = 'restart'; '4' = 'open'; '5' = 'check'; '6' = 'repair'; '7' = 'update'; '8' = 'diagnostics'; '13' = 'password'; 'uninstall' = 'uninstall' }
         if ($choice -eq '0' -or $choice -eq 'exit') { return }
         if ($choice -eq '9') { [void](Invoke-VcrSafely $(if (Test-VcrAutostart) { 'autostart-off' } else { 'autostart-on' })) }
+        elseif ($choice -eq '12') { [void](Invoke-VcrSafely $(if (Test-VcrTrustedHttps) { 'https-off' } else { 'https-on' })) }
         elseif ($choice -eq '10') {
             $config = Read-VcrEnvFile (Get-VcrConfigPath)
             $isOn = $config.Contains('VCR_NETWORK_BIND') -and $config['VCR_NETWORK_BIND'] -eq '0.0.0.0'
@@ -184,4 +189,5 @@ if (-not $NonInteractive -and $script:VcrIsWindows) {
     if (-not $succeeded) { [void](Read-Host '  Press Enter to close') }
     elseif ($Action -in @('check', 'stop', 'repair', 'update', 'diagnostics', 'uninstall', 'autostart-on')) { [void](Read-Host '  Press Enter to close') }
 }
-exit $(if ($succeeded) { 0 } else { 1 })
+# 2 tells Vcloudrunner.cmd that the person has already seen the explanation.
+exit $(if ($succeeded) { 0 } else { 2 })

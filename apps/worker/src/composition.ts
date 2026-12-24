@@ -28,6 +28,7 @@ import { VersionRetention } from './services/version-retention.js';
 import { createDeploymentJobProcessor } from './workers/deployment-job-processor.js';
 
 const PROXY_CHECK_MS = 2_500;
+const REMOVAL_GRACE_MS = 5 * 60_000;
 
 /** Creates every service of the worker once and connects them. */
 export function composeWorker() {
@@ -49,6 +50,7 @@ export function composeWorker() {
   const history = new ResourceHistory(() => control.sampleProjects(), (samples, keepDays) => repository.addResourceSamples(samples, keepDays));
   const fileCopies = new FileCopies(docker, runtime);
   const backups = new BackupTasks(new DatabaseCopies(docker, runtime), fileCopies);
+  const beingRemoved = new Set<string>();
   const reconciler = new RuntimeReconciler(
     {
       listDeploymentContainers: () => repository.listDeploymentContainers(),
@@ -60,7 +62,8 @@ export function composeWorker() {
     networks,
     ingress,
     logger,
-    fileCopies.paused
+    fileCopies.paused,
+    beingRemoved
   );
 
   const reconcile = async () => {
@@ -106,7 +109,15 @@ export function composeWorker() {
       readGitHead: (input) => readBranchHead(runProcess, input),
       syncRoutes: () => ingress.syncRoutes(),
       removeProject: async (projectId, options) => {
-        await retention.removeProject(projectId, options);
+        beingRemoved.add(projectId);
+        try {
+          await retention.removeProject(projectId, options);
+        } catch (error) {
+          beingRemoved.delete(projectId);
+          throw error;
+        }
+        // The API deletes the project itself right after this. Should that fail, it is repaired later.
+        setTimeout(() => beingRemoved.delete(projectId), REMOVAL_GRACE_MS).unref();
         await ingress.syncRoutes();
       },
       logger

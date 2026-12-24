@@ -25,7 +25,7 @@ export interface ReadinessInput {
   signal?: AbortSignal;
 }
 
-function describeExit(details: ContainerDetails | null) {
+function describeExit(details: Pick<ContainerDetails, 'exitCode' | 'outOfMemory'> | null) {
   if (details?.outOfMemory) {
     return new ReadinessError('out-of-memory', 'The application used more memory than its limit and was stopped.');
   }
@@ -59,7 +59,7 @@ export class ReadinessProbe {
 
       const details = await this.runtime.inspectContainer(input.containerId);
       if (!details || !details.running || details.restartCount > 0) {
-        throw describeExit(details);
+        throw describeExit(await this.findCause(details, startedAt));
       }
 
       const elapsed = this.now() - startedAt;
@@ -100,6 +100,16 @@ export class ReadinessProbe {
 
       await this.sleep(POLL_INTERVAL_MS);
     }
+  }
+
+  /** Docker restarts a stopped application within moments and then forgets why it stopped. */
+  private async findCause(details: ContainerDetails | null, startedAt: number) {
+    if (!details || details.outOfMemory || details.restartCount === 0) {
+      return details;
+    }
+    // The container was started shortly before this check.
+    const stop = await this.runtime.readLastStop(details.id, startedAt - 30_000).catch(() => null);
+    return stop ? { outOfMemory: stop.outOfMemory, exitCode: stop.exitCode ?? details.exitCode } : details;
   }
 
   /** Returns the HTTP status, or null when nothing speaks HTTP on the port yet. */

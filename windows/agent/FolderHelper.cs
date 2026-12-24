@@ -442,7 +442,17 @@ namespace Vcloudrunner
         {
             this.maxFiles = maxFiles;
             this.maxBytes = maxBytes;
-            Walk(new DirectoryInfo(root), "", "");
+            Walk(OpenFolder(root), "", "");
+        }
+
+        // Windows hides everything behind a path of more than 260 characters unless the long form is
+        // used, and nothing would tell that files are missing in the copy.
+        static DirectoryInfo OpenFolder(string root)
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT || root.StartsWith("\\\\?\\")) return new DirectoryInfo(root);
+            string full = Path.GetFullPath(root);
+            try { return new DirectoryInfo(full.StartsWith("\\\\") ? "\\\\?\\UNC\\" + full.Substring(2) : "\\\\?\\" + full); }
+            catch (ArgumentException) { return new DirectoryInfo(full); }
         }
 
         void Walk(DirectoryInfo directory, string prefix, string top)
@@ -699,12 +709,22 @@ namespace Vcloudrunner
             foreach (NetworkInterface network in NetworkInterface.GetAllNetworkInterfaces())
             {
                 IPInterfaceProperties properties = network.GetIPProperties();
-                // Virtual adapters of WSL and Docker have no gateway, so other devices cannot use them.
-                if (network.OperationalStatus != OperationalStatus.Up || properties.GatewayAddresses.Count == 0) continue;
+                List<IPAddress> routers = new List<IPAddress>();
+                foreach (GatewayIPAddressInformation gateway in properties.GatewayAddresses) routers.Add(gateway.Address);
+                if (network.OperationalStatus != OperationalStatus.Up || !LeadsToHomeNetwork(network.NetworkInterfaceType, routers)) continue;
                 foreach (UnicastIPAddressInformation address in properties.UnicastAddresses)
                     if (address.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(address.Address)) addresses.Add(FolderHelper.Json(address.Address.ToString()));
             }
             return addresses;
+        }
+
+        // Virtual adapters of WSL and Docker have no router, and a VPN names 0.0.0.0 or is a tunnel.
+        // Phones cannot open their addresses.
+        public static bool LeadsToHomeNetwork(NetworkInterfaceType type, IEnumerable<IPAddress> routers)
+        {
+            if (type == NetworkInterfaceType.Tunnel || type == NetworkInterfaceType.Ppp) return false;
+            foreach (IPAddress router in routers) if (router.AddressFamily == AddressFamily.InterNetwork && !IPAddress.Any.Equals(router)) return true;
+            return false;
         }
     }
 

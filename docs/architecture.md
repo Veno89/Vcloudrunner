@@ -7,11 +7,11 @@ are in the [plan](personal-hosting-plan.md#decisions).
 
 ```
  Browser ──▶ 127.0.0.1:8000 ─┐                          ┌─▶ dashboard (Next.js)
- Browser ──▶ 127.0.0.1:80/443┤                          ├─▶ api (Fastify) ──▶ postgres, redis
- Phone ────▶ :8100-8129 ─────┼─▶ caddy ─────────────────┤          │ queue        │ internal API
- Cloudflare ─▶ cloudflared ──┘   │                      │          ▼              ▼
-                                 │                      │        worker ──▶ Docker
-                                 └─▶ project networks ──┴─▶ applications ──▶ apps-postgres
+ Browser ──▶ 127.0.0.1:80/443┼─▶ edge ─┐                ├─▶ api (Fastify) ──▶ postgres, redis
+ Phone ────▶ :8100-8129 ─────┘         ├─▶ caddy ───────┤          │ queue        │ internal API
+ Cloudflare ─▶ cloudflared ────────────┘    │           │          ▼              ▼
+                                            │           │        worker ──▶ Docker
+                                            └─▶ project networks ─▶ applications ──▶ apps-postgres
  Windows: folder helper ──▶ /agent/v1/* (outgoing calls only)
 ```
 
@@ -23,6 +23,7 @@ are in the [plan](personal-hosting-plan.md#decisions).
 | `apps/worker` | The only service with the Docker socket: builds, starts, routes, measures, copies data |
 | `packages/project-analyzer` | Works out what a folder contains and writes the Dockerfile. Reads files, never runs them |
 | `packages/shared-types` | Types, sealing of secrets, names of containers, networks and volumes |
+| `edge` | Has the published ports and passes every connection on to Caddy (`apps/api/src/edge.ts`) |
 | `postgres` | Data of the platform |
 | `apps-postgres` | Databases of applications, a separate server |
 
@@ -41,6 +42,11 @@ whether Caddy still runs it, and everything every 30 seconds.
 | 8082 | not published | Scheduled requests of the API, with a token |
 
 Listeners for this computer refuse requests that come from the networks of hosted applications.
+
+The ports do not belong to Caddy itself. Caddy joins the network of every project, and after a restart
+Docker Desktop leads published ports through any one of the networks of a container. Caddy would then
+refuse everybody, and deleting that one project would cut off every address. `edge` only has the network
+of the platform.
 
 ## Isolation
 

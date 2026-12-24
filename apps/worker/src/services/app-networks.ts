@@ -6,6 +6,7 @@ import type { ContainerRuntimeManager } from './runtime/container-runtime-manage
 
 const SUBNET_PREFIX = '10.213';
 const SUBNET_ATTEMPTS = 8;
+const REMOVE_ATTEMPTS = 5;
 const NETWORK_PREFIX = 'vcloudrunner-project-';
 
 /** Name under which hosted applications reach the application database server. */
@@ -80,15 +81,25 @@ export class AppNetworks {
   }
 
   async removeByName(name: string): Promise<void> {
-    const network = (await this.runtime.listNetworks()).find((item) => item.name === name);
-    if (!network) {
-      return;
-    }
+    for (let attempt = 1; ; attempt += 1) {
+      const network = (await this.runtime.listNetworks()).find((item) => item.name === name);
+      if (!network) {
+        return;
+      }
 
-    for (const containerId of network.containerIds) {
-      await this.runtime.disconnectFromNetwork(name, containerId);
+      for (const containerId of network.containerIds) {
+        await this.runtime.disconnectFromNetwork(name, containerId);
+      }
+      try {
+        await this.runtime.removeNetwork(name);
+        return;
+      } catch (error) {
+        // The regular check of all projects may have attached the proxy again in between.
+        if (attempt >= REMOVE_ATTEMPTS || !/active endpoints/i.test(error instanceof Error ? error.message : '')) {
+          throw error;
+        }
+      }
     }
-    await this.runtime.removeNetwork(name);
   }
 
   private async create(name: string, projectId: string, usedSubnets: Set<string>) {

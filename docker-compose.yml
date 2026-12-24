@@ -219,14 +219,6 @@ services:
     <<: *service
     image: caddy:2.8
     command: ['caddy', 'run', '--config', '/etc/caddy/caddy.json']
-    ports:
-      # Dashboard and local applications: this computer only.
-      - '127.0.0.1:${VCR_DASHBOARD_PORT:-8000}:8000'
-      - '127.0.0.1:${VCR_APPS_PORT:-80}:8080'
-      - '127.0.0.1:${VCR_APPS_HTTPS_PORT:-443}:8443'
-      # Home-network applications. Nothing listens on a port until an application is opened up,
-      # and the address stays on this computer until home-network access is switched on.
-      - '${VCR_NETWORK_BIND:-127.0.0.1}:8100-8129:8100-8129'
     volumes:
       - ./infra/caddy/caddy.json:/etc/caddy/caddy.json:ro
       - caddy_admin:/run/caddy-admin
@@ -236,6 +228,37 @@ services:
     mem_limit: 256m
     healthcheck:
       test: ['CMD', 'test', '-S', '/run/caddy-admin/admin.sock']
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_interval: 1s
+      start_period: 20s
+
+  # Passes connections from this computer on to the proxy. The proxy joins the network of every
+  # project, and Docker Desktop leads published ports through any one of them after a restart. This
+  # service stays in one network, so its ports always work.
+  edge:
+    <<: *hardened
+    image: vcloudrunner-platform/api
+    command: ['node', 'apps/api/dist/edge.js']
+    ports:
+      # Dashboard and local applications: this computer only.
+      - '127.0.0.1:${VCR_DASHBOARD_PORT:-8000}:8000'
+      - '127.0.0.1:${VCR_APPS_PORT:-80}:8080'
+      - '127.0.0.1:${VCR_APPS_HTTPS_PORT:-443}:8443'
+      # Home-network applications. Nothing listens on a port until an application is opened up,
+      # and the address stays on this computer until home-network access is switched on.
+      - '${VCR_NETWORK_BIND:-127.0.0.1}:8100-8129:8100-8129'
+    depends_on:
+      caddy:
+        condition: service_healthy
+      # Its image is built there.
+      api:
+        condition: service_started
+    networks: [platform]
+    mem_limit: 128m
+    healthcheck:
+      test: ['CMD', 'nc', '-z', '127.0.0.1', '8000']
       interval: 15s
       timeout: 5s
       retries: 8

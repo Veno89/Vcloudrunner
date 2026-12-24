@@ -11,7 +11,8 @@ import {
   DeploymentNotFoundError,
   DeploymentQueueUnavailableError,
   InvalidProjectServiceError,
-  ProjectNotFoundError
+  ProjectNotFoundError,
+  RuntimeActionRejectedError
 } from '../../server/domain-errors.js';
 
 process.env.DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/vcloudrunner';
@@ -1027,7 +1028,7 @@ for (const disallowedStatus of ['failed', 'stopped'] as const) {
   });
 }
 
-function createRollbackHarness(source: Record<string, unknown>, options: { currentId?: string; projectOverrides?: Record<string, unknown>; snapshotId?: string } = {}) {
+function createRollbackHarness(source: Record<string, unknown>, options: { currentId?: string; current?: Record<string, unknown>; startError?: Error; projectOverrides?: Record<string, unknown>; snapshotId?: string } = {}) {
   const enqueued: Array<Record<string, unknown>> = [];
   const controlled: string[] = [];
   const service = new DeploymentsService(
@@ -1036,7 +1037,7 @@ function createRollbackHarness(source: Record<string, unknown>, options: { curre
     {
       deploymentsRepository: {
         findById: async () => source,
-        findCurrentByService: async () => (options.currentId ? { id: options.currentId, status: 'running' } : undefined),
+        findCurrentByService: async () => options.current ?? (options.currentId ? { id: options.currentId, status: 'running' } : undefined),
         findLatestReadySnapshot: async () => (options.snapshotId ? { id: options.snapshotId } : undefined),
         createIfNoActiveDeployment: async () => createdDeployment,
         markFailed: async () => undefined
@@ -1045,7 +1046,10 @@ function createRollbackHarness(source: Record<string, unknown>, options: { curre
       projectDomainsRepository: { listDomains: async () => [] } as never,
       environmentRepository: { listByProject: async () => [] } as never,
       runtime: {
-        start: async (id: string) => { controlled.push(`start ${id}`); },
+        start: async (id: string) => {
+          if (options.startError) throw options.startError;
+          controlled.push(`start ${id}`);
+        },
         stop: async (id: string) => { controlled.push(`stop ${id}`); },
         restart: async (id: string) => { controlled.push(`restart ${id}`); }
       } as never
@@ -1090,6 +1094,18 @@ test('folder projects deploy their latest copy, and explain when there is none',
     withoutCopy.service.createDeployment({ projectId: project.id, correlationId: 'corr' }),
     ProjectSourceMissingError
   );
+});
+
+test('a stopped application starts from its stored version when its container is gone', async () => {
+  const current = { id: 'dep-1', status: 'stopped', serviceName: 'app', imageTag: 'vcloudrunner/demo-project:1', metadata: {} };
+  const gone = new RuntimeActionRejectedError('APP_NOT_AVAILABLE', 'not on this computer any more', 404);
+  const { service, enqueued } = createRollbackHarness({}, { current, startError: gone });
+  assert.deepEqual(await service.controlServices({ projectId: project.id, action: 'start' }), { services: ['app'] });
+  assert.deepEqual(enqueued[0]?.source, { type: 'built-image', imageTag: 'vcloudrunner/demo-project:1', fromDeploymentId: 'dep-1' });
+
+  const other = createRollbackHarness({}, { current, startError: new RuntimeActionRejectedError('APP_NOT_READY', 'it stopped', 409) });
+  await assert.rejects(other.service.controlServices({ projectId: project.id, action: 'start' }), { code: 'APP_NOT_READY' });
+  assert.deepEqual(other.enqueued, []);
 });
 
 test('starting a project skips services that already run', async () => {

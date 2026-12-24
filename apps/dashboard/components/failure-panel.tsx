@@ -38,7 +38,7 @@ export function FailurePanel({ project, deployment, output, previousVersionRuns 
         </>
       )}
     >
-      <p>{help.reason} {previousVersionRuns ? 'The previous version is still running, so visitors notice nothing.' : 'Nothing is running at the moment.'}</p>
+      <p>{help.reason} {previousVersionRuns ? 'The previous version is running, so the application can still be opened.' : 'Nothing is running at the moment.'}</p>
       {deployment.errorMessage ? <p className="mt-2 whitespace-pre-line break-words border-l-2 border-current/30 pl-3 font-mono text-xs text-foreground/90">{deployment.errorMessage.split('\n').slice(0, 5).join('\n')}</p> : null}
       <ul className="mt-2 list-disc space-y-1 pl-4 text-foreground">{help.steps.map((step) => <li key={step}>{step}</li>)}</ul>
       <details className="mt-3">

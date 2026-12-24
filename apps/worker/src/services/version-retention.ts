@@ -11,7 +11,7 @@ import type { DeploymentStateRepository } from './deployment-state.repository.js
 import type { ContainerRuntimeManager } from './runtime/container-runtime-manager.js';
 import type { DeploymentImageBuilder } from './runtime/deployment-image-builder.js';
 
-type RetentionState = Pick<DeploymentStateRepository, 'listExpiredImages' | 'isImageInUse' | 'forgetImage' | 'takeExpiredSnapshots'>;
+type RetentionState = Pick<DeploymentStateRepository, 'listExpiredImages' | 'listProjectImages' | 'isImageInUse' | 'forgetImage' | 'takeExpiredSnapshots'>;
 
 /** Removes old versions. Only resources that carry this platform's labels are ever touched. */
 export class VersionRetention {
@@ -48,10 +48,10 @@ export class VersionRetention {
     }
     await this.networks.remove(projectId);
 
-    for (const image of await this.docker.listImages({ filters: { label } })) {
-      for (const tag of image.RepoTags ?? []) {
-        await this.images.removeImage(tag);
-      }
+    // Images that were downloaded instead of built carry no labels, but the database names them.
+    const built = (await this.docker.listImages({ filters: { label } })).flatMap((image) => image.RepoTags ?? []);
+    for (const tag of new Set([...built, ...await this.state.listProjectImages(projectId)])) {
+      await this.images.removeImage(tag);
     }
 
     if (options.deleteData) {

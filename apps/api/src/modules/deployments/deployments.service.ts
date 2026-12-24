@@ -24,7 +24,8 @@ import {
   InvalidProjectServiceError,
   NotEnoughDiskSpaceError,
   ProjectNotFoundError,
-  ProjectSourceMissingError
+  ProjectSourceMissingError,
+  RuntimeActionRejectedError
 } from '../../server/domain-errors.js';
 import { CryptoService } from '../../services/crypto.service.js';
 import { WorkerRuntimeClient, type WorkerRuntime } from '../../services/worker-runtime.client.js';
@@ -122,6 +123,8 @@ interface DeploymentsServiceDependencies {
   /** Free space on the disk of this computer, which containers cannot see. Null when unknown. */
   getFreeDiskBytes?: () => number | null;
 }
+
+type StoredVersion = NonNullable<Awaited<ReturnType<DeploymentsRepository['findById']>>>;
 
 export class DeploymentsService {
   private readonly deploymentsRepository: DeploymentsRepository;
@@ -497,6 +500,11 @@ export class DeploymentsService {
       throw new DeploymentRollbackNotAllowedError('unavailable');
     }
 
+    return this.deployStoredVersion({ ...source, imageTag: source.imageTag }, input);
+  }
+
+  /** Starts the stored image of a version in a new container. Nothing is built. */
+  private deployStoredVersion(source: StoredVersion & { imageTag: string }, input: { projectId: string; correlationId: string }) {
     const metadata = this.normalizeMetadata(source.metadata);
 
     return this.createDeployment({
@@ -531,7 +539,16 @@ export class DeploymentsService {
       if (!current || (input.action === 'stop' && current.status !== 'running') || (input.action === 'start' && current.status === 'running')) {
         continue;
       }
-      await this.runtime[input.action](current.id);
+      try {
+        await this.runtime[input.action](current.id);
+      } catch (error) {
+        // The container of a stopped application is gone after uninstalling and installing again,
+        // but its version is still stored.
+        if (input.action === 'stop' || !current.imageTag || !(error instanceof RuntimeActionRejectedError) || error.code !== 'APP_NOT_AVAILABLE') {
+          throw error;
+        }
+        await this.deployStoredVersion({ ...current, imageTag: current.imageTag }, { projectId: project.id, correlationId: `start-${current.id}` });
+      }
       affected.push(service.name);
     }
 

@@ -176,8 +176,11 @@ export const createHostAgentRoutes = (
   app.post('/poll', async (request, reply) => {
     const host = z.object({ host: hostSchema.optional() }).safeParse(request.body);
     const abandoned = new AbortController();
-    request.raw.socket.once('close', () => abandoned.abort());
-    const task = await agent.poll(host.success ? (host.data.host as HostMetrics | undefined) ?? null : null, abandoned.signal);
+    // The proxy keeps the connection open for the next request, so the listener has to go again.
+    const { socket } = request.raw;
+    const onClose = () => abandoned.abort();
+    socket.once('close', onClose);
+    const task = await agent.poll(host.success ? (host.data.host as HostMetrics | undefined) ?? null : null, abandoned.signal).finally(() => socket.off('close', onClose));
     return reply.type('text/plain').send(task ? describeTask(task) : '');
   });
 

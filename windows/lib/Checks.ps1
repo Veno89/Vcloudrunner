@@ -35,6 +35,20 @@ function Test-VcrWsl {
     return New-VcrCheck 'wsl' 'Windows Subsystem for Linux' 'ok' 'Installed'
 }
 
+function Get-VcrDockerFolders {
+    # For all users of the computer, and for one user, which is what the installer suggests now.
+    return @((Join-Path $env:ProgramFiles 'Docker\Docker'), (Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop'))
+}
+
+function Add-VcrDockerToPath([string[]]$Folders) {
+    # Windows tells programs that were already open nothing about a new installation.
+    if (Get-Command 'docker.exe' -ErrorAction SilentlyContinue) { return }
+    foreach ($folder in $Folders) {
+        $programs = Join-Path $folder 'resources\bin'
+        if (Test-Path -LiteralPath (Join-Path $programs 'docker.exe')) { $env:Path = "$programs;$env:Path"; return }
+    }
+}
+
 function Test-VcrDockerInstalled {
     $result = Invoke-VcrTool 'docker' @('--version') 20
     if ($result.Missing -or $result.ExitCode -ne 0) {
@@ -55,7 +69,8 @@ function Get-VcrDockerInfo {
     return [pscustomobject]@{ OsType = $parts[0]; MemoryBytes = [long]$parts[1]; Cpus = [int]$parts[2]; Version = $parts[3]; Name = $parts[4] }
 }
 
-function Test-VcrDockerEngine($Info) {
+function Test-VcrDockerEngine($Info, [bool]$StartsNext = $false) {
+    if (-not $Info -and $StartsNext) { return New-VcrCheck 'engine' 'Docker engine' 'skipped' 'Docker Desktop is closed. It is started in a moment.' }
     if (-not $Info) { return New-VcrCheck 'engine' 'Docker engine' 'failed' 'Docker Desktop is not running.' 'Start Docker Desktop from the Start menu and wait until it says that the engine is running.' }
     if ($Info.OsType -ne 'linux') { return New-VcrCheck 'engine' 'Docker engine' 'failed' 'Docker Desktop is set to Windows containers.' 'Right-click the Docker icon near the clock and choose "Switch to Linux containers".' }
     return New-VcrCheck 'engine' 'Docker engine' 'ok' "Version $($Info.Version), Linux containers"
@@ -105,7 +120,11 @@ function Test-VcrPorts($Config) {
 function Test-VcrHomeNetwork($Config) {
     # Only reads the settings of Windows. Changing them is up to the person.
     if (-not $Config.Contains('VCR_NETWORK_BIND') -or $Config['VCR_NETWORK_BIND'] -eq '127.0.0.1' -or -not $script:VcrIsWindows) { return $null }
-    try { $public = @(Get-NetConnectionProfile -ErrorAction Stop | Where-Object { $_.NetworkCategory -eq 'Public' }) }
+    try {
+        # A VPN has a profile as well, but no router. Phones never come through it.
+        $connections = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Where-Object { $_.NextHop -ne '0.0.0.0' } | ForEach-Object { $_.InterfaceIndex })
+        $public = @(Get-NetConnectionProfile -ErrorAction Stop | Where-Object { $_.NetworkCategory -eq 'Public' -and $_.InterfaceIndex -in $connections })
+    }
     catch { return $null }
     if ($public.Count -gt 0) {
         return New-VcrCheck 'network' 'Home network' 'warning' "Windows treats `"$($public[0].Name)`" as a public network, so other devices are usually blocked." 'If this is your home network, open Settings > Network & internet, choose the connection and select Private network.'
@@ -114,14 +133,15 @@ function Test-VcrHomeNetwork($Config) {
 }
 
 function Test-VcrProxyRunning {
-    $result = Invoke-VcrTool 'docker' @('ps', '--quiet', '--filter', "label=com.docker.compose.project=$($script:VcrComposeProject)", '--filter', 'label=com.docker.compose.service=caddy')
-    return $result.ExitCode -eq 0 -and $result.Output.Trim() -ne ''
+    # Whichever service has the ports: before December 2026 it was the proxy itself.
+    $result = Invoke-VcrTool 'docker' @('ps', '--filter', "label=com.docker.compose.project=$($script:VcrComposeProject)", '--format', '{{.Ports}}')
+    return $result.ExitCode -eq 0 -and $result.Output.Contains('->')
 }
 
-function Get-VcrChecks {
+function Get-VcrChecks([bool]$StartsNext = $false) {
     $checks = @((Test-VcrWindowsVersion), (Test-VcrWsl), (Test-VcrDockerInstalled))
     $info = $(if ($checks[2].Status -eq 'ok') { Get-VcrDockerInfo } else { $null })
-    $checks += @((Test-VcrDockerEngine $info), (Test-VcrMemory $info), (Test-VcrDisk))
+    $checks += @((Test-VcrDockerEngine $info $StartsNext), (Test-VcrMemory $info), (Test-VcrDisk))
     if ($info) { $checks += Test-VcrPorts (Read-VcrEnvFile (Get-VcrConfigPath)) }
     $network = Test-VcrHomeNetwork (Read-VcrEnvFile (Get-VcrConfigPath))
     if ($network) { $checks += $network }

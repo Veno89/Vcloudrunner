@@ -48,7 +48,8 @@ npm run typecheck
 npm test
 ```
 
-`npm test` needs neither Docker nor a database. The end-to-end tests run against a real installation
+`npm test` needs neither Docker nor a database. `npm run test:windows` tests the launcher and the folder
+helper on a Windows computer and changes nothing on it. The end-to-end tests run against a real installation
 and create and remove projects whose names start with "e2e". Use a separate test installation:
 
 ```bash
@@ -59,6 +60,5 @@ pwsh -File windows/Vcloudrunner.ps1 start -NoHelper -NonInteractive
 npm run test:e2e
 ```
 
-The launcher also works on Linux with PowerShell 7, which is how it is tested during development.
-What still has to be confirmed on a real Windows computer is listed in
-[Windows verification](docs/windows-verification.md).
+The launcher also works on Linux with PowerShell 7. What was confirmed on a real Windows computer, and
+what was not, is listed in [Windows verification](docs/windows-verification.md).

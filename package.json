@@ -15,6 +15,7 @@
     "dev:api": "npm --workspace @vcloudrunner/api run dev",
     "dev:worker": "npm --workspace @vcloudrunner/worker run dev",
     "dev:dashboard": "npm --workspace @vcloudrunner/dashboard run dev",
+    "test:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File tests/windows/run.ps1",
     "test:e2e": "node tests/e2e/run.mjs"
   },
   "devDependencies": {

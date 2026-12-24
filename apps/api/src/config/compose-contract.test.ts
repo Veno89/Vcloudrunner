@@ -29,10 +29,12 @@ test('the project name is fixed, so data is found again after the folder is rena
   assert.equal(compose.name, 'vcloudrunner');
 });
 
-test('only the proxy publishes ports, and only on this computer by default', () => {
+test('only one service publishes ports, on this computer by default, and it never joins other networks', () => {
+  // With several networks, Docker Desktop leads ports through any of them after a restart.
+  assert.deepEqual(compose.services.edge?.networks, ['platform']);
   for (const [name, service] of services) {
     for (const port of service.ports ?? []) {
-      assert.equal(name, 'caddy', `${name} must not publish ports`);
+      assert.equal(name, 'edge', `${name} must not publish ports`);
       assert.match(port, /^(127\.0\.0\.1:|\$\{VCR_NETWORK_BIND:-127\.0\.0\.1\}:)/);
     }
   }

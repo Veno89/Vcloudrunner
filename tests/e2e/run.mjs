@@ -241,10 +241,15 @@ const tests = {
     assert.equal(latest.status, 'running', `${latest.errorCode}: ${latest.errorMessage}`);
     assert.equal(JSON.parse((await platform.open(app.slug)).text).version, 2);
 
-    // The proxy loses its memory, and the database restarts.
+    // The proxy loses its memory, and the database restarts. Afterwards the network of any project
+    // can go away without touching the others.
+    const other = await deploy('static-site', { name: 'interrupted neighbour' });
     docker('restart', '--time', '1', 'vcloudrunner-caddy-1', 'vcloudrunner-postgres-1', 'vcloudrunner-redis-1');
     await eventually(async () => assert.equal((await platform.open(app.slug)).status, 200), 60);
     await eventually(async () => assert.equal((await platform.api('GET', `/overview?projectId=${app.id}`)).projects.length, 1), 60);
+    await eventually(() => platform.api('DELETE', `/projects/${other.id}?deleteData=true`), 60);
+    created.splice(created.indexOf(other.id), 1);
+    assert.equal((await platform.open(app.slug)).status, 200, 'other projects do not depend on it');
   },
 
   async backups() {
@@ -378,10 +383,17 @@ const tests = {
   async missing() {
     const app = await deploy('storage-app', { name: 'missing' });
     await platform.open(app.slug, '/write');
+    const removeContainer = () => execFileSync('docker', ['rm', '--force', execFileSync('docker', ['ps', '--all', '--quiet', '--filter', `label=vcloudrunner.project-id=${app.id}`], { encoding: 'utf8' }).trim()]);
     // Somebody deletes the container in Docker Desktop.
-    execFileSync('docker', ['rm', '--force', execFileSync('docker', ['ps', '--quiet', '--filter', `label=vcloudrunner.project-id=${app.id}`], { encoding: 'utf8' }).trim()]);
+    removeContainer();
     await eventually(async () => assert.equal((await platform.open(app.slug)).text, 'x'), 90);
     assert.equal((await platform.deployments(app.id))[0].status, 'running');
+
+    // A stopped application stays stopped, and starts from its stored version when a person wants it.
+    await platform.api('POST', `/projects/${app.id}/control`, { action: 'stop' });
+    removeContainer();
+    assert.deepEqual(await platform.api('POST', `/projects/${app.id}/control`, { action: 'start' }), { services: ['app'] });
+    await eventually(async () => assert.equal((await platform.open(app.slug)).text, 'x'), 60);
   },
 
   async refusals() {

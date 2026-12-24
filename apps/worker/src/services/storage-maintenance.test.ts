@@ -21,10 +21,13 @@ function createHarness() {
   const volumes: Record<string, Record<string, string>> = {
     kept: appData(PROJECT), orphan: appData(id('b'), { 'vcloudrunner.project-name': 'Old shop' }), foreign: { 'com.example': 'x' }, database: { 'com.docker.compose.project': 'vcloudrunner', 'com.docker.compose.volume': 'apps_postgres_data' }
   };
+  const Labels = { 'vcloudrunner.managed': 'true' };
   const images = [
-    { Id: '1', RepoTags: [`vcloudrunner/shop:${id('1')}`], Size: 500, SharedSize: 300 },
-    { Id: '2', RepoTags: [`vcloudrunner/shop:${id('2')}`], Size: 900, SharedSize: 300 },
-    { Id: '3', RepoTags: [`vcloudrunner/new:${id('3')}`], Size: 100, SharedSize: 0 },
+    { Id: '1', RepoTags: [`vcloudrunner/shop:${id('1')}`], Labels, Size: 500, SharedSize: 300 },
+    { Id: '2', RepoTags: [`vcloudrunner/shop:${id('2')}`], Labels, Size: 900, SharedSize: 300 },
+    { Id: '3', RepoTags: [`vcloudrunner/new:${id('3')}`], Labels, Size: 100, SharedSize: 0 },
+    // Made by an early version of the platform, which set no labels.
+    { Id: '6', RepoTags: [`vcloudrunner/shop:${id('9')}`], Labels: null, Size: 1_000, SharedSize: 0 },
     { Id: '4', RepoTags: ['vcloudrunner-platform/api'], Size: 50, SharedSize: 0 },
     { Id: '5', RepoTags: ['postgres:16', 'vcloudrunner/notes:latest'], Size: 5_000, SharedSize: 0 }
   ];
@@ -49,7 +52,7 @@ function createHarness() {
 
 test('usage separates versions, leftovers and files of deleted projects', async () => {
   const usage = await createHarness().service.usage();
-  assert.deepEqual(usage.versions, { count: 3, bytes: 900 });
+  assert.deepEqual(usage.versions, { count: 4, bytes: 1_900 });
   assert.deepEqual(usage.leftovers, { count: 1, bytes: 600 });
   assert.equal(usage.platformBytes, 50);
   assert.equal(usage.databaseBytes, 10);

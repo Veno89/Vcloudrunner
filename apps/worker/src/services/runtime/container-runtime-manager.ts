@@ -70,6 +70,8 @@ export interface ContainerRuntimeManager {
   findContainerByLabels(labels: Record<string, string>): Promise<string | null>;
   listManagedContainers(filter?: { projectId?: string; serviceName?: string }): Promise<ManagedContainerSummary[]>;
   inspectContainer(containerId: string): Promise<ContainerDetails | null>;
+  /** Why a container stopped before Docker restarted it, which its current state no longer tells. */
+  readLastStop(containerId: string, sinceMs: number): Promise<Pick<ContainerDetails, 'exitCode' | 'outOfMemory'>>;
   createVolume(name: string, labels: Record<string, string>): Promise<void>;
   startContainer(input: StartContainerInput): Promise<{ containerId: string }>;
   startExistingContainer(containerId: string): Promise<void>;

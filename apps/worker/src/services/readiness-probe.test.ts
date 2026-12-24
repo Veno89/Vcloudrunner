@@ -9,7 +9,7 @@ const running: ContainerDetails = {
   restartCount: 0, startedAt: null, health: 'none', memoryLimitBytes: null
 };
 
-function createProbe(options: { answers?: string[]; details?: Array<Partial<ContainerDetails>> }) {
+function createProbe(options: { answers?: string[]; details?: Array<Partial<ContainerDetails>>; lastStop?: { exitCode: number | null; outOfMemory: boolean } }) {
   let time = 0;
   const answers = [...(options.answers ?? [])];
   const details = [...(options.details ?? [])];
@@ -17,6 +17,7 @@ function createProbe(options: { answers?: string[]; details?: Array<Partial<Cont
   const probe = new ReadinessProbe(
     {
       inspectContainer: async () => ({ ...running, ...(details.length > 1 ? details.shift() : details[0]) }),
+      readLastStop: async () => options.lastStop ?? Promise.reject(new Error('Docker does not remember')),
       exec: async (_id: string, command: string[]) => {
         commands.push(command);
         return { exitCode: 0, output: (answers.length > 1 ? answers.shift() : answers[0]) ?? '' };
@@ -54,6 +55,13 @@ test('explains crashes, memory limits, silence and server errors', async () => {
   await assert.rejects(createProbe({ details: [{ restartCount: 1, outOfMemory: true }] }).probe.waitUntilReady(input), failure('out-of-memory'));
   await assert.rejects(createProbe({}).probe.waitUntilReady(input), /nothing answers on port 3000/);
   await assert.rejects(createProbe({ answers: ['HTTP/1.1 500 Error'] }).probe.waitUntilReady(input), /error 500/);
+});
+
+test('explains a crash although Docker has already restarted the application', async () => {
+  const details = [{ restartCount: 1 }];
+  await assert.rejects(createProbe({ details, lastStop: { exitCode: 137, outOfMemory: true } }).probe.waitUntilReady(input), failure('out-of-memory'));
+  await assert.rejects(createProbe({ details, lastStop: { exitCode: 3, outOfMemory: false } }).probe.waitUntilReady(input), /exit code 3/);
+  await assert.rejects(createProbe({ details }).probe.waitUntilReady(input), failure('exited'));
 });
 
 test('a background worker is ready once it keeps running', async () => {

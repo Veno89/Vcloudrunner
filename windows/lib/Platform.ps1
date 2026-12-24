@@ -15,8 +15,8 @@ function Start-VcrDockerDesktop {
     Write-VcrStep 'Starting Docker Desktop (this can take a few minutes)'
     $started = Invoke-VcrTool 'docker' @('desktop', 'start', '--detach') 60
     if ($started.ExitCode -ne 0) {
-        $program = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
-        if (Test-Path -LiteralPath $program) { Start-Process -FilePath $program | Out-Null }
+        $program = Get-VcrDockerFolders | ForEach-Object { Join-Path $_ 'Docker Desktop.exe' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if ($program) { Start-Process -FilePath $program | Out-Null }
     }
     for ($second = 0; $second -lt 240; $second += 3) {
         if (Get-VcrDockerInfo) { return }
@@ -64,6 +64,7 @@ $script:VcrServiceNames = [ordered]@{
     'worker'        = 'Deployment service'
     'dashboard'     = 'Dashboard'
     'caddy'         = 'Web addresses'
+    'edge'          = 'Connection to this computer'
 }
 
 function Show-VcrServiceStates {
@@ -72,7 +73,7 @@ function Show-VcrServiceStates {
     foreach ($service in $script:VcrServiceNames.Keys) {
         $state = $(if ($states.Contains($service)) { $states[$service] } else { 'not started' })
         if ($state -eq 'healthy') { Write-VcrOk $script:VcrServiceNames[$service] }
-        else { $healthy = $false; Write-VcrProblem "$($script:VcrServiceNames[$service]) is $state" }
+        else { $healthy = $false; Write-VcrProblem "$($script:VcrServiceNames[$service]): $state" }
     }
     return $healthy
 }
@@ -171,7 +172,7 @@ function Repair-Vcr {
     Write-VcrStep 'Your applications, databases and settings are kept.'
     Start-VcrDockerDesktop
     $config = Initialize-VcrConfig
-    [void](Invoke-VcrCompose @('stop', 'caddy') 60)
+    [void](Invoke-VcrCompose @('stop', 'edge', 'caddy') 60)
     foreach ($name in $script:VcrPortChoices.Keys) {
         if (-not (Test-VcrPortFree ([int]$config[$name]))) {
             $old = $config[$name]

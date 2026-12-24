@@ -311,6 +311,10 @@ export class DeploymentStateRepository {
     return this.listColumn('select distinct image_tag as value from deployments where image_tag is not null');
   }
 
+  listProjectImages(projectId: string) {
+    return this.listColumn('select distinct image_tag as value from deployments where project_id = $1 and image_tag is not null', [projectId]);
+  }
+
   listSnapshotIds() {
     return this.listColumn('select id as value from source_snapshots');
   }

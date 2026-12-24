@@ -35,3 +35,12 @@ jobs:
 
       - name: Build workspaces
         run: npm run build
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Test the launcher and the folder helper
+        run: npm run test:windows
