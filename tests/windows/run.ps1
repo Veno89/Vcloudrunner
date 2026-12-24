@@ -19,7 +19,12 @@ function Assert-Equal($Actual, $Expected, [string]$What) {
 
 function Test-Case([string]$Name, [scriptblock]$Body) {
     try { & $Body; Write-Host "ok    $Name" }
-    catch { $script:failures++; Write-Host "FAIL  $Name`: $($_.Exception.Message)" -ForegroundColor Red }
+    catch {
+        $script:failures++
+        Write-Host "FAIL  $Name`: $($_.Exception.Message)" -ForegroundColor Red
+        # GitHub shows this beside the result, where nobody has to open the log.
+        if ($env:GITHUB_ACTIONS) { Write-Host "::error::$Name`: $($_.Exception.Message)" }
+    }
 }
 
 foreach ($file in @('Core', 'Config', 'Checks', 'Platform', 'Integration', 'Account')) { . (Join-Path $root "windows/lib/$file.ps1") }
@@ -70,7 +75,8 @@ Test-Case 'the settings file is only readable for this account, administrators a
     $path = Join-Path $work 'secret.env'
     Write-VcrFile $path "A=1`n"
     Protect-VcrFile $path
-    $rules = @((Get-Acl -LiteralPath $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object)
+    # Not Get-Acl: a start from PowerShell 7 leaves modules in the way that this version cannot load.
+    $rules = @([IO.File]::GetAccessControl($path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object)
     $expected = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544') | Sort-Object
     Assert-Equal ($rules -join ' ') ($expected -join ' ') 'who may read it'
     Write-VcrFile $path "A=2`n"

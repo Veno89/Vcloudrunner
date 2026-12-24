@@ -43,4 +43,6 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Test the launcher and the folder helper
+        # As Windows starts it, and not from PowerShell 7, which hands on modules of its own.
+        shell: cmd
         run: npm run test:windows
