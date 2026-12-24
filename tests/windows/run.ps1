@@ -104,7 +104,8 @@ Test-Case 'Docker Desktop is found in the folder of one user, also right after i
     [IO.File]::WriteAllText("$folder\resources\bin\docker.exe", '')
     $before = $env:Path
     try {
-        $env:Path = Join-Path $env:SystemRoot 'System32'
+        # Nothing is found here at first. Servers have a docker.exe in the folder of Windows itself.
+        $env:Path = $work
         Add-VcrDockerToPath @((Join-Path $work 'nothing here'), $folder)
         Assert-Equal (Get-Command 'docker.exe').Source "$folder\resources\bin\docker.exe" 'the program that is found'
         $once = $env:Path
