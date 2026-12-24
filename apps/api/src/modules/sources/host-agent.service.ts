@@ -9,10 +9,10 @@ const CONNECTED_WITHIN_MS = POLL_WAIT_MS + 15_000;
 
 export interface HostAgentTask {
   id: string;
-  /** Set to copy a folder that was chosen before. Empty to let the person choose one. */
+  /** Set to copy or read a folder that was chosen before. Empty to let the person choose one. */
   folderId: string | null;
   /** Empty for copying a project folder. */
-  kind?: 'choose-backup-folder' | 'save-backup' | 'open-backup' | 'notify' | 'ask-assistant';
+  kind?: 'choose-backup-folder' | 'save-backup' | 'open-backup' | 'notify' | 'ask-assistant' | 'apply-changes' | 'undo-changes';
   /** Further details for the helper, one line each. */
   fields?: Record<string, string>;
 }

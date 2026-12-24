@@ -1,8 +1,29 @@
+export interface DiffLine {
+  type: 'same' | 'added' | 'removed' | 'gap';
+  text: string;
+}
+
+/** A step the assistant suggests. Nothing happens before the person confirms it. */
+export interface AssistantAction {
+  id: string;
+  title: string;
+  reason: string | null;
+  details: string[];
+  warning: string | null;
+  confirmation: string | null;
+  input: { label: string } | null;
+  files: Array<{ path: string; isNew: boolean; lines: DiffLine[] }> | null;
+  status: 'suggested' | 'running' | 'done' | 'failed' | 'dismissed';
+  result: string | null;
+  canUndo: boolean;
+}
+
 export interface AssistantMessage {
   id: string;
   from: 'person' | 'assistant';
   text: string;
   at: string;
+  actions: AssistantAction[];
 }
 
 export interface AssistantConversation {
@@ -10,6 +31,17 @@ export interface AssistantConversation {
   answering: boolean;
   messages: AssistantMessage[];
   error: { code: string; message: string } | null;
+}
+
+/** Whether something is going on that the page has to ask about again. */
+export function isWorking(conversation: AssistantConversation): boolean {
+  return conversation.answering || conversation.messages.some((message) => message.actions.some((action) => action.status === 'running'));
+}
+
+/** Once every suggested step was decided and at least one was tried, it makes sense to ask how it went. */
+export function canFollowUp(conversation: AssistantConversation): boolean {
+  const actions = conversation.messages.at(-1)?.actions ?? [];
+  return !isWorking(conversation) && actions.every((action) => action.status !== 'suggested') && actions.some((action) => action.status === 'done' || action.status === 'failed');
 }
 
 /** Problems that installing or signing in to Claude Code solves. */

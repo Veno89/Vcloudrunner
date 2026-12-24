@@ -82,6 +82,10 @@ First steps that solve most problems:
 | PowerShell does not know `claude` | Open it again. If that does not help: `& "$env:USERPROFILE\.local\bin\claude.exe" auth login` |
 | "Claude Code is not signed in" although you use the Claude app | The app has a sign-in of its own. Enter `claude auth login` in PowerShell once |
 | "billed per use, not with a Claude plan" | Enter `claude auth login` and choose the account with your Claude plan |
+| "Claude needed more steps than one question may take" | Ask for a smaller part, for example one error at a time |
+| "The project folder could not be read" in an answer | The folder was moved, or the project is too large to copy. Update the project once and choose the folder again |
+| "was changed in the meantime" | You or a program saved the file after the assistant read it. Nothing was changed. Ask again |
+| Undo is refused | The file was changed after the assistant changed it. Use Git, or change it by hand |
 | "Your Claude plan has reached its limit" | Wait until the time in the message. Other uses of Claude count towards the same limits |
 | "No answer arrived in time" | Restart Vcloudrunner from the Start menu. This also happens when the folder helper is older than the dashboard |
 

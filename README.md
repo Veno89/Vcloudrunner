@@ -26,7 +26,7 @@ in a dashboard, without commands.
 | PostgreSQL and Redis | Created with one click, separate for each project |
 | Several services in one project, background workers | Yes |
 
-If something fails, an [assistant](docs/guide.md#asking-the-assistant) in the dashboard can explain it with your own Claude plan.
+An [assistant](docs/guide.md#asking-the-assistant) in the dashboard can explain and fix problems with your own Claude plan. It suggests each step, and nothing changes until you confirm it.
 
 ## What it is not
 

@@ -74,14 +74,34 @@ See [deployment flow](deployment-flow.md).
 ## Assistant
 
 ```
- dashboard ──▶ api: state, logs, minus secrets ──▶ folder helper ──▶ claude -p (no tools) ──▶ answer
+ dashboard ──▶ api: state, logs, minus secrets ──▶ folder helper ──▶ claude -p, in a copy of the code
+                                                                              │
+ person confirms a card ◀── api: checks and describes each step ◀── answer, suggested steps, changed files
+        │
+        ├──▶ step: the ordinary API route, with the sign-in of the person
+        └──▶ changed files: folder helper ──▶ project folder
 ```
+
+Claude only suggests. The rule behind everything here: no text from a log, a file or Claude can change
+anything without a click of the person on a card that says what happens.
 
 - Claude Code runs on Windows, because that is where the person is signed in. The platform never sees
   the sign-in. It is the unmodified program, started by the folder helper.
-- The API only supplies text. The program, its arguments and its instructions
-  (`windows/agent/assistant-instructions.txt`) are fixed in the helper: no tools, no MCP servers, no
-  settings, hooks or skills, one turn, nothing stored. A misleading log can at most cause a wrong answer.
+- The API only supplies text and the id of a folder. The program, its arguments, its instructions
+  (`windows/agent/assistant-instructions.txt`) and the form of its answer (`assistant-answer.schema.json`) are
+  fixed in the helper: no commands, no web access, no MCP servers, no settings, hooks or skills, nothing stored.
+- **Steps** (`apps/api/src/modules/assistant/assistant-actions.ts`): Claude names an action and its values. The
+  API looks up what is meant, writes the card itself, and refuses what does not exist. Confirming sends the
+  request of the matching button through the ordinary route with `app.inject` and the headers of the person, so
+  permissions and validation are the same. A configuration that changed after the card was made is refused.
+  To add an action, extend the schema there, the answer schema and the instructions. A test compares them.
+- **Code**: the helper copies the text files of the project to `assistant/copies` in its own folder and starts
+  Claude there with Read, Glob, Grep, Edit and Write. `--restricted` keeps these tools inside that folder.
+  Secret files, ignored files and files that contain a key are not copied. The difference is stored in
+  `assistant/changes`, and the platform only gets it for display. To apply it, the platform names the change,
+  never its content. The helper then checks that every file is still as it was, that nothing leads out of the
+  folder through a link, and writes all files or none. Undoing works the same way. The last 20 are kept.
+- While Claude works, the helper asks every few seconds whether the answer is still wanted, and stops it if not.
 - `ANTHROPIC_*` and `CLAUDE_*` variables are not passed on, and the helper checks the kind of sign-in,
   so a paid key is never used by accident.
 - Secrets are removed from the finished text: values of all projects, database passwords, and what looks

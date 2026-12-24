@@ -1,0 +1,87 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["answer", "actions"],
+  "properties": {
+    "answer": { "type": "string", "description": "What the person reads." },
+    "codeChanges": { "type": "string", "description": "Only when you changed files: what you changed and why, in one or two sentences." },
+    "actions": {
+      "type": "array",
+      "maxItems": 12,
+      "description": "Steps to suggest, in the order they have to be done. Usually empty for a plain question.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "reason"],
+        "properties": {
+          "type": {
+            "enum": [
+              "deploy", "start", "stop", "restart", "cancel-deployment", "roll-back", "save-setting", "remove-setting", "configure", "add-service", "rename-project",
+              "set-visibility", "add-domain", "remove-domain", "set-local-https", "set-auto-deploy", "create-database", "link-database",
+              "change-database-password", "delete-database", "add-redis", "save-schedule", "run-schedule", "remove-schedule", "delete-project",
+              "create-project", "create-backup", "set-backup-plan", "restore-backup", "clean-up-storage", "set-notifications"
+            ]
+          },
+          "reason": { "type": "string", "description": "Why, in one sentence." },
+          "project": { "type": "string", "description": "The key of the project." },
+          "service": { "type": "string" },
+          "name": { "type": "string", "description": "Name of the setting, database, scheduled task or new project." },
+          "value": { "type": "string" },
+          "valueFrom": { "enum": ["text", "person", "random"] },
+          "version": { "type": "string" },
+          "backup": { "type": "string" },
+          "host": { "type": "string" },
+          "visibility": { "enum": ["local", "network", "public"] },
+          "enabled": { "type": "boolean" },
+          "time": { "type": "string" },
+          "weekday": { "type": "integer" },
+          "keep": { "type": "integer" },
+          "clean": { "type": "boolean" },
+          "deleteFiles": { "type": "boolean" },
+          "services": { "type": "array", "items": { "type": "string" } },
+          "projects": { "type": "array", "items": { "type": "string" } },
+          "repository": { "type": "string" },
+          "branch": { "type": "string" },
+          "image": { "type": "string" },
+          "changes": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "enum": ["static", "node", "python", "dockerfile"] },
+              "role": { "enum": ["public", "internal", "worker"] },
+              "folder": { "type": "string" },
+              "runtimeVersion": { "type": "string" },
+              "packageManager": { "enum": ["npm", "pnpm", "yarn", "bun"] },
+              "installCommand": { "type": "string" },
+              "buildCommand": { "type": "string" },
+              "startCommand": { "type": "string" },
+              "releaseCommand": { "type": "string" },
+              "outputDirectory": { "type": "string" },
+              "dockerfilePath": { "type": "string" },
+              "healthCheckPath": { "type": "string" },
+              "systemPackages": { "type": "array", "items": { "type": "string" } },
+              "port": { "type": "integer" },
+              "memoryMb": { "type": "integer" },
+              "processors": { "type": "number" },
+              "keepFolder": { "type": "string" },
+              "reset": { "type": "array", "items": { "enum": ["runtimeVersion", "packageManager", "installCommand", "buildCommand", "startCommand", "releaseCommand", "outputDirectory", "dockerfilePath", "healthCheckPath", "systemPackages"] } }
+            }
+          },
+          "schedule": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string" },
+              "method": { "enum": ["GET", "POST"] },
+              "secretSetting": { "type": "string" },
+              "everyMinutes": { "type": "integer" },
+              "time": { "type": "string" },
+              "weekday": { "type": "integer" },
+              "enabled": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

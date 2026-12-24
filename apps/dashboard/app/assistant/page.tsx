@@ -31,13 +31,13 @@ export default async function AssistantPage(props: { searchParams: Promise<{ pro
     );
   }
 
-  const projects = (overview?.projects ?? []).map(({ id, name }) => ({ id, name }));
+  const projects = (overview?.projects ?? []).map(({ id, name, sourceType }) => ({ id, name, hasFolder: sourceType === 'folder' }));
   const chosen = projects.some((item) => item.id === project) ? project! : '';
   return (
     <PageLayout className="max-w-3xl">
       <AssistantChat
         key={`${chosen}/${about ?? ''}`} initial={conversation} projects={projects} initialProject={chosen}
-        initialQuestion={about === 'failure' ? 'Why did the last deployment fail, and what should I do?' : ''}
+        initialQuestion={about === 'failure' ? 'Why did the last deployment fail? Please fix it.' : ''}
       />
     </PageLayout>
   );

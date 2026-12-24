@@ -526,6 +526,12 @@ export class AssistantUnavailableError extends DomainError {
   }
 }
 
+export class AssistantActionNotPossibleError extends DomainError {
+  constructor(message = 'This step was already done, or the conversation was cleared.') {
+    super('ASSISTANT_ACTION_NOT_POSSIBLE', message, 409);
+  }
+}
+
 export class AssistantTaskNotFoundError extends DomainError {
   constructor() {
     super('ASSISTANT_TASK_NOT_FOUND', 'Nobody is waiting for this answer any more.', 404);

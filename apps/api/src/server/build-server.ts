@@ -171,7 +171,7 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
   const automation = new AutomationService(dbClient, { deploymentsService, environmentService, runtime, githubTokens: githubAppService, logger: app.log });
   const notifications = new NotificationsService(dbClient, agent, runtime, app.log);
   const assistant = new AssistantService({
-    agent, overview, projectsService, environmentService, databasesService: projectDatabasesService, logsService, deploymentsService, logger: app.log
+    agent, overview, projectsService, environmentService, databasesService: projectDatabasesService, logsService, deploymentsService, automation, backups, logger: app.log
   });
 
   const corsAllowedOrigins = env.CORS_ALLOWED_ORIGINS

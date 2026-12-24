@@ -6,7 +6,9 @@
 //   - let the person choose the backup folder, and store backups in it
 //   - let the person choose a backup file from another computer
 //   - show a notification
-//   - answer a question with the Claude Code program of the person, which gets no tools
+//   - answer a question with the Claude Code program of the person, which may read and change a copy
+//     of the project folder, but not the folder itself
+//   - put changes from such a copy into the project folder after the person confirmed them, or undo them
 // Folder ids are created here and mapped to paths in a private file, so no caller can name a path.
 
 using System;
@@ -150,7 +152,15 @@ namespace Vcloudrunner
                 if (task.TryGetValue("kind", out kind) && kind.Length > 0)
                 {
                     if (kind == "notify") { Notifications.Show(task["title"], task["text"]); return; }
-                    if (kind == "ask-assistant") { Assistant.Start(id, home, Path.Combine(programFolder, "assistant-instructions.txt")); return; }
+                    if (kind == "ask-assistant") { Assistant.Start(id, home, programFolder, folderId); return; }
+                    if (kind == "apply-changes" || kind == "undo-changes")
+                    {
+                        resultPath = "/assistant-changes/" + id + "/result";
+                        if (kind == "apply-changes") StoredChanges.Apply(home, task["change"]);
+                        else StoredChanges.Undo(home, task["change"]);
+                        Send("POST", resultPath, "{\"status\":\"done\"}", 60000);
+                        return;
+                    }
                     resultPath = "/backup-tasks/" + id + "/result";
                     string status = Backups.Handle(kind, id, folderId, task, home);
                     Send("POST", resultPath, "{\"status\":\"" + status + "\"}", 60000);
@@ -195,7 +205,7 @@ namespace Vcloudrunner
             return name.TrimEnd('\\', '/', ':');
         }
 
-        static void CheckFolder(string path)
+        internal static void CheckFolder(string path)
         {
             string root = Path.GetPathRoot(path);
             if (OnWindows && !string.IsNullOrEmpty(root) && !root.StartsWith("\\\\") && !Directory.Exists(root))
@@ -264,39 +274,53 @@ namespace Vcloudrunner
 
         public static void Log(string message)
         {
+            if (home == null) return; // Not running, only tested.
             try { File.AppendAllText(Path.Combine(home, "agent.log"), DateTime.Now.ToString("s") + " " + message + Environment.NewLine); }
             catch (IOException) { }
         }
     }
 
     // Answers questions with Claude Code, which the person installed and signed in to with their own plan.
-    // It gets no tools, no settings and no connections: text goes in, text comes out. The platform only
-    // supplies the text. Which program runs, and how, is decided here.
+    // It gets no settings, no connections and no way to run commands. When the question is about code, it
+    // may use a copy of the project folder. Which program runs, and how, is decided here, not by the platform.
     public static class Assistant
     {
         const int AnswerSeconds = 180;
+        const int CodeAnswerSeconds = 15 * 60;
         const int StatusSeconds = 30;
         static readonly object OneAtATime = new object();
 
-        public static void Start(string id, string home, string instructions)
+        public static void Start(string id, string home, string programFolder, string folderId)
         {
             // An answer takes a while. Folder windows and backups must not wait for it.
             Thread thread = new Thread(delegate()
             {
-                lock (OneAtATime) Answer(id, home, instructions);
+                lock (OneAtATime) Answer(id, home, programFolder, folderId);
             });
             thread.IsBackground = true;
             thread.Start();
         }
 
-        static void Answer(string id, string home, string instructions)
+        static void Answer(string id, string home, string programFolder, string folderId)
         {
             string result;
+            WorkingCopy copy = null;
             try
             {
                 string prompt = FolderHelper.ReadResponse(FolderHelper.CreateRequest("GET", "/assistant-tasks/" + id + "/prompt", 30000));
-                string output = Ask(Find(ProgramFolders()), home, instructions, prompt);
-                result = "{\"status\":\"done\",\"output\":" + FolderHelper.Json(output) + "}";
+                string program = Find(ProgramFolders());
+                if (!string.IsNullOrEmpty(folderId))
+                {
+                    try
+                    {
+                        copy = new WorkingCopy(home, id, folderId);
+                        prompt += "\n\n" + copy.Describe();
+                    }
+                    // The question may be answered without the code as well.
+                    catch (HelperException error) { prompt += "\n\nCode: The project folder could not be read. " + error.Message; }
+                }
+                string output = Ask(program, home, programFolder, prompt, copy, delegate() { return IsWanted(id); });
+                result = "{\"status\":\"done\",\"output\":" + FolderHelper.Json(output) + (copy == null ? "" : copy.StoreChanges()) + "}";
             }
             catch (Exception error)
             {
@@ -305,8 +329,17 @@ namespace Vcloudrunner
                 result = "{\"status\":\"failed\",\"code\":" + FolderHelper.Json(known != null ? known.Code : "CLAUDE_FAILED")
                     + ",\"message\":" + FolderHelper.Json(known != null ? known.Message : "Claude Code could not be used: " + error.Message) + "}";
             }
-            try { FolderHelper.Send("POST", "/assistant-tasks/" + id + "/result", result, 30000); }
+            finally { if (copy != null) copy.Remove(); }
+            try { FolderHelper.Send("POST", "/assistant-tasks/" + id + "/result", result, 60000); }
             catch (Exception error) { FolderHelper.Log("could not deliver the answer: " + error.Message); }
+        }
+
+        // The person may have stopped it. Then it should not use up more of their plan.
+        static bool IsWanted(string id)
+        {
+            try { FolderHelper.ReadResponse(FolderHelper.CreateRequest("GET", "/assistant-tasks/" + id, 10000)); return true; }
+            catch (HelperException) { return false; }
+            catch (Exception) { return true; } // Not reachable for a moment.
         }
 
         // The usual folder first: a program that was just installed is not in the search path of a running helper.
@@ -334,25 +367,37 @@ namespace Vcloudrunner
             throw new HelperException("NOT_INSTALLED", "Claude Code is not installed on this computer.");
         }
 
-        public static string Ask(string program, string home, string instructions, string prompt)
+        public static string Ask(string program, string home, string programFolder, string prompt, WorkingCopy copy, Func<bool> isWanted)
         {
-            if (!File.Exists(instructions)) throw new HelperException("BAD_TASK", "A file of the folder helper is missing. Download Vcloudrunner again.");
-            // An empty folder, so nothing in the surroundings becomes part of the question.
-            string folder = Path.Combine(home, "assistant");
+            string instructions = Path.Combine(programFolder, "assistant-instructions.txt");
+            string schema = Path.Combine(programFolder, "assistant-answer.schema.json");
+            if (!File.Exists(instructions) || !File.Exists(schema)) throw new HelperException("BAD_TASK", "A file of the folder helper is missing. Download Vcloudrunner again.");
+            // Without code, an empty folder, so nothing in the surroundings becomes part of the question.
+            string folder = copy != null ? copy.Folder : Path.Combine(Path.Combine(home, "assistant"), "empty");
             Directory.CreateDirectory(folder);
 
             // Only a plan is used. A sign-in that is billed per use has to be a decision of the person.
-            string status = Run(program, "auth status", folder, "", StatusSeconds);
+            string status = Run(program, "auth status", folder, "", StatusSeconds, null);
             Match method = Regex.Match(status, "\"authMethod\"\\s*:\\s*\"([^\"]*)\"");
             if (!method.Success || method.Groups[1].Value == "none") throw new HelperException("NOT_SIGNED_IN", "Claude Code is not signed in on this computer.");
             if (method.Groups[1].Value != "claude.ai" && method.Groups[1].Value != "oauth_token")
                 throw new HelperException("NOT_A_PLAN", "Claude Code is signed in with an account that is billed per use, not with a Claude plan. Nothing was sent.");
 
-            return Run(program, "-p --output-format json --model sonnet --max-turns 1 --tools \"\" --strict-mcp-config --restricted --safe-mode"
-                + " --disable-slash-commands --no-chrome --no-session-persistence --permission-prompts none --system-prompt-file \"" + instructions + "\"", folder, prompt, AnswerSeconds);
+            // "--restricted" keeps the file tools inside the folder. No tool can run a command or open an address.
+            string tools = copy != null ? "--max-turns 80 --tools \"Read,Glob,Grep,Edit,Write\" --permission-mode acceptEdits" : "--max-turns 4 --tools \"\"";
+            return Run(program, "-p --output-format json --model sonnet " + tools + " --strict-mcp-config --restricted --safe-mode"
+                + " --disable-slash-commands --no-chrome --no-session-persistence --permission-prompts none"
+                + " --json-schema " + Quote(Regex.Replace(File.ReadAllText(schema, Encoding.UTF8), "\\s*[\\r\\n]+\\s*", ""))
+                + " --system-prompt-file " + Quote(instructions), folder, prompt, copy != null ? CodeAnswerSeconds : AnswerSeconds, isWanted);
         }
 
-        static string Run(string program, string arguments, string folder, string input, int seconds)
+        // The rules of Windows for one argument: a quote is escaped, and so are backslashes before a quote.
+        static string Quote(string argument)
+        {
+            return "\"" + Regex.Replace(Regex.Replace(argument, "(\\\\*)\"", "$1$1\\\""), "(\\\\+)$", "$1$1") + "\"";
+        }
+
+        static string Run(string program, string arguments, string folder, string input, int seconds, Func<bool> isWanted)
         {
             ProcessStartInfo info = new ProcessStartInfo(program, arguments);
             info.WorkingDirectory = folder;
@@ -386,10 +431,19 @@ namespace Vcloudrunner
                 }
                 catch (IOException) { } // It ended early. What it printed explains why.
 
-                if (!process.WaitForExit(seconds * 1000))
+                Stopwatch time = Stopwatch.StartNew();
+                long nextCheck = 5000;
+                while (!process.WaitForExit(500))
                 {
-                    try { process.Kill(); } catch (InvalidOperationException) { }
-                    throw new HelperException("TIMED_OUT", "Claude Code did not answer in time. Try again.");
+                    bool stopped = false;
+                    if (isWanted != null && time.ElapsedMilliseconds > nextCheck)
+                    {
+                        stopped = !isWanted();
+                        nextCheck = time.ElapsedMilliseconds + 5000;
+                    }
+                    if (!stopped && time.ElapsedMilliseconds < seconds * 1000L) continue;
+                    try { process.Kill(); process.WaitForExit(5000); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+                    throw stopped ? new HelperException("STOPPED", "The question was stopped.") : new HelperException("TIMED_OUT", "Claude Code did not answer in time. Try again.");
                 }
                 if (!output.Wait(5000)) throw new HelperException("NO_ANSWER", "Claude Code gave no answer. Try again.");
                 if (output.Result.Trim().Length == 0 && errors.Wait(1000) && errors.Result.Trim().Length > 0)
@@ -398,6 +452,337 @@ namespace Vcloudrunner
                     throw new HelperException("CLAUDE_FAILED", "Claude Code reports: " + reason.Substring(0, Math.Min(300, reason.Length)));
                 }
                 return output.Result;
+            }
+        }
+    }
+
+    // What must not reach Claude, although it is part of a project folder.
+    public static class PrivateContent
+    {
+        static readonly RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        static readonly Regex Example = new Regex(@"^\.?env\.(example|sample|template|dist|defaults)$|^\.env\.local\.example$|^example\.env$", Options);
+        static readonly Regex SecretName = new Regex(@"^\.env(\..+)?$|^\.envrc$|^\.(npmrc|pypirc|netrc|pgpass|git-credentials|dockercfg|htpasswd)$|^\.yarnrc\.yml$|^id_(rsa|dsa|ecdsa|ed25519)$"
+            + @"|\.(pem|pfx|p12|key|keystore|jks|kdbx|ppk|tfvars|tfstate)$|^(credentials|service-account.*|secrets?|client_secret.*)\.(json|ya?ml|toml|ini|txt)$", Options);
+        static readonly Regex SecretText = new Regex(@"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(sk|rk|whsec|ghp|gho|ghu|ghs|ghr|github_pat|npm|re)_(?=[\w-]*\d)[\w-]{16,}|\b(sk-|glpat-|xox[abprs]-)(?=[\w-]*\d)[\w-]{16,}|\b(AKIA|ASIA)[A-Z0-9]{16}\b"
+            + @"|://[^\s/:@""'<>${}]+:(?!password|postgres|pass|secret|example|changeme|user|root|admin|test)[^\s/@""'<>${}]{8,}@", RegexOptions.CultureInvariant);
+
+        public static bool IsSecretName(string name) { return SecretName.IsMatch(name) && !Example.IsMatch(name); }
+        public static bool HasSecret(string text) { return SecretText.IsMatch(text); }
+    }
+
+    // The rules of .gitignore files. What Git should not see is often private, so Claude does not see it either.
+    public class IgnoreRules
+    {
+        class Rule { public Regex Pattern; public bool Negated; }
+        readonly List<Rule> rules = new List<Rule>();
+
+        public void Add(string directory, string content)
+        {
+            foreach (string line in content.Split('\n'))
+            {
+                string rule = line.Trim();
+                if (rule.Length == 0 || rule.StartsWith("#")) continue;
+                bool negated = rule.StartsWith("!");
+                if (negated) rule = rule.Substring(1);
+                bool folder = rule.EndsWith("/");
+                rule = rule.TrimEnd('/');
+                bool anchored = rule.IndexOf('/') >= 0;
+                rule = rule.TrimStart('/');
+                if (rule.Length == 0) continue;
+                string pattern = Regex.Replace(Regex.Escape(rule), @"\\\[([\w.-]+)\]", "[$1]").Replace("\\*\\*/", "(?:.*/)?").Replace("\\*\\*", ".*").Replace("\\*", "[^/]*").Replace("\\?", "[^/]");
+                // As in Git, an exception for a folder does not bring back the files in it.
+                string end = negated ? (folder ? "/$" : "$") : folder ? "/.*$" : "(?:/.*)?$";
+                rules.Add(new Rule { Negated = negated, Pattern = new Regex("^" + Regex.Escape(directory) + (anchored ? "" : "(?:.*/)?") + pattern + end, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) });
+            }
+        }
+
+        public bool Matches(string path)
+        {
+            bool ignored = false;
+            foreach (Rule rule in rules) if (rule.Negated == ignored && rule.Pattern.IsMatch(path)) ignored = !rule.Negated;
+            return ignored;
+        }
+    }
+
+    // A copy of the text files of a project, in which Claude works. The project folder is only read.
+    public class WorkingCopy
+    {
+        const int MaxFileBytes = 512 * 1024;
+        const long MaxCopyBytes = 60L * 1024 * 1024;
+        const int MaxCopyFiles = 20000;
+        const int MaxChangedFiles = 60;
+        const int MaxChangedBytes = 1500 * 1024;
+        static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
+
+        public readonly string Folder;
+        readonly string home, id, folderId;
+        readonly List<string> leftOut = new List<string>();
+        readonly HashSet<string> withheld = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, string> hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public WorkingCopy(string home, string id, string folderId)
+        {
+            this.home = home;
+            this.id = id;
+            this.folderId = folderId;
+            string source = ChosenFolders.Find(home, folderId);
+            if (source == null) throw new HelperException("FOLDER_UNKNOWN", "This folder was not chosen on this computer.");
+            FolderHelper.CheckFolder(source);
+
+            string copies = Path.Combine(Path.Combine(home, "assistant"), "copies");
+            // Only left behind when the computer was switched off in the middle. One question runs at a time.
+            if (Directory.Exists(copies)) DeleteCopy(copies);
+            Folder = Path.Combine(copies, id.Substring(0, 8));
+            Directory.CreateDirectory(Folder);
+            try { Fill(new FolderScan(source, 60000, long.MaxValue)); }
+            catch { Remove(); throw; }
+        }
+
+        void Fill(FolderScan scan)
+        {
+            IgnoreRules rules = new IgnoreRules();
+            foreach (ScannedFile file in scan.Files)
+            {
+                if (file.Name != ".gitignore" && !file.Name.EndsWith("/.gitignore")) continue;
+                byte[] content = TryRead(file.FullPath);
+                if (content != null) rules.Add(file.Name.Substring(0, file.Name.Length - ".gitignore".Length), Encoding.UTF8.GetString(content));
+            }
+
+            long total = 0;
+            foreach (ScannedFile file in scan.Files)
+            {
+                string name = file.Name.Substring(file.Name.LastIndexOf('/') + 1);
+                string target = Path.Combine(Folder, file.Name.Replace('/', Path.DirectorySeparatorChar));
+                if (PrivateContent.IsSecretName(name) || rules.Matches(file.Name)) { Withhold(file.Name, "may be private"); continue; }
+                if (file.Size > MaxFileBytes) { Withhold(file.Name, "large"); continue; }
+                if (target.Length > 240) { Withhold(file.Name, "long path"); continue; }
+                byte[] content = TryRead(file.FullPath);
+                string text = content == null ? null : ReadText(content);
+                if (text == null) { Withhold(file.Name, "not text"); continue; }
+                if (PrivateContent.HasSecret(text)) { Withhold(file.Name, "contains a password or key"); continue; }
+                total += content.Length;
+                if (total > MaxCopyBytes || hashes.Count >= MaxCopyFiles) throw new HelperException("FOLDER_TOO_LARGE", "The project contains more code than the assistant can read.");
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.WriteAllBytes(target, content);
+                hashes[file.Name] = Hash(content);
+            }
+        }
+
+        void Withhold(string path, string reason)
+        {
+            withheld.Add(path);
+            leftOut.Add(path + " (" + reason + ")");
+        }
+
+        static byte[] TryRead(string path)
+        {
+            try
+            {
+                using (FileStream file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (file.Length > MaxFileBytes) return null;
+                    MemoryStream content = new MemoryStream();
+                    file.CopyTo(content);
+                    return content.ToArray();
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        // Null for pictures, programs and texts in an old encoding, which would be damaged.
+        static string ReadText(byte[] content)
+        {
+            if (Array.IndexOf(content, (byte)0) >= 0) return null;
+            try { return StrictUtf8.GetString(content); } catch (DecoderFallbackException) { return null; }
+        }
+
+        public static string Hash(byte[] content)
+        {
+            using (SHA256 algorithm = SHA256.Create()) return BitConverter.ToString(algorithm.ComputeHash(content)).Replace("-", "").ToLowerInvariant();
+        }
+
+        // Added to the question. It ends with names from the folder, which are data like everything else.
+        public string Describe()
+        {
+            string text = "Code: A copy of the text files of this project is in the working folder (" + hashes.Count + " files).";
+            if (leftOut.Count == 0) return text;
+            return text + " These files exist as well, but are not in the copy: " + string.Join(", ", leftOut.GetRange(0, Math.Min(100, leftOut.Count)).ToArray())
+                + (leftOut.Count > 100 ? " and " + (leftOut.Count - 100) + " more" : "");
+        }
+
+        // Keeps what Claude changed until the person decides, and describes it for the platform.
+        public string StoreChanges()
+        {
+            List<StoredChange> changes = new List<StoredChange>();
+            List<string> refused = new List<string>();
+            List<string> json = new List<string>();
+            long bytes = 0;
+            string source = FolderScan.OpenFolder(ChosenFolders.Find(home, folderId)).FullName;
+            foreach (string path in Directory.GetFiles(Folder, "*", SearchOption.AllDirectories))
+            {
+                string name = path.Substring(Folder.Length + 1).Replace(Path.DirectorySeparatorChar, '/');
+                byte[] after = File.ReadAllBytes(path);
+                string known;
+                bool exists = hashes.TryGetValue(name, out known);
+                if (exists && known == Hash(after)) continue;
+
+                string text = ReadText(after);
+                if (text == null || withheld.Contains(name) || PrivateContent.IsSecretName(name.Substring(name.LastIndexOf('/') + 1)) || FolderScan.IsSkipped(name)) { refused.Add(name); continue; }
+                byte[] before = null;
+                if (exists)
+                {
+                    before = TryRead(Path.Combine(source, name.Replace('/', Path.DirectorySeparatorChar)));
+                    if (before == null || Hash(before) != known) throw new HelperException("CHANGED_MEANWHILE", "The file " + name + " in your project folder was changed while Claude was working. Ask again.");
+                }
+                bytes += after.Length + (before == null ? 0 : before.Length);
+                changes.Add(new StoredChange { Path = name, Before = before, After = after });
+                json.Add("{\"path\":" + FolderHelper.Json(name) + ",\"before\":" + FolderHelper.Json(before == null ? null : ReadText(before)) + ",\"after\":" + FolderHelper.Json(text) + "}");
+                if (changes.Count > MaxChangedFiles || bytes > MaxChangedBytes) throw new HelperException("TOO_MANY_CHANGES", "Claude wanted to change more files than can be shown here. Ask for a smaller part of it.");
+            }
+            if (changes.Count > 0) StoredChanges.Store(home, id, folderId, changes);
+            return (json.Count == 0 ? "" : ",\"files\":[" + string.Join(",", json.ToArray()) + "]")
+                + (refused.Count == 0 ? "" : ",\"refusedFiles\":[" + string.Join(",", refused.GetRange(0, Math.Min(20, refused.Count)).ConvertAll<string>(FolderHelper.Json).ToArray()) + "]");
+        }
+
+        public void Remove() { DeleteCopy(Folder); }
+
+        static void DeleteCopy(string folder)
+        {
+            try { Directory.Delete(folder, true); }
+            catch (Exception error) { FolderHelper.Log("a copy could not be deleted: " + error.Message); }
+        }
+    }
+
+    public class StoredChange
+    {
+        public string Path;
+        public byte[] Before, After;
+    }
+
+    // Changes that Claude made in a copy. They reach the project folder only when the person confirms them,
+    // and only when the folder still looks as it did then. Everything here is stored on this computer, so
+    // the platform can name a change, but not what is written.
+    public static class StoredChanges
+    {
+        const int Kept = 20;
+        static readonly Regex Id = new Regex("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$");
+
+        static string Root(string home) { return Path.Combine(Path.Combine(home, "assistant"), "changes"); }
+
+        public static void Store(string home, string id, string folderId, List<StoredChange> changes)
+        {
+            if (!Id.IsMatch(id)) throw new HelperException("BAD_TASK", "Unknown task.");
+            string folder = Path.Combine(Root(home), id);
+            Directory.CreateDirectory(folder);
+            List<string> lines = new List<string>();
+            lines.Add(folderId);
+            for (int index = 0; index < changes.Count; index++)
+            {
+                StoredChange change = changes[index];
+                if (change.Before != null) File.WriteAllBytes(Path.Combine(folder, index + ".before"), change.Before);
+                File.WriteAllBytes(Path.Combine(folder, index + ".after"), change.After);
+                lines.Add(change.Path);
+            }
+            File.WriteAllLines(Path.Combine(folder, "changes.txt"), lines.ToArray(), new UTF8Encoding(false));
+
+            List<DirectoryInfo> stored = new List<DirectoryInfo>(new DirectoryInfo(Root(home)).GetDirectories());
+            stored.RemoveAll(delegate(DirectoryInfo item) { return !Id.IsMatch(item.Name); });
+            stored.Sort(delegate(DirectoryInfo left, DirectoryInfo right) { return right.CreationTimeUtc.CompareTo(left.CreationTimeUtc); });
+            for (int index = Kept; index < stored.Count; index++) stored[index].Delete(true);
+        }
+
+        public static void Apply(string home, string id) { Change(home, id, false); }
+        public static void Undo(string home, string id) { Change(home, id, true); }
+
+        static void Change(string home, string id, bool undo)
+        {
+            string stored = Path.Combine(Root(home), id);
+            if (!Id.IsMatch(id) || !File.Exists(Path.Combine(stored, "changes.txt"))) throw new HelperException("BAD_TASK", "This change is not stored any more. Ask again.");
+            string[] lines = File.ReadAllLines(Path.Combine(stored, "changes.txt"), Encoding.UTF8);
+            string project = ChosenFolders.Find(home, lines[0]);
+            if (project == null) throw new HelperException("FOLDER_UNKNOWN", "This folder was not chosen on this computer. Choose it again.");
+            FolderHelper.CheckFolder(project);
+            string root = FolderScan.OpenFolder(project).FullName.TrimEnd('\\', '/');
+
+            // Everything is checked before anything is written.
+            List<string> targets = new List<string>();
+            List<byte[]> from = new List<byte[]>(), to = new List<byte[]>();
+            for (int index = 1; index < lines.Length; index++)
+            {
+                string name = Path.Combine(stored, (index - 1).ToString(CultureInfo.InvariantCulture));
+                byte[] before = File.Exists(name + ".before") ? File.ReadAllBytes(name + ".before") : null;
+                byte[] after = File.ReadAllBytes(name + ".after");
+                string target = FindTarget(root, lines[index]);
+                byte[] expected = undo ? after : before;
+                bool matches;
+                try { matches = Contains(target, expected); }
+                catch (Exception error) { throw new HelperException("FILE_NOT_READABLE", "The file " + lines[index] + " could not be read: " + error.Message); }
+                if (!matches) throw new HelperException("CHANGED_MEANWHILE", "The file " + lines[index] + " was changed in the meantime, so nothing was " + (undo ? "undone." : "changed. Ask again."));
+                targets.Add(target);
+                from.Add(expected);
+                to.Add(undo ? before : after);
+            }
+
+            int done = 0;
+            try
+            {
+                for (; done < targets.Count; done++) Write(root, targets[done], to[done]);
+            }
+            catch (Exception error)
+            {
+                // All or nothing. A project that is changed halfway would be broken.
+                bool restored = true;
+                for (int index = Math.Min(done, targets.Count - 1); index >= 0; index--)
+                {
+                    try { if (!Contains(targets[index], from[index])) Write(root, targets[index], from[index]); }
+                    catch (Exception restoreError) { restored = false; FolderHelper.Log("could not restore a file: " + restoreError.Message); }
+                }
+                throw new HelperException("FILE_NOT_WRITABLE", "The file " + lines[done + 1] + " could not be written: " + error.Message
+                    + (restored ? " Nothing was changed." : " Not all files could be set back. Check your project folder."));
+            }
+            FolderHelper.Log((undo ? "undid " : "applied ") + targets.Count + " changed files");
+        }
+
+        // Without content, nothing may be there.
+        static bool Contains(string target, byte[] content)
+        {
+            if (content == null) return !File.Exists(target) && !Directory.Exists(target);
+            return File.Exists(target) && WorkingCopy.Hash(File.ReadAllBytes(target)) == WorkingCopy.Hash(content);
+        }
+
+        // The path comes from the copy, but it is written to the real folder, so it is checked again.
+        static string FindTarget(string root, string name)
+        {
+            string target = root;
+            string[] parts = name.Split('/');
+            for (int index = 0; index < parts.Length; index++)
+            {
+                string part = parts[index];
+                if (part.Length == 0 || part == "." || part == ".." || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || part.EndsWith(" ") || part.EndsWith("."))
+                    throw new HelperException("BAD_TASK", "The file name " + name + " is not possible.");
+                target = target + Path.DirectorySeparatorChar + part;
+                FileSystemInfo entry = index < parts.Length - 1 ? (FileSystemInfo)new DirectoryInfo(target) : new FileInfo(target);
+                if (entry.Exists && LinkCheck.IsLink(entry)) throw new HelperException("BAD_TASK", "The file " + name + " is behind a link to another folder, so it was not changed.");
+            }
+            return target;
+        }
+
+        // Without content, the file did not exist. Folders that were only needed for it go as well.
+        static void Write(string root, string target, byte[] content)
+        {
+            if (content != null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.WriteAllBytes(target, content);
+                return;
+            }
+            if (File.Exists(target)) File.Delete(target);
+            string folder = Path.GetDirectoryName(target);
+            while (folder.Length > root.Length && Directory.Exists(folder) && Directory.GetFileSystemEntries(folder).Length == 0)
+            {
+                Directory.Delete(folder);
+                folder = Path.GetDirectoryName(folder);
             }
         }
     }
@@ -586,12 +971,20 @@ namespace Vcloudrunner
 
         // Windows hides everything behind a path of more than 260 characters unless the long form is
         // used, and nothing would tell that files are missing in the copy.
-        static DirectoryInfo OpenFolder(string root)
+        public static DirectoryInfo OpenFolder(string root)
         {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT || root.StartsWith("\\\\?\\")) return new DirectoryInfo(root);
             string full = Path.GetFullPath(root);
             try { return new DirectoryInfo(full.StartsWith("\\\\") ? "\\\\?\\UNC\\" + full.Substring(2) : "\\\\?\\" + full); }
             catch (ArgumentException) { return new DirectoryInfo(full); }
+        }
+
+        // Whether a file is in a folder that is never copied, such as ".git".
+        public static bool IsSkipped(string path)
+        {
+            string[] parts = path.Split('/');
+            for (int index = 0; index < parts.Length - 1; index++) if (SkippedFolders.Contains(parts[index])) return true;
+            return false;
         }
 
         void Walk(DirectoryInfo directory, string prefix, string top)

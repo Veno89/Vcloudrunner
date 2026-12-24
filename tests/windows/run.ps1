@@ -143,6 +143,8 @@ Test-Case 'the folder helper compiles' {
     Add-Type -IgnoreWarnings -TypeDefinition ("#define WINDOWS_DESKTOP`n" + $source) -ReferencedAssemblies @('System.dll', 'System.Core.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll')
 }
 
+function Get-Code([scriptblock]$Body) { try { [void](& $Body); return 'none' } catch { $problem = $_.Exception.GetBaseException(); if ($problem -is [Vcloudrunner.HelperException]) { return $problem.Code } else { throw } } }
+
 Test-Case 'files with long and international names are copied' {
     # The compiled program stands for a computer on which Windows does not allow long paths, which
     # is the standard. This computer may allow them.
@@ -186,12 +188,13 @@ Test-Case 'whole drives and folders of Windows are refused' {
     Assert-Equal $code 'FOLDER_MISSING' 'a folder that does not exist'
 }
 
-Test-Case 'the assistant passes text to Claude Code, without tools and without the variables of other programs' {
+Test-Case 'the assistant passes text to Claude Code, without the variables of other programs and with file tools only for code' {
     # A stand-in for the real program. It reports how it was started and what it received.
     $code = 'using System; using System.IO; using System.Text; class Program { static int Main(string[] a) {' +
         ' string folder = AppDomain.CurrentDomain.BaseDirectory; Stream output = Console.OpenStandardOutput();' +
         ' if (a[0] == "auth") { Write(output, File.ReadAllText(folder + "status.json")); return 0; }' +
         ' var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)).ReadToEnd();' +
+        ' if (File.Exists("wait.txt")) System.Threading.Thread.Sleep(60000);' +
         ' Write(output, String.Join("|", a) + "\n" + input.TrimStart((char)0xFEFF) + "\n" + Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY") + "," + Environment.GetEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN") + "\n" + Environment.CurrentDirectory); return 0; }' +
         ' static void Write(Stream output, string text) { byte[] bytes = Encoding.UTF8.GetBytes(text); output.Write(bytes, 0, bytes.Length); } }'
     $folder = Join-Path $work 'claude folder'
@@ -201,15 +204,14 @@ Test-Case 'the assistant passes text to Claude Code, without tools and without t
     $built = Invoke-VcrTool $compiler @('/nologo', "/out:$folder\claude.exe", "$folder\claude.cs")
     if ($built.ExitCode -ne 0) { throw $built.Output }
 
-    function Get-Code([scriptblock]$Body) { try { [void](& $Body); return 'none' } catch { return $_.Exception.GetBaseException().Code } }
     Assert-Equal (Get-Code { [Vcloudrunner.Assistant]::Find([string[]]@('', 'relative', 'C:\bad|name', "$work\nothing here")) }) 'NOT_INSTALLED' 'without the program'
     $program = [Vcloudrunner.Assistant]::Find([string[]]@("$work\nothing here", "`"$folder`""))
     Assert-Equal $program "$folder\claude.exe" 'the program'
 
-    $instructions = Join-Path $root 'windows/agent/assistant-instructions.txt'
+    $agent = Join-Path $root 'windows/agent'
     foreach ($case in @(@('none', 'NOT_SIGNED_IN'), @('api_key', 'NOT_A_PLAN'), @('api_key_helper', 'NOT_A_PLAN'), @('third_party', 'NOT_A_PLAN'))) {
         [IO.File]::WriteAllText("$folder\status.json", "{ `"loggedIn`": true, `"authMethod`": `"$($case[0])`" }")
-        Assert-Equal (Get-Code { [Vcloudrunner.Assistant]::Ask($program, $work, $instructions, 'x') }) $case[1] $case[0]
+        Assert-Equal (Get-Code { [Vcloudrunner.Assistant]::Ask($program, $work, $agent, 'x', $null, $null) }) $case[1] $case[0]
     }
 
     [IO.File]::WriteAllText("$folder\status.json", '{ "loggedIn": true, "authMethod": "claude.ai" }')
@@ -219,16 +221,131 @@ Test-Case 'the assistant passes text to Claude Code, without tools and without t
         $env:CLAUDE_CODE_OAUTH_TOKEN = 'plan'
         # More than fits into a pipe at once.
         $question = "Warum? r" + [char]0xE4 + "k " + ('x' * 200000)
-        $lines = [Vcloudrunner.Assistant]::Ask($program, $work, $instructions, $question) -split "`n"
+        $lines = [Vcloudrunner.Assistant]::Ask($program, $work, $agent, $question, $null, $null) -split "`n"
     }
     finally { $env:ANTHROPIC_API_KEY = $before[0]; $env:CLAUDE_CODE_OAUTH_TOKEN = $before[1] }
     $arguments = $lines[0].Split('|')
     Assert-Equal $arguments[[Array]::IndexOf($arguments, '--tools') + 1] '' 'the tools'
     foreach ($needed in @('--strict-mcp-config', '--restricted', '--safe-mode', '--no-session-persistence')) { if ($arguments -notcontains $needed) { throw "$needed is missing" } }
-    Assert-Equal $arguments[-1] $instructions 'the instructions'
+    Assert-Equal $arguments[-1] (Join-Path $agent 'assistant-instructions.txt') 'the instructions'
+    # Quotes and line breaks have to survive the command line.
+    $schema = $arguments[[Array]::IndexOf($arguments, '--json-schema') + 1] | ConvertFrom-Json
+    if ($schema.properties.actions.items.properties.type.enum -notcontains 'deploy') { throw 'the form of the answer is damaged' }
     Assert-Equal $lines[1] $question 'the question'
     Assert-Equal $lines[2] ',plan' 'the variables'
-    Assert-Equal $lines[3] (Join-Path $work 'assistant') 'the folder'
+    Assert-Equal $lines[3] (Join-Path $work 'assistant\empty') 'the folder'
+
+    $project = Join-Path $work 'asked project'
+    [void][IO.Directory]::CreateDirectory($project)
+    [IO.File]::WriteAllText("$project\app.js", 'x')
+    $copy = New-Object Vcloudrunner.WorkingCopy $work, ([guid]::NewGuid().ToString()), ([Vcloudrunner.ChosenFolders]::Remember($work, $project))
+    $lines = [Vcloudrunner.Assistant]::Ask($program, $work, $agent, 'x', $copy, $null) -split "`n"
+    $arguments = $lines[0].Split('|')
+    Assert-Equal $arguments[[Array]::IndexOf($arguments, '--tools') + 1] 'Read,Glob,Grep,Edit,Write' 'the tools for code'
+    if ($arguments -notcontains '--restricted') { throw 'the tools are not kept inside the folder' }
+    Assert-Equal $lines[3] $copy.Folder 'the folder with the copy'
+
+    [IO.File]::WriteAllText("$($copy.Folder)\wait.txt", 'x')
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    Assert-Equal (Get-Code { [Vcloudrunner.Assistant]::Ask($program, $work, $agent, 'x', $copy, [Func[bool]] { $false }) }) 'STOPPED' 'a question nobody waits for'
+    if ($watch.Elapsed.TotalSeconds -gt 30) { throw 'stopping took too long' }
+    $copy.Remove()
+    Assert-Equal (Test-Path -LiteralPath $copy.Folder) $false 'the copy is deleted'
+}
+
+Test-Case 'Claude gets a copy of the code, without anything private' {
+    $project = Join-Path $work 'code project'
+    $files = @{
+        'src\app.js' = 'const port = 3000;'; 'package.json' = '{}'; '.env.example' = 'KEY='; 'docs\notes.md' = 'postgres://user:password@localhost/db'
+        '.env' = 'KEY=1'; '.env.local' = 'KEY=1'; 'apps\web\.ENV.production' = 'KEY=1'; '.npmrc' = 'x'; 'server.key' = 'x'; 'secrets.json' = '{}'
+        'src\stripe.js' = 'const key = "sk_live_1234567890abcdefgh";'; 'src\db.js' = '"postgres://app:Xy12abQ9zz@db.example.com/x"'
+        '.gitignore' = "*.log`nprivate/`n/local.json`n!keep.log`nnotes-[ab].txt"; 'debug.log' = 'x'; 'src\deep.log' = 'x'; 'keep.log' = 'x'; 'src\local.json' = 'x'; 'local.json' = 'x'; 'notes-a.txt' = 'x'
+        'web\.gitignore' = 'cache.txt'; 'web\cache.txt' = 'x'; 'web\page.txt' = 'x'; 'src\private\a.txt' = 'x'; '.git\config' = 'x'; 'node_modules\x\index.js' = 'x'; 'large.txt' = ('x' * 600KB)
+    }
+    foreach ($name in $files.Keys) { [void][IO.Directory]::CreateDirectory((Split-Path "$project\$name")); [IO.File]::WriteAllText("$project\$name", $files[$name]) }
+    [IO.File]::WriteAllBytes("$project\logo.png", [byte[]]@(137, 80, 0, 1))
+    [IO.File]::WriteAllBytes("$project\old.txt", [byte[]]@(71, 114, 246, 223, 101))
+
+    $copy = New-Object Vcloudrunner.WorkingCopy $work, ([guid]::NewGuid().ToString()), ([Vcloudrunner.ChosenFolders]::Remember($work, $project))
+    $copied = Get-ChildItem -LiteralPath $copy.Folder -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($copy.Folder.Length + 1) } | Sort-Object
+    Assert-Equal ($copied -join ' ') ((@('.env.example', '.gitignore', 'docs\notes.md', 'keep.log', 'package.json', 'src\app.js', 'src\local.json', 'web\.gitignore', 'web\page.txt') | Sort-Object) -join ' ') 'the copied files'
+    $note = $copy.Describe()
+    foreach ($expected in @('(9 files)', '.env (may be private)', 'logo.png (not text)', 'old.txt (not text)', 'large.txt (large)', 'src/stripe.js (contains a password or key)')) { if (-not $note.Contains($expected)) { throw "'$expected' is missing in: $note" } }
+    Assert-Equal $copy.StoreChanges() '' 'without changes'
+    $copy.Remove()
+    Assert-Equal ([IO.File]::ReadAllText("$project\.env")) 'KEY=1' 'the project folder'
+}
+
+Test-Case 'changes reach the project folder all together or not at all, and can be undone' {
+    $project = Join-Path $work 'changed project'
+    $outside = Join-Path $work 'linked folder'
+    foreach ($path in @("$project\src", $outside)) { [void][IO.Directory]::CreateDirectory($path) }
+    [void](New-Item -ItemType Junction -Path "$project\link" -Value $outside)
+    $folderId = [Vcloudrunner.ChosenFolders]::Remember($work, $project)
+    $umlaut = "gr" + [char]0xF6 + "n`r`n"
+
+    function Reset-Project {
+        [IO.File]::WriteAllText("$project\src\a.js", $umlaut)
+        [IO.File]::WriteAllText("$project\src\b.js", 'old b')
+        [IO.File]::WriteAllText("$project\.env", 'KEY=1')
+        if (Test-Path -LiteralPath "$project\new") { [IO.Directory]::Delete("$project\new", $true) }
+    }
+    # Works like Claude: the files in the copy are changed, not those in the folder.
+    function New-Change([hashtable]$Files) {
+        $id = [guid]::NewGuid().ToString()
+        $copy = New-Object Vcloudrunner.WorkingCopy $work, $id, $folderId
+        foreach ($name in $Files.Keys) { [void][IO.Directory]::CreateDirectory((Split-Path "$($copy.Folder)\$name")); [IO.File]::WriteAllText("$($copy.Folder)\$name", $Files[$name]) }
+        $json = $copy.StoreChanges()
+        $copy.Remove()
+        return @{ Id = $id; Json = ('{"x":1' + $json + '}' | ConvertFrom-Json) }
+    }
+    function Get-State { return (@('src\a.js', 'src\b.js', 'new\deep\c.js') | ForEach-Object { if (Test-Path -LiteralPath "$project\$_") { [IO.File]::ReadAllText("$project\$_") } else { '-' } }) -join '|' }
+
+    Reset-Project
+    $original = Get-State
+    $change = New-Change @{ 'src\a.js' = "new a"; 'new\deep\c.js' = 'new c'; '.env' = 'KEY=stolen'; '.git\hooks\pre-commit' = 'x' }
+    Assert-Equal (($change.Json.files | ForEach-Object { $_.path } | Sort-Object) -join ' ') 'new/deep/c.js src/a.js' 'the changed files'
+    Assert-Equal (($change.Json.refusedFiles | Sort-Object) -join ' ') '.env .git/hooks/pre-commit' 'the refused files'
+    $described = $change.Json.files | Where-Object { $_.path -eq 'src/a.js' }
+    Assert-Equal $described.before $umlaut 'the text before'
+    Assert-Equal (Get-State) $original 'nothing happens before it is confirmed'
+
+    [Vcloudrunner.StoredChanges]::Apply($work, $change.Id)
+    Assert-Equal (Get-State) 'new a|old b|new c' 'after confirming'
+    Assert-Equal ([IO.File]::ReadAllText("$project\.env")) 'KEY=1' 'the private file'
+    Assert-Equal (Get-Code { [Vcloudrunner.StoredChanges]::Apply($work, $change.Id) }) 'CHANGED_MEANWHILE' 'confirming twice'
+    [Vcloudrunner.StoredChanges]::Undo($work, $change.Id)
+    Assert-Equal (Get-State) $original 'after undoing'
+    Assert-Equal (Test-Path -LiteralPath "$project\new") $false 'folders that were only made for it'
+
+    # The person worked on one of the files in between. Neither file may change.
+    $change = New-Change @{ 'src\a.js' = 'new a'; 'src\b.js' = 'new b' }
+    [IO.File]::WriteAllText("$project\src\b.js", 'mine')
+    Assert-Equal (Get-Code { [Vcloudrunner.StoredChanges]::Apply($work, $change.Id) }) 'CHANGED_MEANWHILE' 'a file that was changed meanwhile'
+    Assert-Equal (Get-State) "$umlaut|mine|-" 'the work of the person'
+
+    # The second file cannot be written, so the first one has to be set back.
+    Reset-Project
+    $change = New-Change @{ 'src\a.js' = 'new a'; 'src\b.js' = 'new b' }
+    foreach ($locked in @('a', 'b')) {
+        (Get-Item -LiteralPath "$project\src\$locked.js").IsReadOnly = $true
+        Assert-Equal (Get-Code { [Vcloudrunner.StoredChanges]::Apply($work, $change.Id) }) 'FILE_NOT_WRITABLE' 'a protected file'
+        (Get-Item -LiteralPath "$project\src\$locked.js").IsReadOnly = $false
+        Assert-Equal (Get-State) $original "nothing is changed halfway ($locked)"
+    }
+
+    # A link leads out of the project folder.
+    $change = New-Change @{ 'link\evil.txt' = 'x'; 'src\a.js' = 'new a' }
+    Assert-Equal (Get-Code { [Vcloudrunner.StoredChanges]::Apply($work, $change.Id) }) 'BAD_TASK' 'a link'
+    Assert-Equal @(Get-ChildItem -LiteralPath $outside).Count 0 'the folder behind the link'
+    Assert-Equal (Get-State) $original 'nothing is changed'
+    foreach ($id in @('..\..\x', ([guid]::NewGuid().ToString()))) { Assert-Equal (Get-Code { [Vcloudrunner.StoredChanges]::Apply($work, $id) }) 'BAD_TASK' $id }
+    [IO.Directory]::Delete("$project\link")
+
+    1..22 | ForEach-Object { $change = New-Change @{ 'src\a.js' = "version $_" } }
+    if (@(Get-ChildItem -LiteralPath "$work\assistant\changes").Count -ne 20) { throw 'old changes are not removed' }
+    [Vcloudrunner.StoredChanges]::Apply($work, $change.Id)
+    Assert-Equal ([IO.File]::ReadAllText("$project\src\a.js")) 'version 22' 'the newest change is kept'
 }
 
 Test-Case 'phones get the address of the router network, not the one of a VPN' {

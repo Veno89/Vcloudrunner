@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { needsSetup, parseAnswer, parseInline } from './assistant';
+import { canFollowUp, isWorking, needsSetup, parseAnswer, parseInline, type AssistantAction, type AssistantConversation } from './assistant';
 
 describe('answers of the assistant', () => {
   it('are split into paragraphs, lists and code', () => {
@@ -33,4 +33,24 @@ describe('answers of the assistant', () => {
 
 it('only problems with the program lead to the setup', () => {
   expect(['NOT_INSTALLED', 'NOT_SIGNED_IN', 'NOT_A_PLAN', 'PLAN_LIMIT', undefined].map(needsSetup)).toEqual([true, true, true, false, false]);
+});
+
+describe('steps the assistant suggests', () => {
+  const conversation = (...statuses: Array<AssistantAction['status']>) => ({
+    helperConnected: true, answering: false, error: null, messages: [{ id: 'm', from: 'assistant', text: '', at: '', actions: statuses.map((status) => ({ status })) }]
+  }) as unknown as AssistantConversation;
+
+  it('are watched while one runs', () => {
+    expect(isWorking(conversation('suggested', 'running'))).toBe(true);
+    expect(isWorking(conversation('suggested', 'done'))).toBe(false);
+    expect(isWorking({ ...conversation(), answering: true })).toBe(true);
+  });
+
+  it('can be followed up once all of them were decided and one was tried', () => {
+    expect(canFollowUp(conversation('done', 'dismissed'))).toBe(true);
+    expect(canFollowUp(conversation('failed'))).toBe(true);
+    for (const statuses of [[], ['dismissed'], ['done', 'suggested'], ['done', 'running']] as Array<Array<AssistantAction['status']>>) {
+      expect(canFollowUp(conversation(...statuses))).toBe(false);
+    }
+  });
 });

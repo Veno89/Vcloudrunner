@@ -5,7 +5,8 @@
     The helper asks the platform on this computer for work. It opens the Windows folder window when
     you choose a project folder, and sends a copy of folders you chose. It does not listen for
     connections, and it refuses folders that were not chosen in that window. Questions to the assistant
-    are answered by the Claude Code program of the person, which gets no tools.
+    are answered by the Claude Code program of the person. It may work in a copy of a project folder.
+    The folder itself is only changed after the person confirmed the changes.
 #>
 param([Parameter(Mandatory = $true)][string]$HomePath)
 

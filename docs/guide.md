@@ -172,9 +172,10 @@ Under **Automation** of a project:
 
 ## Asking the assistant
 
-**Assistant** in the menu answers questions such as "Why did the last deployment fail?". A failed
-deployment has a button that leads there. It uses your own Claude plan, so it costs nothing extra, but
-every question counts towards the limits of the plan.
+**Assistant** in the menu answers questions and does things for you: "Why did the last deployment fail?
+Please fix it.", "Give the shop more memory", "Back up everything every night". A failed deployment has a
+button that leads there. It uses your own Claude plan, so it costs nothing extra, but every question
+counts towards the limits of the plan. Questions about code use more of it.
 
 Set it up once. In PowerShell, install Claude Code:
 
@@ -190,13 +191,38 @@ claude auth login
 
 Good to know:
 
-- It can only explain. It cannot open files, change settings or deploy. Answers can be wrong.
+- **You decide about every step.** The assistant suggests steps as cards. A card says what exactly happens,
+  and nothing happens before you choose **Do this**. Before anything is deleted, you have to type its name.
+  Suggestions can be wrong, so read them.
+- It can do almost everything the dashboard can: update, start, stop, go back to an earlier version, change
+  settings, configuration, databases, addresses and scheduled tasks, create projects from Git or a Docker
+  image, make and restore backups, free disk space. Accounts, passwords, access tokens and deleting backups
+  stay with you.
+- When a password or key is needed, you type it into the card. Claude does not see it.
 - With each question, Claude gets the state of your projects, the names of their settings and the newest
   log lines of the project you chose. Without a choice, that is up to three projects with a problem.
 - Passwords and keys are removed before. Other private data in logs, such as names or email addresses of
   visitors, is not recognised. Folder paths, network addresses and the name of the computer are not part
   of the description, but a log can mention them.
 - The conversation is not stored. It is gone when Vcloudrunner restarts.
+
+### Letting it change code
+
+This works for projects from a folder on this computer. Choose the project, and leave **Let Claude read the
+code of this project** switched on.
+
+- Claude works in a copy. You see every changed line, and your folder changes only when you confirm. Then
+  choose **Do this** on the card that updates the project as well.
+- **Undo** puts the files back, as long as you did not change them yourself in the meantime. If you use Git,
+  commit your own work first anyway.
+- The code Claude reads is sent to Anthropic. Files that usually hold passwords, such as `.env`, files that
+  Git ignores, and files with something that looks like a key are left out. That cannot recognise every
+  password that is written into code.
+- It cannot run or test the code, delete files, or change pictures and very large files. Whether a change
+  works shows after the update. If it fails, the version before it keeps running.
+
+### Limits
+
 - Only the account that set up this installation can use it. A Claude plan belongs to one person.
 - If Claude Code is signed in with an account that is billed per use, nothing is sent.
 

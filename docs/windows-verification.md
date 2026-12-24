@@ -70,8 +70,13 @@ question.
 
 The laptop has since answered some of these, see [its results](#results-on-the-laptop-with-windows-10-from-24-december-2026).
 
-- An answer of the real Claude in the assistant. Tested so far: the whole way with a stand-in for Claude Code,
-  and the real program (2.1.355) signed out and with an invalid sign-in
+- An answer of the real Claude in the assistant. Tested so far, on the desktop PC in a separate installation: the
+  real program (2.1.355) with a stand-in for Anthropic's server. It repaired a project in a copy, the change was
+  confirmed, undone and confirmed again, and the project ran after the update. It was refused files outside the
+  copy, and neither a value from `.env` nor one typed into a card reached it
+- Steps of the assistant that were only tested without a running platform: going back to a version, updates from Git,
+  Redis, restoring a backup, creating a project from Git, cancelling a deployment that is running. The other 25 kinds
+  of steps were confirmed against the running platform
 - A phone or another device, with the network set to private in Windows
 - A Cloudflare tunnel with a real domain
 - A notification that somebody sees

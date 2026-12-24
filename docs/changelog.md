@@ -8,10 +8,13 @@ Reverse-chronological summary of all major additions and changes.
 
 ### Assistant
 - New page **Assistant**, also reachable from a failed deployment: explains problems with Claude, through
-  Claude Code on this computer and the owner's own plan. It has no tools and cannot change anything.
+  Claude Code on this computer and the owner's own plan.
+- It can also do things: update, start and stop, settings, configuration, databases, addresses, scheduled tasks,
+  backups, new projects, and changes to the code of projects from a folder. Each step is a card that the person
+  confirms. Changes to code are made in a copy, shown line by line, and can be undone.
   See the [guide](guide.md#asking-the-assistant) and the [architecture](architecture.md#assistant).
 - No answer of the real Claude was seen yet, because Claude Code was not signed in on the computer it was
-  built on. Everything around it was tested, see [Windows verification](windows-verification.md#still-open).
+  built on. Everything around it was tested, see [Windows verification](windows-verification.md#still-open-after-the-desktop-pc).
 
 ### First run on a real Windows computer
 Tested on Windows 11 with Docker Desktop 4.103. See [Windows verification](windows-verification.md).

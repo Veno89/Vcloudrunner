@@ -57,8 +57,20 @@ export async function setNotifications(enabled: boolean) {
 }
 
 /** Collects logs of several applications first, which takes longer than other requests. */
-export async function askAssistant(question: string, projectId?: string) {
-  return run(() => hostingApi<AssistantConversation>('POST', '/assistant/questions', { question, ...(projectId ? { projectId } : {}) }, 60_000));
+export async function askAssistant(input: { question: string; projectId?: string; includeCode?: boolean; timeZone?: string }) {
+  return run(() => hostingApi<AssistantConversation>('POST', '/assistant/questions', input, 60_000));
+}
+
+export async function runAssistantAction(id: string, value?: string) {
+  return run(() => hostingApi<AssistantConversation>('POST', `/assistant/actions/${id}/run`, value === undefined ? {} : { value }, CONTROL_TIMEOUT_MS));
+}
+
+export async function dismissAssistantAction(id: string) {
+  return run(() => hostingApi<AssistantConversation>('POST', `/assistant/actions/${id}/dismiss`));
+}
+
+export async function undoAssistantAction(id: string) {
+  return run(() => hostingApi<AssistantConversation>('POST', `/assistant/actions/${id}/undo`));
 }
 
 export async function clearAssistant() {
