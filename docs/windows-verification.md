@@ -70,6 +70,8 @@ question.
 
 The laptop has since answered some of these, see [its results](#results-on-the-laptop-with-windows-10-from-24-december-2026).
 
+- An answer of the real Claude in the assistant. Tested so far: the whole way with a stand-in for Claude Code,
+  and the real program (2.1.355) signed out and with an invalid sign-in
 - A phone or another device, with the network set to private in Windows
 - A Cloudflare tunnel with a real domain
 - A notification that somebody sees

@@ -1,6 +1,7 @@
 // Node ESM resolution needs the extension; bundlers accept it as well.
 export * from './hosting.js';
 export * from './backup.js';
+export * from './secrets.js';
 import type { DeploymentSource, ServiceBuildConfig, ServiceVolume } from './hosting.js';
 
 export type DeploymentStatus = 'queued' | 'building' | 'running' | 'failed' | 'stopped' | 'superseded';

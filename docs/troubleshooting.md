@@ -74,6 +74,17 @@ First steps that solve most problems:
 | "Made without a recovery password" | Only the installation that made it can open it |
 | "Do not rely on this backup" | Make a new one. If it happens again, check the disk of the computer |
 
+## Assistant
+
+| What you see | What to do |
+|---|---|
+| "Claude Code is not installed on this computer" | Follow the two steps on the page. An installation inside WSL does not count |
+| PowerShell does not know `claude` | Open it again. If that does not help: `& "$env:USERPROFILE\.local\bin\claude.exe" auth login` |
+| "Claude Code is not signed in" although you use the Claude app | The app has a sign-in of its own. Enter `claude auth login` in PowerShell once |
+| "billed per use, not with a Claude plan" | Enter `claude auth login` and choose the account with your Claude plan |
+| "Your Claude plan has reached its limit" | Wait until the time in the message. Other uses of Claude count towards the same limits |
+| "No answer arrived in time" | Restart Vcloudrunner from the Start menu. This also happens when the folder helper is older than the dashboard |
+
 ## After a restart
 
 Sign in to Windows and give it a few minutes. Docker Desktop has to start first. If applications stay

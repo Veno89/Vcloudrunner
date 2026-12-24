@@ -514,6 +514,24 @@ export class NotEnoughDiskSpaceError extends DomainError {
   }
 }
 
+export class AssistantBusyError extends DomainError {
+  constructor() {
+    super('ASSISTANT_BUSY', 'The last question is still being answered.', 409);
+  }
+}
+
+export class AssistantUnavailableError extends DomainError {
+  constructor(message: string) {
+    super('ASSISTANT_UNAVAILABLE', message, 409);
+  }
+}
+
+export class AssistantTaskNotFoundError extends DomainError {
+  constructor() {
+    super('ASSISTANT_TASK_NOT_FOUND', 'Nobody is waiting for this answer any more.', 404);
+  }
+}
+
 export class NoNetworkPortAvailableError extends DomainError {
   constructor() {
     super('NO_NETWORK_PORT_AVAILABLE', 'All addresses for the home network are in use. Set another application back to "This computer only" first.', 409);

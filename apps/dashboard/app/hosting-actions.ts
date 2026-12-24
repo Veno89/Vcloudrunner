@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import type { DomainCheckResult, ProjectServiceDefinition, ProjectVisibility } from '@vcloudrunner/shared-types';
 
+import type { AssistantConversation } from '@/lib/assistant';
 import { HostingApiError, hostingApi } from '@/lib/hosting-api';
 import type { ScheduledRequestInput } from '@/lib/schedules';
 import type { FolderImport, LaunchRequest } from '@/lib/hosting';
@@ -53,6 +54,15 @@ export async function runSchedule(projectId: string, id: string) {
 
 export async function setNotifications(enabled: boolean) {
   return run(() => hostingApi<unknown>('PUT', '/platform/notifications', { enabled }));
+}
+
+/** Collects logs of several applications first, which takes longer than other requests. */
+export async function askAssistant(question: string, projectId?: string) {
+  return run(() => hostingApi<AssistantConversation>('POST', '/assistant/questions', { question, ...(projectId ? { projectId } : {}) }, 60_000));
+}
+
+export async function clearAssistant() {
+  return run(() => hostingApi<undefined>('DELETE', '/assistant'));
 }
 
 /** Builds the project again from its Git branch, image, or the stored copy of its folder. */

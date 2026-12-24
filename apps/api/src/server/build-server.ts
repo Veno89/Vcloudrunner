@@ -29,6 +29,8 @@ import { HostAgentService } from '../modules/sources/host-agent.service.js';
 import { ProjectLaunchService } from '../modules/sources/project-launch.service.js';
 import { createHostAgentRoutes, createSourcesRoutes } from '../modules/sources/sources.routes.js';
 import { createBackupHelperRoutes, createBackupsRoutes } from '../modules/backups/backups.routes.js';
+import { createAssistantHelperRoutes, createAssistantRoutes } from '../modules/assistant/assistant.routes.js';
+import { AssistantService } from '../modules/assistant/assistant.service.js';
 import { createAutomationRoutes } from '../modules/automation/automation.routes.js';
 import { AutomationService } from '../modules/automation/automation.service.js';
 import { NotificationsService } from '../modules/automation/notifications.service.js';
@@ -168,6 +170,9 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
 
   const automation = new AutomationService(dbClient, { deploymentsService, environmentService, runtime, githubTokens: githubAppService, logger: app.log });
   const notifications = new NotificationsService(dbClient, agent, runtime, app.log);
+  const assistant = new AssistantService({
+    agent, overview, projectsService, environmentService, databasesService: projectDatabasesService, logsService, deploymentsService, logger: app.log
+  });
 
   const corsAllowedOrigins = env.CORS_ALLOWED_ORIGINS
     .split(',')
@@ -317,8 +322,10 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
     routeApp.register(createPlatformRoutes({ db: dbClient, runtime, projectsService, notifications }), { prefix: '/v1' });
     routeApp.register(createAutomationRoutes({ automation, projectsService }), { prefix: '/v1' });
     routeApp.register(createBackupsRoutes({ db: dbClient, backups }), { prefix: '/v1' });
+    routeApp.register(createAssistantRoutes({ db: dbClient, assistant }), { prefix: '/v1' });
     routeApp.register(createHostAgentRoutes({ agent, folderImports }), { prefix: '/agent/v1' });
     routeApp.register(createBackupHelperRoutes({ agent, backups }), { prefix: '/agent/v1' });
+    routeApp.register(createAssistantHelperRoutes({ agent, assistant }), { prefix: '/agent/v1' });
   });
 
   return app;

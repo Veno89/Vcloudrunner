@@ -11,6 +11,7 @@
 - [Opening an application on your phone](#opening-an-application-on-your-phone)
 - [Opening an application to the internet](#opening-an-application-to-the-internet)
 - [Scheduled tasks and automatic updates](#scheduled-tasks-and-automatic-updates)
+- [Asking the assistant](#asking-the-assistant)
 - [Memory and disk space](#memory-and-disk-space)
 - [Updating Vcloudrunner](#updating-vcloudrunner)
 - [Removing Vcloudrunner](#removing-vcloudrunner)
@@ -169,6 +170,36 @@ Under **Automation** of a project:
 - **Deploy new commits by itself** is for projects from Git. Your computer looks for changes every two
   minutes. Nothing on the internet has to be able to reach it.
 
+## Asking the assistant
+
+**Assistant** in the menu answers questions such as "Why did the last deployment fail?". A failed
+deployment has a button that leads there. It uses your own Claude plan, so it costs nothing extra, but
+every question counts towards the limits of the plan.
+
+Set it up once. In PowerShell, install Claude Code:
+
+```powershell
+irm https://claude.ai/install.ps1 | iex
+```
+
+Open PowerShell again and sign in with the account of your plan:
+
+```powershell
+claude auth login
+```
+
+Good to know:
+
+- It can only explain. It cannot open files, change settings or deploy. Answers can be wrong.
+- With each question, Claude gets the state of your projects, the names of their settings and the newest
+  log lines of the project you chose. Without a choice, that is up to three projects with a problem.
+- Passwords and keys are removed before. Other private data in logs, such as names or email addresses of
+  visitors, is not recognised. Folder paths, network addresses and the name of the computer are not part
+  of the description, but a log can mention them.
+- The conversation is not stored. It is gone when Vcloudrunner restarts.
+- Only the account that set up this installation can use it. A Claude plan belongs to one person.
+- If Claude Code is signed in with an account that is billed per use, nothing is sent.
+
 ## Memory and disk space
 
 The bar on the overview shows what uses your memory. Every application has a limit, 512 MB unless you
@@ -224,6 +255,8 @@ Vcloudrunner expects that an application can have a security hole, and limits wh
 - Applications run without administrator rights inside their container.
 - Secrets are stored encrypted, hidden in logs and left out of diagnostic information.
 - The dashboard only answers on this computer.
+- The assistant gets text and returns text. It has no access to files, commands or your applications, so
+  text in a log cannot make it do something.
 
 What this cannot do:
 

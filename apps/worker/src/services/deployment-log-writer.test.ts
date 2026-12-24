@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 await import('../test/worker-test-env.js');
-const { DeploymentLogWriter, createLineCleaner, secretValuesOf } = await import('./deployment-log-writer.js');
+const { createLineCleaner, secretValuesOf } = await import('@vcloudrunner/shared-types');
+const { DeploymentLogWriter } = await import('./deployment-log-writer.js');
 
 test('passwords and keys are hidden, while names and addresses stay readable', () => {
   const clean = createLineCleaner(secretValuesOf({

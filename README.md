@@ -26,6 +26,8 @@ in a dashboard, without commands.
 | PostgreSQL and Redis | Created with one click, separate for each project |
 | Several services in one project, background workers | Yes |
 
+If something fails, an [assistant](docs/guide.md#asking-the-assistant) in the dashboard can explain it with your own Claude plan.
+
 ## What it is not
 
 - It does not replace a data center. When the computer sleeps, is switched off or loses its internet

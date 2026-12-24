@@ -22,7 +22,7 @@ are in the [plan](personal-hosting-plan.md#decisions).
 | `apps/api` | Accounts, projects, settings, launch, backups, schedules. Has no access to Docker. Applies migrations when it starts |
 | `apps/worker` | The only service with the Docker socket: builds, starts, routes, measures, copies data |
 | `packages/project-analyzer` | Works out what a folder contains and writes the Dockerfile. Reads files, never runs them |
-| `packages/shared-types` | Types, sealing of secrets, names of containers, networks and volumes |
+| `packages/shared-types` | Types, sealing of secrets, names of containers, networks and volumes, removal of secrets from logs |
 | `edge` | Has the published ports and passes every connection on to Caddy (`apps/api/src/edge.ts`) |
 | `postgres` | Data of the platform |
 | `apps-postgres` | Databases of applications, a separate server |
@@ -70,6 +70,25 @@ of the platform.
 ## Deployment
 
 See [deployment flow](deployment-flow.md).
+
+## Assistant
+
+```
+ dashboard ──▶ api: state, logs, minus secrets ──▶ folder helper ──▶ claude -p (no tools) ──▶ answer
+```
+
+- Claude Code runs on Windows, because that is where the person is signed in. The platform never sees
+  the sign-in. It is the unmodified program, started by the folder helper.
+- The API only supplies text. The program, its arguments and its instructions
+  (`windows/agent/assistant-instructions.txt`) are fixed in the helper: no tools, no MCP servers, no
+  settings, hooks or skills, one turn, nothing stored. A misleading log can at most cause a wrong answer.
+- `ANTHROPIC_*` and `CLAUDE_*` variables are not passed on, and the helper checks the kind of sign-in,
+  so a paid key is never used by accident.
+- Secrets are removed from the finished text: values of all projects, database passwords, and what looks
+  like a credential. When they cannot be loaded, nothing is sent. The logs of running applications come
+  straight from Docker and are not cleaned anywhere else.
+- Only the first account may ask, not even an administrator: a plan must not be used for other people.
+- One conversation, in the memory of the API. The dashboard asks for news every two seconds.
 
 ## Backups
 

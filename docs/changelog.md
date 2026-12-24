@@ -6,6 +6,13 @@ Reverse-chronological summary of all major additions and changes.
 
 ## 2026-12-24
 
+### Assistant
+- New page **Assistant**, also reachable from a failed deployment: explains problems with Claude, through
+  Claude Code on this computer and the owner's own plan. It has no tools and cannot change anything.
+  See the [guide](guide.md#asking-the-assistant) and the [architecture](architecture.md#assistant).
+- No answer of the real Claude was seen yet, because Claude Code was not signed in on the computer it was
+  built on. Everything around it was tested, see [Windows verification](windows-verification.md#still-open).
+
 ### First run on a real Windows computer
 Tested on Windows 11 with Docker Desktop 4.103. See [Windows verification](windows-verification.md).
 

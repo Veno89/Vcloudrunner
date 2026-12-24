@@ -4,7 +4,8 @@
 .DESCRIPTION
     The helper asks the platform on this computer for work. It opens the Windows folder window when
     you choose a project folder, and sends a copy of folders you chose. It does not listen for
-    connections, and it refuses folders that were not chosen in that window.
+    connections, and it refuses folders that were not chosen in that window. Questions to the assistant
+    are answered by the Claude Code program of the person, which gets no tools.
 #>
 param([Parameter(Mandatory = $true)][string]$HomePath)
 
@@ -24,7 +25,7 @@ try {
     foreach ($line in [IO.File]::ReadAllLines((Join-Path $HomePath 'vcloudrunner.env'))) {
         if ($line -match '^([A-Z_]+)=(.*)$') { $config[$Matches[1]] = $Matches[2] }
     }
-    [Vcloudrunner.FolderHelper]::Run("http://127.0.0.1:$($config['VCR_DASHBOARD_PORT'])", $config['HOST_AGENT_TOKEN'], $HomePath)
+    [Vcloudrunner.FolderHelper]::Run("http://127.0.0.1:$($config['VCR_DASHBOARD_PORT'])", $config['HOST_AGENT_TOKEN'], $HomePath, $PSScriptRoot)
 }
 catch {
     [IO.File]::AppendAllText($log, "$(Get-Date -Format s) stopped: $($_.Exception.Message)`r`n")

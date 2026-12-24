@@ -1,6 +1,8 @@
 import { UnrecoverableError } from 'bullmq';
 import {
+  createLineCleaner,
   isPublicWebServiceTarget,
+  secretValuesOf,
   type DeploymentJobPayload,
   type DeploymentJobSecrets,
   type DeploymentStage
@@ -10,7 +12,7 @@ import { openJson } from '@vcloudrunner/shared-types/sealed';
 import { env } from '../config/env.js';
 import type { DeploymentEventSink } from '../services/deployment-event-sink.js';
 import type { DeploymentEvent } from '../services/deployment-events.js';
-import { DeploymentLogWriter, createLineCleaner, secretValuesOf } from '../services/deployment-log-writer.js';
+import { DeploymentLogWriter } from '../services/deployment-log-writer.js';
 import type { IngressManager } from '../services/ingress/ingress-manager.js';
 import { buildLocalAppUrl } from '../services/public-url.js';
 import type { RuntimeExecutionResult, RuntimeExecutor } from '../services/runtime/runtime-executor.js';

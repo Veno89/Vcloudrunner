@@ -186,6 +186,51 @@ Test-Case 'whole drives and folders of Windows are refused' {
     Assert-Equal $code 'FOLDER_MISSING' 'a folder that does not exist'
 }
 
+Test-Case 'the assistant passes text to Claude Code, without tools and without the variables of other programs' {
+    # A stand-in for the real program. It reports how it was started and what it received.
+    $code = 'using System; using System.IO; using System.Text; class Program { static int Main(string[] a) {' +
+        ' string folder = AppDomain.CurrentDomain.BaseDirectory; Stream output = Console.OpenStandardOutput();' +
+        ' if (a[0] == "auth") { Write(output, File.ReadAllText(folder + "status.json")); return 0; }' +
+        ' var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)).ReadToEnd();' +
+        ' Write(output, String.Join("|", a) + "\n" + input.TrimStart((char)0xFEFF) + "\n" + Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY") + "," + Environment.GetEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN") + "\n" + Environment.CurrentDirectory); return 0; }' +
+        ' static void Write(Stream output, string text) { byte[] bytes = Encoding.UTF8.GetBytes(text); output.Write(bytes, 0, bytes.Length); } }'
+    $folder = Join-Path $work 'claude folder'
+    [void][IO.Directory]::CreateDirectory($folder)
+    [IO.File]::WriteAllText("$folder\claude.cs", $code)
+    $compiler = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
+    $built = Invoke-VcrTool $compiler @('/nologo', "/out:$folder\claude.exe", "$folder\claude.cs")
+    if ($built.ExitCode -ne 0) { throw $built.Output }
+
+    function Get-Code([scriptblock]$Body) { try { [void](& $Body); return 'none' } catch { return $_.Exception.GetBaseException().Code } }
+    Assert-Equal (Get-Code { [Vcloudrunner.Assistant]::Find([string[]]@('', 'relative', 'C:\bad|name', "$work\nothing here")) }) 'NOT_INSTALLED' 'without the program'
+    $program = [Vcloudrunner.Assistant]::Find([string[]]@("$work\nothing here", "`"$folder`""))
+    Assert-Equal $program "$folder\claude.exe" 'the program'
+
+    $instructions = Join-Path $root 'windows/agent/assistant-instructions.txt'
+    foreach ($case in @(@('none', 'NOT_SIGNED_IN'), @('api_key', 'NOT_A_PLAN'), @('api_key_helper', 'NOT_A_PLAN'), @('third_party', 'NOT_A_PLAN'))) {
+        [IO.File]::WriteAllText("$folder\status.json", "{ `"loggedIn`": true, `"authMethod`": `"$($case[0])`" }")
+        Assert-Equal (Get-Code { [Vcloudrunner.Assistant]::Ask($program, $work, $instructions, 'x') }) $case[1] $case[0]
+    }
+
+    [IO.File]::WriteAllText("$folder\status.json", '{ "loggedIn": true, "authMethod": "claude.ai" }')
+    $before = @($env:ANTHROPIC_API_KEY, $env:CLAUDE_CODE_OAUTH_TOKEN)
+    try {
+        $env:ANTHROPIC_API_KEY = 'paid'
+        $env:CLAUDE_CODE_OAUTH_TOKEN = 'plan'
+        # More than fits into a pipe at once.
+        $question = "Warum? r" + [char]0xE4 + "k " + ('x' * 200000)
+        $lines = [Vcloudrunner.Assistant]::Ask($program, $work, $instructions, $question) -split "`n"
+    }
+    finally { $env:ANTHROPIC_API_KEY = $before[0]; $env:CLAUDE_CODE_OAUTH_TOKEN = $before[1] }
+    $arguments = $lines[0].Split('|')
+    Assert-Equal $arguments[[Array]::IndexOf($arguments, '--tools') + 1] '' 'the tools'
+    foreach ($needed in @('--strict-mcp-config', '--restricted', '--safe-mode', '--no-session-persistence')) { if ($arguments -notcontains $needed) { throw "$needed is missing" } }
+    Assert-Equal $arguments[-1] $instructions 'the instructions'
+    Assert-Equal $lines[1] $question 'the question'
+    Assert-Equal $lines[2] ',plan' 'the variables'
+    Assert-Equal $lines[3] (Join-Path $work 'assistant') 'the folder'
+}
+
 Test-Case 'phones get the address of the router network, not the one of a VPN' {
     function Test-Network([int]$Type, [string[]]$Routers) {
         $list = New-Object 'Collections.Generic.List[Net.IPAddress]'

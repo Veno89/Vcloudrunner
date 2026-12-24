@@ -35,6 +35,7 @@ export function FailurePanel({ project, deployment, output, previousVersionRuns 
         <>
           {canRetry ? <RetryButton projectId={project.id} fromFolder={project.sourceType === 'folder'} /> : null}
           {links.map((link) => <Button key={link.path} asChild size="sm" variant="outline"><Link href={`/projects/${project.id}${link.path}`}>{link.label}</Link></Button>)}
+          <Button asChild size="sm" variant="outline"><Link href={`/assistant?project=${project.id}&about=failure`}>Ask the assistant</Link></Button>
         </>
       )}
     >

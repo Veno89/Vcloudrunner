@@ -6,10 +6,12 @@
 //   - let the person choose the backup folder, and store backups in it
 //   - let the person choose a backup file from another computer
 //   - show a notification
+//   - answer a question with the Claude Code program of the person, which gets no tools
 // Folder ids are created here and mapped to paths in a private file, so no caller can name a path.
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -21,6 +23,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 #if WINDOWS_DESKTOP
 using System.Windows.Forms;
 #endif
@@ -41,14 +44,16 @@ namespace Vcloudrunner
         internal static string DashboardAddress { get { return baseUrl.Replace("127.0.0.1", "localhost"); } }
         static string token;
         static string home;
+        static string programFolder;
         static readonly bool OnWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
 
-        public static void Run(string url, string agentToken, string homePath)
+        public static void Run(string url, string agentToken, string homePath, string helperFolder)
         {
             if (string.IsNullOrEmpty(agentToken)) throw new HelperException("NO_TOKEN", "The settings file contains no HOST_AGENT_TOKEN.");
             baseUrl = url;
             token = agentToken;
             home = homePath;
+            programFolder = helperFolder;
             ServicePointManager.Expect100Continue = false;
             Log("started");
 
@@ -145,6 +150,7 @@ namespace Vcloudrunner
                 if (task.TryGetValue("kind", out kind) && kind.Length > 0)
                 {
                     if (kind == "notify") { Notifications.Show(task["title"], task["text"]); return; }
+                    if (kind == "ask-assistant") { Assistant.Start(id, home, Path.Combine(programFolder, "assistant-instructions.txt")); return; }
                     resultPath = "/backup-tasks/" + id + "/result";
                     string status = Backups.Handle(kind, id, folderId, task, home);
                     Send("POST", resultPath, "{\"status\":\"" + status + "\"}", 60000);
@@ -260,6 +266,139 @@ namespace Vcloudrunner
         {
             try { File.AppendAllText(Path.Combine(home, "agent.log"), DateTime.Now.ToString("s") + " " + message + Environment.NewLine); }
             catch (IOException) { }
+        }
+    }
+
+    // Answers questions with Claude Code, which the person installed and signed in to with their own plan.
+    // It gets no tools, no settings and no connections: text goes in, text comes out. The platform only
+    // supplies the text. Which program runs, and how, is decided here.
+    public static class Assistant
+    {
+        const int AnswerSeconds = 180;
+        const int StatusSeconds = 30;
+        static readonly object OneAtATime = new object();
+
+        public static void Start(string id, string home, string instructions)
+        {
+            // An answer takes a while. Folder windows and backups must not wait for it.
+            Thread thread = new Thread(delegate()
+            {
+                lock (OneAtATime) Answer(id, home, instructions);
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        static void Answer(string id, string home, string instructions)
+        {
+            string result;
+            try
+            {
+                string prompt = FolderHelper.ReadResponse(FolderHelper.CreateRequest("GET", "/assistant-tasks/" + id + "/prompt", 30000));
+                string output = Ask(Find(ProgramFolders()), home, instructions, prompt);
+                result = "{\"status\":\"done\",\"output\":" + FolderHelper.Json(output) + "}";
+            }
+            catch (Exception error)
+            {
+                HelperException known = error as HelperException;
+                FolderHelper.Log("the assistant failed: " + error.GetType().Name + ": " + error.Message);
+                result = "{\"status\":\"failed\",\"code\":" + FolderHelper.Json(known != null ? known.Code : "CLAUDE_FAILED")
+                    + ",\"message\":" + FolderHelper.Json(known != null ? known.Message : "Claude Code could not be used: " + error.Message) + "}";
+            }
+            try { FolderHelper.Send("POST", "/assistant-tasks/" + id + "/result", result, 30000); }
+            catch (Exception error) { FolderHelper.Log("could not deliver the answer: " + error.Message); }
+        }
+
+        // The usual folder first: a program that was just installed is not in the search path of a running helper.
+        static List<string> ProgramFolders()
+        {
+            List<string> folders = new List<string>();
+            folders.Add(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local"), "bin"));
+            folders.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator));
+            folders.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft\\WinGet\\Links"));
+            return folders;
+        }
+
+        public static string Find(IEnumerable<string> folders)
+        {
+            string name = Environment.OSVersion.Platform == PlatformID.Win32NT ? "claude.exe" : "claude";
+            foreach (string folder in folders)
+            {
+                try
+                {
+                    string path = Path.Combine(folder.Trim().Trim('"'), name);
+                    if (Path.IsPathRooted(path) && File.Exists(path)) return path;
+                }
+                catch (ArgumentException) { }
+            }
+            throw new HelperException("NOT_INSTALLED", "Claude Code is not installed on this computer.");
+        }
+
+        public static string Ask(string program, string home, string instructions, string prompt)
+        {
+            if (!File.Exists(instructions)) throw new HelperException("BAD_TASK", "A file of the folder helper is missing. Download Vcloudrunner again.");
+            // An empty folder, so nothing in the surroundings becomes part of the question.
+            string folder = Path.Combine(home, "assistant");
+            Directory.CreateDirectory(folder);
+
+            // Only a plan is used. A sign-in that is billed per use has to be a decision of the person.
+            string status = Run(program, "auth status", folder, "", StatusSeconds);
+            Match method = Regex.Match(status, "\"authMethod\"\\s*:\\s*\"([^\"]*)\"");
+            if (!method.Success || method.Groups[1].Value == "none") throw new HelperException("NOT_SIGNED_IN", "Claude Code is not signed in on this computer.");
+            if (method.Groups[1].Value != "claude.ai" && method.Groups[1].Value != "oauth_token")
+                throw new HelperException("NOT_A_PLAN", "Claude Code is signed in with an account that is billed per use, not with a Claude plan. Nothing was sent.");
+
+            return Run(program, "-p --output-format json --model sonnet --max-turns 1 --tools \"\" --strict-mcp-config --restricted --safe-mode"
+                + " --disable-slash-commands --no-chrome --no-session-persistence --permission-prompts none --system-prompt-file \"" + instructions + "\"", folder, prompt, AnswerSeconds);
+        }
+
+        static string Run(string program, string arguments, string folder, string input, int seconds)
+        {
+            ProcessStartInfo info = new ProcessStartInfo(program, arguments);
+            info.WorkingDirectory = folder;
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            info.RedirectStandardInput = true;
+            info.RedirectStandardOutput = true;
+            info.RedirectStandardError = true;
+            info.StandardOutputEncoding = Encoding.UTF8;
+            info.StandardErrorEncoding = Encoding.UTF8;
+            // Variables of other programs could switch to a paid key, another service or another behaviour.
+            List<string> names = new List<string>();
+            foreach (string name in info.EnvironmentVariables.Keys) names.Add(name);
+            foreach (string name in names)
+            {
+                string upper = name.ToUpperInvariant();
+                if (upper == "CLAUDE_CODE_OAUTH_TOKEN" || upper == "CLAUDE_CONFIG_DIR") continue;
+                if (upper.StartsWith("ANTHROPIC") || upper.StartsWith("CLAUDE")) info.EnvironmentVariables.Remove(name);
+            }
+
+            using (Process process = Process.Start(info))
+            {
+                // Read before writing, or both sides could wait for each other.
+                Task<string> output = process.StandardOutput.ReadToEndAsync();
+                Task<string> errors = process.StandardError.ReadToEndAsync();
+                try
+                {
+                    byte[] bytes = new UTF8Encoding(false).GetBytes(input);
+                    process.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
+                    process.StandardInput.Close();
+                }
+                catch (IOException) { } // It ended early. What it printed explains why.
+
+                if (!process.WaitForExit(seconds * 1000))
+                {
+                    try { process.Kill(); } catch (InvalidOperationException) { }
+                    throw new HelperException("TIMED_OUT", "Claude Code did not answer in time. Try again.");
+                }
+                if (!output.Wait(5000)) throw new HelperException("NO_ANSWER", "Claude Code gave no answer. Try again.");
+                if (output.Result.Trim().Length == 0 && errors.Wait(1000) && errors.Result.Trim().Length > 0)
+                {
+                    string reason = errors.Result.Trim();
+                    throw new HelperException("CLAUDE_FAILED", "Claude Code reports: " + reason.Substring(0, Math.Min(300, reason.Length)));
+                }
+                return output.Result;
+            }
         }
     }
 

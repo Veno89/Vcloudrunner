@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Archive, Database, Gauge, LayoutGrid, Menu, Settings, X } from 'lucide-react';
+import { Archive, Database, Gauge, LayoutGrid, Menu, MessageCircleQuestion, Settings, X } from 'lucide-react';
 
 import { Logo } from '@/components/logo';
 import { Button } from '@/components/ui/button';
@@ -14,6 +14,7 @@ const NAV_ITEMS = [
   { href: '/projects', label: 'Projects', icon: LayoutGrid },
   { href: '/databases', label: 'Databases', icon: Database },
   { href: '/backups', label: 'Backups', icon: Archive },
+  { href: '/assistant', label: 'Assistant', icon: MessageCircleQuestion },
   { href: '/settings', label: 'Settings', icon: Settings }
 ];
 
