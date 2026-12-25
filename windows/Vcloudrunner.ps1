@@ -8,7 +8,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('menu', 'install', 'start', 'stop', 'restart', 'open', 'check', 'repair', 'diagnostics', 'update', 'autostart-on', 'autostart-off', 'network-on', 'network-off', 'internet-on', 'internet-off', 'https-on', 'https-off', 'password', 'uninstall')]
+    [ValidateSet('menu', 'install', 'start', 'stop', 'restart', 'open', 'check', 'repair', 'diagnostics', 'update', 'autostart-on', 'autostart-off', 'network-on', 'network-off', 'internet-on', 'internet-off', 'https-on', 'https-off', 'password', 'uninstall', 'finish-update')]
     [string]$Action = 'menu',
     [switch]$NoBrowser,
     [switch]$NonInteractive,
@@ -22,7 +22,7 @@ $script:VcrNoBrowser = [bool]$NoBrowser
 $script:VcrNonInteractive = [bool]$NonInteractive
 $script:VcrNoHelper = [bool]$NoHelper
 
-foreach ($file in @('Core', 'Config', 'Checks', 'Platform', 'Integration', 'Account')) { . (Join-Path $PSScriptRoot "lib/$file.ps1") }
+foreach ($file in @('Core', 'Config', 'Checks', 'Platform', 'Update', 'Integration', 'Account')) { . (Join-Path $PSScriptRoot "lib/$file.ps1") }
 if ($script:VcrIsWindows) { Add-VcrDockerToPath (Get-VcrDockerFolders) }
 
 function Install-Vcr {
@@ -115,7 +115,9 @@ function Invoke-VcrAction([string]$Name) {
         }
         'repair' { Repair-Vcr; Install-VcrShortcuts }
         'diagnostics' { Save-VcrDiagnostics }
-        'update' { Update-Vcr; Install-VcrShortcuts }
+        'update' { Update-Vcr }
+        # Started by the version before, right after it put this one into the program folder.
+        'finish-update' { Complete-VcrUpdate }
         'autostart-on' { Set-VcrAutostart $true }
         'autostart-off' { Set-VcrAutostart $false }
         'network-on' { Set-VcrNetworkAccess $true }
@@ -156,7 +158,7 @@ function Show-VcrMenu {
         Write-Host '  4  Open the dashboard'
         Write-Host '  5  Check the installation'
         Write-Host '  6  Repair'
-        Write-Host '  7  Update'
+        Write-Host '  7  Update: get the newest version'
         Write-Host '  8  Save diagnostic information'
         if (Test-VcrAutostart) { Write-Host '  9  Turn off automatic start' } else { Write-Host '  9  Start automatically after signing in' }
         Write-Host ' 10  Home network: let other devices open chosen applications'
@@ -187,7 +189,7 @@ if ($Action -eq 'menu') { Show-VcrMenu; exit 0 }
 
 $succeeded = Invoke-VcrSafely $Action
 if (-not $succeeded -and $NonInteractive -and $Action -eq 'start') { Send-VcrStartProblem $script:VcrLastProblem.Message $script:VcrLastProblem.Place }
-if (-not $NonInteractive -and $script:VcrIsWindows) {
+if (-not $NonInteractive -and $script:VcrIsWindows -and $Action -ne 'finish-update') {
     if (-not $succeeded) { [void](Read-Host '  Press Enter to close') }
     elseif ($Action -in @('check', 'stop', 'repair', 'update', 'diagnostics', 'uninstall', 'autostart-on')) { [void](Read-Host '  Press Enter to close') }
 }

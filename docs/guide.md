@@ -256,14 +256,19 @@ databases of your applications are never removed by that.
 
 ## Updating Vcloudrunner
 
-Make a backup first. Then "More actions", **Update**.
+Make a backup first. Then "More actions", **Update**. The newest version is downloaded from GitHub and
+installed. Settings and data are stored elsewhere and are kept.
 
-- If you installed it with Git, the new version is downloaded.
-- If you downloaded a ZIP file, replace the contents of the program folder with the new ones, then
-  choose Update. Settings and data are stored elsewhere and are kept.
+- Only a version that passed its tests is installed. A very new one may still be in its tests. Then choose
+  Update again a few minutes later.
+- The program files that are replaced are saved first, under `%LOCALAPPDATA%\Vcloudrunner\backups`. So is the
+  platform's own data.
+- Program files that you changed yourself are never overwritten. The new version is left out then, and the
+  window names the files.
+- Without internet access, the version you have is prepared again.
 
-A safety copy of the platform's own data is saved before every update. Your applications keep running
-while the new version is prepared and are interrupted for about a minute when it starts.
+Your applications keep running while the new version is prepared and are interrupted for about a minute
+when it starts.
 
 ## Removing Vcloudrunner
 

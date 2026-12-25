@@ -228,15 +228,20 @@ function Update-Vcr {
         $pull = Invoke-VcrTool 'git' @('-C', $script:VcrRoot, 'pull', '--ff-only') 300
         if ($pull.ExitCode -ne 0) { Stop-WithProblem 'The update could not be downloaded.' $pull.ErrorOutput.Trim() }
         Write-VcrStep $pull.Output.Trim()
+        Start-VcrNewVersion
+        return
     }
-    else {
-        Write-VcrStep 'This copy was downloaded without Git. To update, replace the program folder with a newly'
-        Write-VcrStep 'downloaded copy and choose Update again. Settings and data are stored elsewhere and are kept.'
-        $file = Backup-VcrPlatformDatabase 'before-update'
-        Write-VcrOk "Safety backup: $file"
-    }
+    $file = Backup-VcrPlatformDatabase 'before-update'
+    Write-VcrOk "Safety backup: $file"
+    $state = Receive-VcrUpdate
+    if ($state -eq 'installed') { Start-VcrNewVersion } else { Complete-VcrUpdate ($state -ne 'offline') }
+}
+
+function Complete-VcrUpdate([bool]$Online = $true) {
+    # Also without a new version: files that somebody changed here only take effect like this.
     Stop-VcrAgent
-    Start-Vcr -Rebuild -Newest
+    Start-Vcr -Rebuild -Newest:$Online
+    Install-VcrShortcuts
 }
 
 function Protect-VcrText([string]$Text) {
@@ -250,7 +255,7 @@ function Protect-VcrText([string]$Text) {
 
 function Save-VcrDiagnostics {
     Write-VcrTitle 'Collecting diagnostic information'
-    $lines = @("Vcloudrunner diagnostics, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')", "Program folder: $($script:VcrRoot)", "PowerShell $($PSVersionTable.PSVersion)", '')
+    $lines = @("Vcloudrunner diagnostics, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')", "Program folder: $($script:VcrRoot)", "Version: $(if ($record = Read-VcrProgramRecord) { $record.Id } else { 'not recorded' })", "PowerShell $($PSVersionTable.PSVersion)", '')
     foreach ($check in Get-VcrChecks) { $lines += "[$($check.Status)] $($check.Title): $($check.Detail)" }
     $lines += ''
     $states = Get-VcrServiceStates

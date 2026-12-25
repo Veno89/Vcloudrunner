@@ -27,7 +27,7 @@ function Test-Case([string]$Name, [scriptblock]$Body) {
     }
 }
 
-foreach ($file in @('Core', 'Config', 'Checks', 'Platform', 'Integration', 'Account')) { . (Join-Path $root "windows/lib/$file.ps1") }
+foreach ($file in @('Core', 'Config', 'Checks', 'Platform', 'Update', 'Integration', 'Account')) { . (Join-Path $root "windows/lib/$file.ps1") }
 
 Test-Case 'the scripts are plain ASCII and valid for Windows PowerShell' {
     $files = @(Get-ChildItem -LiteralPath (Join-Path $root 'windows') -Recurse -File) + (Get-Item -LiteralPath (Join-Path $root 'Vcloudrunner.cmd'))
@@ -135,6 +135,117 @@ Test-Case 'a process number that Windows gave to another program is not the fold
     Assert-Equal (Test-VcrAgentRunning) $false 'a process of Windows'
     [IO.File]::Delete($path)
 }
+
+# ---- New versions from GitHub ----
+
+# A stand-in for GitHub: one version with these files, and the state of its tests.
+function Set-NewVersion([string]$Id, [hashtable]$Files, [string]$Conclusion = 'success') {
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $script:newId = $Id.PadRight(40, '0')
+    $script:newChecks = $(if ($Conclusion -eq 'running') { '{"check_runs":[{"status":"in_progress","conclusion":null}]}' } else { '{"check_runs":[{"status":"completed","conclusion":"success"},{"status":"completed","conclusion":"' + $Conclusion + '"}]}' })
+    $script:newZip = Join-Path $work "version-$([Guid]::NewGuid().ToString('N')).zip"
+    $zip = [IO.Compression.ZipFile]::Open($script:newZip, 'Create')
+    try {
+        foreach ($name in $Files.Keys) {
+            $writer = New-Object IO.StreamWriter($zip.CreateEntry("Vcloudrunner-$($script:newId)/$name").Open())
+            $writer.Write($Files[$name]); $writer.Dispose()
+        }
+    }
+    finally { $zip.Dispose() }
+}
+function Invoke-VcrDownload([string]$Address, [string]$File = '') {
+    if ($script:newId -eq '') { throw 'no network' }
+    if ($File) { [IO.File]::Copy($script:newZip, $File, $true); return }
+    if ($Address.EndsWith('/check-runs')) { return $script:newChecks }
+    return '{"sha":"' + $script:newId + '","commit":{"message":"Better backups\n\nDetails","committer":{"date":"2026-01-02T03:04:05Z"}}}'
+}
+$program = @{ 'Vcloudrunner.cmd' = 'cmd 1'; 'windows/Vcloudrunner.ps1' = '# 1'; 'docker-compose.yml' = 'a: 1'; 'Dockerfile' = 'FROM a'; 'apps/old.ts' = 'old'; 'docs/guide.md' = 'guide 1' }
+function New-ProgramFolder([hashtable]$Files) {
+    $script:VcrRoot = Join-Path $work "program-$([Guid]::NewGuid().ToString('N'))"
+    foreach ($name in $Files.Keys) { $path = Join-Path $script:VcrRoot $name; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)); [IO.File]::WriteAllText($path, $Files[$name]) }
+    foreach ($path in @((Get-VcrProgramRecordPath), (Join-Path (Get-VcrHome) 'backups'))) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
+}
+function Get-ProgramFiles {
+    $start = (Get-Item -LiteralPath $script:VcrRoot).FullName.Length + 1
+    return (Get-ChildItem -LiteralPath $script:VcrRoot -Recurse -File | Sort-Object FullName | ForEach-Object { "$($_.FullName.Substring($start).Replace('\', '/'))=$([IO.File]::ReadAllText($_.FullName))" }) -join ', '
+}
+function Get-Update { return @(Receive-VcrUpdate 6>$null)[-1] }
+function Merge-Files([hashtable]$Changes, [string[]]$Without = @()) { $files = $program.Clone(); foreach ($name in $Changes.Keys) { $files[$name] = $Changes[$name] }; foreach ($name in $Without) { $files.Remove($name) }; return $files }
+$realRoot = $script:VcrRoot
+
+Test-Case 'a new version replaces the earlier one, and the earlier files and private ones are kept' {
+    New-ProgramFolder (Merge-Files @{ 'docs/my notes.md' = 'private' })
+    Set-NewVersion 'a1' (Merge-Files @{ 'docs/guide.md' = 'guide 2'; 'apps/new/part.ts' = 'new' })
+    Assert-Equal (Get-Update) 'installed' 'the result'
+    Assert-Equal (Get-ProgramFiles) 'apps/new/part.ts=new, apps/old.ts=old, docker-compose.yml=a: 1, Dockerfile=FROM a, docs/guide.md=guide 2, docs/my notes.md=private, Vcloudrunner.cmd=cmd 1, windows/Vcloudrunner.ps1=# 1' 'the program folder'
+    $saved = @(Get-ChildItem -LiteralPath (Join-Path (Get-VcrHome) 'backups') -Filter 'program-*.zip')
+    Expand-VcrDownload $saved[0].FullName (Join-Path $work 'saved')
+    Assert-Equal ([IO.File]::ReadAllText((Join-Path $work 'saved/guide.md'))) 'guide 1' 'the earlier file'
+    Assert-Equal (Get-Update) 'current' 'the second time'
+
+    # Now it is known what belongs to the program, so files that are gone in the next version go here as well.
+    Set-NewVersion 'a2' (Merge-Files @{ 'docs/guide.md' = 'guide 3' } @('apps/old.ts'))
+    Assert-Equal (Get-Update) 'installed' 'the next version'
+    Assert-Equal (Get-ProgramFiles) 'docker-compose.yml=a: 1, Dockerfile=FROM a, docs/guide.md=guide 3, docs/my notes.md=private, Vcloudrunner.cmd=cmd 1, windows/Vcloudrunner.ps1=# 1' 'the program folder of the next version'
+    if (Test-Path -LiteralPath (Join-Path (Get-VcrHome) 'update')) { throw 'the download was not removed' }
+}
+
+Test-Case 'files that were changed on this computer are not overwritten' {
+    New-ProgramFolder $program
+    Set-NewVersion 'b1' $program
+    Assert-Equal (Get-Update) 'current' 'the same version'
+    [IO.File]::WriteAllText((Join-Path $script:VcrRoot 'docs/guide.md'), 'my change')
+    Set-NewVersion 'b2' (Merge-Files @{ 'docs/guide.md' = 'guide 2'; 'Dockerfile' = 'FROM b' })
+    $before = Get-ProgramFiles
+    Assert-Equal (Get-Update) 'changed' 'the result'
+    Assert-Equal (Get-ProgramFiles) $before 'the program folder'
+    # The same change was published: nothing gets lost any more.
+    Set-NewVersion 'b3' (Merge-Files @{ 'docs/guide.md' = 'my change'; 'Dockerfile' = 'FROM b' })
+    Assert-Equal (Get-Update) 'installed' 'after the change was published'
+}
+
+Test-Case 'without network, and with a version that is not proven, everything stays' {
+    New-ProgramFolder $program
+    $before = Get-ProgramFiles
+    foreach ($case in @(@('running', 'untested'), @('failure', 'untested'), @('cancelled', 'untested'))) {
+        Set-NewVersion 'c1' (Merge-Files @{ 'Dockerfile' = 'FROM b' }) $case[0]
+        Assert-Equal (Get-Update) $case[1] $case[0]
+    }
+    $script:newId = ''
+    Assert-Equal (Get-Update) 'offline' 'without network'
+    foreach ($files in @((Merge-Files @{ 'windows/Vcloudrunner.ps1' = 'if (' }), (Merge-Files @{ 'Dockerfile' = 'x' } @('docker-compose.yml')), (Merge-Files @{ '../../outside.txt' = 'x' }))) {
+        Set-NewVersion 'c2' $files
+        Assert-Equal (Get-Update) 'offline' 'a damaged download'
+    }
+    Assert-Equal (Get-ProgramFiles) $before 'the program folder'
+    if (@(Get-ChildItem -LiteralPath $work -Recurse -Filter 'outside.txt').Count) { throw 'a file was written outside of the folder' }
+}
+
+Test-Case 'an update that is interrupted halfway is taken back' {
+    New-ProgramFolder $program
+    Set-NewVersion 'd1' $program
+    [void](Get-Update)
+    $before = Get-ProgramFiles
+    $before1 = $script:newId
+    Set-NewVersion 'd2' (Merge-Files @{ 'apps/a.ts' = 'new'; 'Dockerfile' = 'FROM b'; 'windows/Vcloudrunner.ps1' = '# 2' })
+    $lock = [IO.File]::Open((Join-Path $script:VcrRoot 'windows/Vcloudrunner.ps1'), 'Open', 'Read', 'Read')
+    try { $message = $(try { Get-Update } catch { $_.Exception.GetBaseException().Message }) } finally { $lock.Dispose() }
+    if ($message -notmatch 'The earlier one is back') { throw "the message is: $message" }
+    Assert-Equal (Get-ProgramFiles) $before 'the program folder'
+    Assert-Equal (Read-VcrProgramRecord).Id $before1 'the recorded version'
+    Assert-Equal (Get-Update) 'installed' 'the next try'
+}
+
+Test-Case 'the start file survives being replaced while it runs' {
+    $folder = Join-Path $work 'start file'
+    [void][IO.Directory]::CreateDirectory("$folder\windows")
+    [IO.File]::Copy((Join-Path $realRoot 'Vcloudrunner.cmd'), "$folder\Vcloudrunner.cmd")
+    [IO.File]::WriteAllText("$folder\windows\Vcloudrunner.ps1", "[IO.File]::WriteAllText('$folder\Vcloudrunner.cmd', ('echo WRONG' + [char]13 + [char]10) * 200); Write-Output `"got `$args`"; exit 2")
+    $result = Invoke-VcrTool 'cmd.exe' @('/c', "$folder\Vcloudrunner.cmd", 'update', '-NonInteractive')
+    Assert-Equal $result.Output.Trim() 'got update -NonInteractive' 'the output'
+    Assert-Equal $result.ExitCode 2 'the exit code'
+}
+$script:VcrRoot = $realRoot
 
 # ---- Folder helper ----
 

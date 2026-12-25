@@ -18,6 +18,7 @@ First steps that solve most problems:
 | "Data of an earlier installation exists, but its settings file is missing" | Put your copy of `vcloudrunner.env` back, or see [After a broken disk](backups.md#after-a-broken-disk). New keys would make the old data unreadable, so Vcloudrunner does not create them |
 | "The download was interrupted" | Check the internet connection and start again. Finished parts are kept |
 | The desktop shortcut does nothing after you moved the program folder | Double-click **Vcloudrunner.cmd** in the new place once and choose **Repair** |
+| Update says that program files were changed on this computer | Somebody edited files in the program folder. To get new versions again, download Vcloudrunner anew and replace the contents of the folder. Settings and data are not in it |
 
 ## Folders
 

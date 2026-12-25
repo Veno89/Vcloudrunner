@@ -6,6 +6,12 @@ Reverse-chronological summary of all major additions and changes.
 
 ## 2026-12-24
 
+### Updating
+- **Update** downloads the newest version by itself, also when Vcloudrunner was installed from a ZIP file. Only
+  versions that passed their tests on GitHub are taken, replaced files are saved first, and files changed on this
+  computer are never overwritten.
+- The new version finishes the update with its own steps, not with those of the version before.
+
 ### After the first days of use
 - An application that is open to the home network or the internet shows the address that works there. It
   showed the one that only works on this computer.

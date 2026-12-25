@@ -98,7 +98,7 @@ it was seen working on this laptop.
 
 | Step | Result |
 |---|---|
-| Automatic tests of the launcher (`test:windows`) | All 16 pass, three of them added on this laptop |
+| Automatic tests of the launcher (`test:windows`) | All 29 pass, 13 of them added on this laptop |
 | 1.2 First start, Docker Desktop closed | Works. Less than 4 minutes including the start of Docker Desktop, downloads and builds. All 8 services were healthy, the shortcuts exist. Only 0.2 GB of memory was free at the lowest point |
 | 1.3 Account | Works. `/register` leads to the sign-in page afterwards |
 | 1.5 File permissions | Works. Only the account, SYSTEM and administrators |
@@ -108,6 +108,7 @@ it was seen working on this laptop.
 | 4.1 Home network, phone | Works. With the Wi-Fi set to private in Windows, the opened application appeared on a phone. The firewall allows Docker Desktop on private networks and blocks it on public ones |
 | A real project, home network, another computer | Works. A browser game with its server (Node.js, WebSocket, PostgreSQL and Redis, built from a Dockerfile) was deployed from a folder in about 90 seconds. The owner opened it on the main computer, signed in and joined a run, which the log of the server confirms. It uses about 210 MB of memory with one player |
 | 4.2 Other ports | Works. The phone got no answer on ports 8000 and 80 |
+| Update from GitHub without Git | Works with a copy of an earlier version: it was the same as the newest one afterwards, and a private file in it was kept. **Not seen yet** with the real installation |
 | Assistant with the real Claude | Works. Claude Code 2.1.358 with a Pro plan. A question in the dashboard about the whole installation got a correct answer. Suggested steps came back for a made-up example, in 5 seconds. **Not tested here:** confirming a step, and changes to code |
 | 4.4 Cloudflare | **Not tested.** Decision of the owner: not now |
 | 5.1 Backup to a folder | Works. A real USB drive (FAT, 0.5 GB), chosen as a whole drive. The file is encrypted and can be opened with the recovery password. Daily backups are switched on, but none has run by itself yet |
