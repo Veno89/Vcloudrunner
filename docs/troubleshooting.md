@@ -41,7 +41,7 @@ First steps that solve most problems:
 | "The application did not start correctly" | Read its last messages. Often a setting is wrong or the port differs. Applications should listen on the port in the setting `PORT` and on all addresses (`0.0.0.0`), not only on `localhost` |
 | "A change to the database failed" | A migration stopped. The message names it. The old version keeps running |
 | An update shows the old content | Reload the page with Ctrl+F5. If that does not help, **Rebuild without cache** |
-| No notification appears when an update fails | Windows Settings, System, Notifications: they have to be switched on, also for Windows PowerShell |
+| No notification appears when an update fails | Windows Settings, System, Notifications: they have to be switched on, also for Vcloudrunner |
 
 ## Opening an application
 

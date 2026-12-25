@@ -40,7 +40,8 @@ Applications that you stopped yourself stay stopped after a restart. All others 
 
 **From a folder** is the simplest way. Vcloudrunner copies the files it needs and leaves these out:
 `node_modules`, Git history, build results, everything your `.gitignore` excludes, and private files
-such as `.env` and key files.
+such as `.env` and key files. If your own `Dockerfile` builds the project, updates also leave out
+folders that your `.dockerignore` names.
 
 The application keeps running if you later move the folder, delete it or unplug its drive. You only
 need the folder again for the next update.

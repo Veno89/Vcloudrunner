@@ -30,7 +30,7 @@ export interface AuthContext {
 
 const tokenEntrySchema = z.object({
   token: z.string().min(8),
-  userId: z.string().uuid(),
+  userId: z.guid(),
   role: z.enum(['admin', 'user']).default('user'),
   scopes: z.array(z.enum(ALL_TOKEN_SCOPES)).optional()
 });
@@ -67,7 +67,7 @@ function parseDevUserIdHeader(value: string | string[] | undefined): string | nu
     return null;
   }
 
-  const parsed = z.string().uuid().safeParse(headerValue);
+  const parsed = z.guid().safeParse(headerValue);
   return parsed.success ? parsed.data : null;
 }
 

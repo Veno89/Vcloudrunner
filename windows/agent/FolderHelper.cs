@@ -21,6 +21,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -28,6 +29,7 @@ using System.Threading;
 using System.Threading.Tasks;
 #if WINDOWS_DESKTOP
 using System.Windows.Forms;
+using Microsoft.Win32;
 #endif
 
 namespace Vcloudrunner
@@ -144,6 +146,7 @@ namespace Vcloudrunner
         {
             string id = task["id"];
             string resultPath = "/tasks/" + id + "/result";
+            List<string> removed = new List<string>();
             try
             {
                 if (!Regex.IsMatch(id, "^[0-9a-f-]{36}$")) throw new HelperException("BAD_TASK", "Unknown task.");
@@ -162,8 +165,8 @@ namespace Vcloudrunner
                         return;
                     }
                     resultPath = "/backup-tasks/" + id + "/result";
-                    string status = Backups.Handle(kind, id, folderId, task, home);
-                    Send("POST", resultPath, "{\"status\":\"" + status + "\"}", 60000);
+                    string status = Backups.Handle(kind, id, folderId, task, home, removed);
+                    Send("POST", resultPath, "{\"status\":\"" + status + "\"" + DescribeRemoved(removed) + "}", 60000);
                     return;
                 }
 
@@ -186,7 +189,7 @@ namespace Vcloudrunner
 
                 CheckFolder(path);
                 Send("POST", "/tasks/" + id + "/folder", "{\"folderId\":" + Json(folderId) + ",\"name\":" + Json(FolderName(path)) + ",\"path\":" + Json(path) + "}", 30000);
-                Copy(id, path);
+                Copy(id, path, task.ContainsKey("dockerIgnore"));
             }
             catch (Exception error)
             {
@@ -194,9 +197,14 @@ namespace Vcloudrunner
                 Log("task failed: " + error.GetType().Name + ": " + error.Message);
                 string code = known != null ? known.Code : "COPY_FAILED";
                 string message = known != null ? known.Message : "This did not work: " + error.Message;
-                try { Send("POST", resultPath, "{\"status\":\"failed\",\"code\":" + Json(code) + ",\"message\":" + Json(message) + "}", 30000); }
+                try { Send("POST", resultPath, "{\"status\":\"failed\",\"code\":" + Json(code) + ",\"message\":" + Json(message) + DescribeRemoved(removed) + "}", 30000); }
                 catch (Exception sendError) { Log("could not report the problem: " + sendError.Message); }
             }
+        }
+
+        static string DescribeRemoved(List<string> names)
+        {
+            return names.Count == 0 ? "" : ",\"removed\":[" + string.Join(",", names.ConvertAll<string>(Json).ToArray()) + "]";
         }
 
         static string FolderName(string path)
@@ -224,9 +232,9 @@ namespace Vcloudrunner
             catch (UnauthorizedAccessException) { throw new HelperException("ACCESS_DENIED", "Windows does not allow reading the folder " + path + "."); }
         }
 
-        static void Copy(string id, string path)
+        static void Copy(string id, string path, bool dockerIgnore)
         {
-            FolderScan scan = new FolderScan(path, MaxFiles, MaxTotalBytes);
+            FolderScan scan = new FolderScan(path, MaxFiles, MaxTotalBytes, dockerIgnore);
             Log("copying " + scan.Files.Count + " files");
 
             HttpWebRequest request = CreateRequest("PUT", "/tasks/" + id + "/content", 30 * 60 * 1000);
@@ -793,7 +801,7 @@ namespace Vcloudrunner
         // Only files with names of this form are ever written or deleted.
         static readonly Regex FileName = new Regex(@"^vcloudrunner-\d{8}-\d{6}-[0-9a-f]{8}\.vcrbackup$");
 
-        public static string Handle(string kind, string id, string folderId, Dictionary<string, string> task, string home)
+        public static string Handle(string kind, string id, string folderId, Dictionary<string, string> task, string home, List<string> removed)
         {
             if (kind == "choose-backup-folder")
             {
@@ -807,7 +815,7 @@ namespace Vcloudrunner
             {
                 string path = ChosenFolders.Find(home, folderId ?? "");
                 if (path == null) throw new HelperException("FOLDER_UNKNOWN", "The backup folder was not chosen on this computer. Choose it again.");
-                Save(id, path, task);
+                Save(id, path, task, removed);
                 return "done";
             }
             if (kind == "open-backup")
@@ -833,7 +841,36 @@ namespace Vcloudrunner
             catch (IOException error) { throw new HelperException("FOLDER_NOT_WRITABLE", "Files cannot be saved in " + path + ": " + error.Message); }
         }
 
-        static void Save(string id, string folder, Dictionary<string, string> task)
+        static IEnumerable<string> Names(Dictionary<string, string> task, string field)
+        {
+            string names;
+            if (!task.TryGetValue(field, out names)) yield break;
+            foreach (string name in names.Split('|')) if (FileName.IsMatch(name)) yield return name;
+        }
+
+        // Deletes the oldest copies that may go, but only when that is enough. Otherwise they would be
+        // lost for nothing.
+        public static void MakeRoom(string folder, long missingBytes, Dictionary<string, string> task, List<string> removed)
+        {
+            List<FileInfo> chosen = new List<FileInfo>();
+            long freed = 0;
+            foreach (string name in Names(task, "spare"))
+            {
+                FileInfo file = new FileInfo(Path.Combine(folder, name));
+                if (freed >= missingBytes || !file.Exists) continue;
+                chosen.Add(file);
+                freed += file.Length;
+            }
+            if (freed < missingBytes) return;
+            foreach (FileInfo file in chosen)
+            {
+                file.Delete();
+                removed.Add(file.Name);
+                FolderHelper.Log("deleted an old backup copy to make room: " + file.Name);
+            }
+        }
+
+        static void Save(string id, string folder, Dictionary<string, string> task, List<string> removed)
         {
             string name = task["name"];
             long size = long.Parse(task["size"], CultureInfo.InvariantCulture);
@@ -842,8 +879,14 @@ namespace Vcloudrunner
             string root = Path.GetPathRoot(folder);
             if (!string.IsNullOrEmpty(root) && !root.StartsWith("\\\\"))
             {
+                long needed = size + 50L * 1024 * 1024;
                 long free = new DriveInfo(root).AvailableFreeSpace;
-                if (free < size + 50L * 1024 * 1024) throw new HelperException("DRIVE_FULL", "There is not enough space in the backup folder. " + (free / 1024 / 1024) + " MB are free, " + (size / 1024 / 1024) + " MB are needed.");
+                if (free < needed)
+                {
+                    MakeRoom(folder, needed - free, task, removed);
+                    free = new DriveInfo(root).AvailableFreeSpace;
+                }
+                if (free < needed) throw new HelperException("DRIVE_FULL", "There is not enough space in the backup folder. " + (free / 1024 / 1024) + " MB are free, " + (size / 1024 / 1024) + " MB are needed.");
             }
 
             string target = Path.Combine(folder, name);
@@ -865,11 +908,9 @@ namespace Vcloudrunner
             }
             finally { if (File.Exists(partial)) File.Delete(partial); }
 
-            string remove;
-            if (!task.TryGetValue("remove", out remove)) return;
-            foreach (string old in remove.Split('|'))
+            foreach (string old in Names(task, "remove"))
             {
-                if (!FileName.IsMatch(old) || old == name) continue;
+                if (old == name) continue;
                 try { File.Delete(Path.Combine(folder, old)); }
                 catch (Exception error) { FolderHelper.Log("could not delete an old backup copy: " + error.Message); }
             }
@@ -959,14 +1000,40 @@ namespace Vcloudrunner
         public int Withheld;
         readonly Dictionary<string, long> sizes = new Dictionary<string, long>();
         readonly HashSet<string> ignored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly List<Regex> dockerIgnored = new List<Regex>();
         readonly int maxFiles;
         readonly long maxBytes;
 
-        public FolderScan(string root, int maxFiles, long maxBytes)
+        public FolderScan(string root, int maxFiles, long maxBytes) : this(root, maxFiles, maxBytes, false) { }
+
+        public FolderScan(string root, int maxFiles, long maxBytes, bool dockerIgnore)
         {
             this.maxFiles = maxFiles;
             this.maxBytes = maxBytes;
+            if (dockerIgnore) ReadDockerIgnore(root);
             Walk(OpenFolder(root), "", "");
+        }
+
+        // Folders that the Dockerfile of the project never gets. Files are always copied: Docker itself
+        // reads some of them although they are named. With exceptions ("!"), everything is copied.
+        void ReadDockerIgnore(string root)
+        {
+            string path = Path.Combine(root, ".dockerignore");
+            if (!File.Exists(path)) return;
+            // A Dockerfile can have rules of its own, which then count instead.
+            foreach (string file in Directory.GetFiles(root)) if (Path.GetFileName(file) != ".dockerignore" && file.EndsWith(".dockerignore", StringComparison.OrdinalIgnoreCase)) return;
+            List<Regex> rules = new List<Regex>();
+            foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+            {
+                string rule = line.Trim();
+                if (rule.StartsWith("!")) return;
+                if (rule.StartsWith("./")) rule = rule.Substring(2);
+                rule = rule.Trim('/');
+                if (rule.Length == 0 || rule.StartsWith("#") || rule.IndexOfAny(new[] { '[', '\\' }) >= 0) continue;
+                string pattern = Regex.Escape(rule).Replace("\\*\\*/", "(?:.*/)?").Replace("\\*\\*", ".*").Replace("\\*", "[^/]*").Replace("\\?", "[^/]");
+                rules.Add(new Regex("^" + pattern + "$", RegexOptions.CultureInvariant));
+            }
+            dockerIgnored.AddRange(rules);
         }
 
         // Windows hides everything behind a path of more than 260 characters unless the long form is
@@ -1024,6 +1091,7 @@ namespace Vcloudrunner
                 if (hasCargo && folder.Name.Equals("target", StringComparison.OrdinalIgnoreCase)) continue;
                 if (hasDotnet && (folder.Name.Equals("bin", StringComparison.OrdinalIgnoreCase) || folder.Name.Equals("obj", StringComparison.OrdinalIgnoreCase))) continue;
                 if (ignored.Contains(prefix + folder.Name) || ignored.Contains("**/" + folder.Name)) continue;
+                if (dockerIgnored.Exists(delegate(Regex rule) { return rule.IsMatch(prefix + folder.Name); })) continue;
                 Walk(folder, prefix + folder.Name + "/", top.Length > 0 ? top : folder.Name);
             }
         }
@@ -1263,11 +1331,39 @@ namespace Vcloudrunner
     // Shown by Windows in the corner of the screen. Clicking it opens the dashboard.
     public static class Notifications
     {
+#if WINDOWS_DESKTOP
+        // Windows shows the name behind this id, and lists it in its settings for notifications.
+        const string SenderId = "Vcloudrunner";
+        public const string SenderKey = @"Software\Classes\AppUserModelId\" + SenderId;
+
+        public static string Describe(string title, string text, string address)
+        {
+            return "<toast activationType=\"protocol\" launch=\"" + SecurityElement.Escape(address) + "\"><visual><binding template=\"ToastGeneric\"><text>"
+                + SecurityElement.Escape(title) + "</text><text>" + SecurityElement.Escape(text) + "</text></binding></visual></toast>";
+        }
+
+        // Stays in the action center of Windows until the person has seen it. These parts of Windows can
+        // only be reached by name here, because the compiler of PowerShell 5.1 does not know them.
+        public static void Send(string title, string text, string address)
+        {
+            using (RegistryKey key = Registry.CurrentUser.CreateSubKey(SenderKey)) key.SetValue("DisplayName", "Vcloudrunner");
+            Type documentType = Type.GetType("Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType=WindowsRuntime", true);
+            Type toastType = Type.GetType("Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType=WindowsRuntime", true);
+            Type managerType = Type.GetType("Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime", true);
+            object document = Activator.CreateInstance(documentType);
+            documentType.GetMethod("LoadXml", new[] { typeof(string) }).Invoke(document, new object[] { Describe(title, text, address) });
+            object notifier = managerType.GetMethod("CreateToastNotifier", new[] { typeof(string) }).Invoke(null, new object[] { SenderId });
+            notifier.GetType().GetMethod("Show").Invoke(notifier, new[] { Activator.CreateInstance(toastType, document) });
+        }
+#endif
+
         public static void Show(string title, string text)
         {
             FolderHelper.Log("notification: " + title);
 #if WINDOWS_DESKTOP
             string address = FolderHelper.DashboardAddress;
+            try { Send(title, text, address); return; }
+            catch (Exception error) { FolderHelper.Log("the notification is shown the old way: " + error.GetBaseException().Message); }
             Thread thread = new Thread(delegate()
             {
                 try

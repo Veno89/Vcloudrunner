@@ -12,11 +12,11 @@ import type { FolderImportsService } from './folder-imports.service.js';
 import { describeTask, type HostAgentService } from './host-agent.service.js';
 import type { ProjectLaunchService } from './project-launch.service.js';
 
-const idParamsSchema = z.object({ id: z.string().uuid() });
-const projectParamsSchema = z.object({ projectId: z.string().uuid() });
+const idParamsSchema = z.object({ id: z.guid() });
+const projectParamsSchema = z.object({ projectId: z.guid() });
 
 const startImportSchema = z.object({
-  projectId: z.string().uuid().optional(),
+  projectId: z.guid().optional(),
   chooseFolder: z.boolean().optional(),
   noCache: z.boolean().optional()
 });
@@ -26,7 +26,7 @@ const settingKeySchema = z.string().min(1).max(255).regex(/^[A-Za-z_][A-Za-z0-9_
 const launchSchema = z.object({
   name: z.string().trim().min(1).max(64),
   source: z.discriminatedUnion('type', [
-    z.object({ type: z.literal('folder'), importId: z.string().uuid() }),
+    z.object({ type: z.literal('folder'), importId: z.guid() }),
     z.object({
       type: z.literal('git'),
       repositoryUrl: z.string().url().max(2048),
@@ -130,7 +130,7 @@ export const createSourcesRoutes = (dependencies: SourcesRoutesDependencies): Fa
   app.get('/overview', async (request) => {
     const actor = requireActor(request);
     requireScope(actor, 'projects:read');
-    const { projectId } = z.object({ projectId: z.string().uuid().optional() }).parse(request.query);
+    const { projectId } = z.object({ projectId: z.guid().optional() }).parse(request.query);
     return { data: await overview.read(actor.userId, projectId) };
   });
 };
@@ -143,7 +143,7 @@ const hostSchema = z.object({
   memoryFreeBytes: z.number().nonnegative(),
   diskTotalBytes: z.number().nonnegative(),
   diskFreeBytes: z.number().nonnegative(),
-  lanAddresses: z.array(z.string().ip()).max(16)
+  lanAddresses: z.array(z.union([z.ipv4(), z.ipv6()])).max(16)
 });
 
 const folderSchema = z.object({

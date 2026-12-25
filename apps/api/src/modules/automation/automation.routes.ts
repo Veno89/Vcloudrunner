@@ -23,12 +23,12 @@ const requestSchema = z.object({
 export const createAutomationRoutes = ({ automation, projectsService }: { automation: AutomationService; projectsService: ProjectsService }): FastifyPluginAsync => async (app) => {
   const authorize = async (request: FastifyRequest, scope: 'projects:read' | 'projects:write') => {
     const actor = requireActor(request);
-    const { projectId } = z.object({ projectId: z.string().uuid() }).parse(request.params);
+    const { projectId } = z.object({ projectId: z.guid() }).parse(request.params);
     requireScope(actor, scope);
     await ensureProjectAccess(projectsService, { projectId, actor });
     return projectId;
   };
-  const scheduleId = (request: FastifyRequest) => z.object({ scheduleId: z.string().uuid() }).parse(request.params).scheduleId;
+  const scheduleId = (request: FastifyRequest) => z.object({ scheduleId: z.guid() }).parse(request.params).scheduleId;
 
   app.get('/projects/:projectId/schedules', async (request) => ({ data: await automation.list(await authorize(request, 'projects:read')) }));
 

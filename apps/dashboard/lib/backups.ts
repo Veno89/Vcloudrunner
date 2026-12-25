@@ -18,7 +18,7 @@ export interface Backup {
   sizeBytes: number;
   checked: BackupCheck | null;
   checkedAt: string | null;
-  copyStatus: 'pending' | 'copying' | 'copied' | 'failed' | null;
+  copyStatus: 'pending' | 'copying' | 'copied' | 'failed' | 'removed' | null;
   copyError: string | null;
   errorMessage: string | null;
   madeAt: string;
@@ -98,6 +98,7 @@ export function describeCopy(backup: Backup): string | null {
     case 'copying': return 'Is being copied to the backup folder';
     case 'pending': return 'Waits to be copied';
     case 'failed': return backup.copyError ?? 'Could not be copied';
+    case 'removed': return 'Deleted from the backup folder, to make room for a newer one';
     default: return null;
   }
 }

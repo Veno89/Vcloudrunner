@@ -15,7 +15,8 @@ Open **Backups** in the dashboard.
    made as soon as it is on again. A failed backup is tried twice more, an hour apart.
 2. **Backup folder:** choose a folder on an external drive, or a folder that OneDrive or a similar
    service synchronises. Each new backup is copied there. If the drive is not connected, copying is
-   tried again later and the overview tells you.
+   tried again later and the overview tells you. If the drive is full, the oldest copies of automatic
+   backups are deleted to make room. The newest copy and backups you made yourself stay.
 3. **Recovery password:** set one, write it down and keep it away from the computer. Without it,
    backups can only be opened by the installation that made them. Nobody can restore this password.
 
@@ -25,6 +26,7 @@ A backup that only exists on the same disk helps against mistakes, not against a
 
 For each project: the PostgreSQL databases, the folders that are kept between updates (with Redis and
 SQLite data), all settings and secrets, scheduled tasks, and the copy of the project folder.
+That copy has what is needed to run the project, see [what is left out](guide.md#adding-a-project).
 
 Not included: your Vcloudrunner account, older versions, logs, and domains, because a domain can only
 lead to one place at a time. For projects from Git, the address of the repository is stored, not the

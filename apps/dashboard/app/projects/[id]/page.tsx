@@ -111,9 +111,9 @@ function Addresses({ project }: { project: HostedProject }) {
     return null;
   }
   const rows = [
-    { label: 'On this computer', urls: [local] },
-    ...(project.visibility === 'network' ? [{ label: 'On your home network', urls: network }] : []),
-    ...(project.visibility === 'public' ? [{ label: 'On the internet', urls: domains }] : [])
+    ...(project.visibility === 'network' ? [{ label: 'On your home network, also on other devices', urls: network }] : []),
+    ...(project.visibility === 'public' ? [{ label: 'On the internet', urls: domains }] : []),
+    { label: 'Only on this computer', urls: [local] }
   ];
 
   return (

@@ -15,7 +15,7 @@ import { checkDomain } from './domain-check.js';
 import type { ProjectsService } from './projects.service.js';
 
 const createProjectSchema = z.object({
-  userId: z.string().uuid(),
+  userId: z.guid(),
   name: z.string().min(3).max(64),
   slug: z.string().min(3).max(64).regex(/^[a-z0-9-]+$/),
   gitRepositoryUrl: z.string().url(),
@@ -35,11 +35,11 @@ const updateProjectSchema = z.object({
 );
 
 const userProjectsParamsSchema = z.object({
-  userId: z.string().uuid()
+  userId: z.guid()
 });
 
 const projectByIdParamsSchema = z.object({
-  projectId: z.string().uuid()
+  projectId: z.guid()
 });
 
 const projectDomainsQuerySchema = z.object({
@@ -47,18 +47,18 @@ const projectDomainsQuerySchema = z.object({
 });
 
 const projectMemberByIdParamsSchema = z.object({
-  projectId: z.string().uuid(),
-  memberUserId: z.string().uuid()
+  projectId: z.guid(),
+  memberUserId: z.guid()
 });
 
 const projectInvitationByIdParamsSchema = z.object({
-  projectId: z.string().uuid(),
-  invitationId: z.string().uuid()
+  projectId: z.guid(),
+  invitationId: z.guid()
 });
 
 const projectDomainByIdParamsSchema = z.object({
-  projectId: z.string().uuid(),
-  domainId: z.string().uuid()
+  projectId: z.guid(),
+  domainId: z.guid()
 });
 
 const projectInvitationClaimParamsSchema = z.object({
@@ -89,7 +89,7 @@ const updateProjectMemberSchema = z.object({
 });
 
 const transferProjectOwnershipSchema = z.object({
-  userId: z.string().uuid()
+  userId: z.guid()
 });
 
 export const createProjectsRoutes = (

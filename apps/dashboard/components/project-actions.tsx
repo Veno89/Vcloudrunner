@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 import { controlProject, deployProject, type ActionResult } from '@/app/hosting-actions';
 import { ActionMenu, menuItemClass } from '@/components/menu';
 import { Button } from '@/components/ui/button';
-import { getProjectStatus, isInProgress, primaryAddress } from '@/lib/app-state';
+import { getProjectStatus, isInProgress } from '@/lib/app-state';
 import type { HostedProject } from '@/lib/hosting';
 import { describeImport, useFolderImport } from '@/lib/use-folder-import';
 
@@ -29,7 +29,8 @@ export function ProjectActions({ project, compact = false }: ProjectActionsProps
   });
 
   const status = getProjectStatus(project);
-  const address = primaryAddress(project);
+  // The dashboard is only open on this computer, and here this address works without a network.
+  const address = project.addresses.local;
   const hasVersion = project.services.some((service) => service.current);
   const isRunning = project.services.some((service) => service.current?.status === 'running');
   const deploying = project.services.some(isInProgress);

@@ -8,12 +8,12 @@ import type { ApiTokensService } from './api-tokens.service.js';
 import { buildTokenPreview } from './token-utils.js';
 
 const userParamsSchema = z.object({
-  userId: z.string().uuid()
+  userId: z.guid()
 });
 
 const tokenParamsSchema = z.object({
-  userId: z.string().uuid(),
-  tokenId: z.string().uuid()
+  userId: z.guid(),
+  tokenId: z.guid()
 });
 
 const createTokenSchema = z.object({

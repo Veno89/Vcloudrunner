@@ -6,7 +6,7 @@ import type { ProjectsService } from '../projects/projects.service.js';
 import type { EnvironmentService } from './environment.service.js';
 
 const projectIdParamsSchema = z.object({
-  projectId: z.string().uuid()
+  projectId: z.guid()
 });
 
 const upsertBodySchema = z.object({
@@ -15,7 +15,7 @@ const upsertBodySchema = z.object({
 });
 
 const removeParamsSchema = z.object({
-  projectId: z.string().uuid(),
+  projectId: z.guid(),
   key: z.string().min(1).max(255)
 });
 

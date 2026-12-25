@@ -11,24 +11,24 @@ import type { ProjectsService } from '../projects/projects.service.js';
 import type { ProjectDatabasesService } from './project-databases.service.js';
 
 const projectByIdParamsSchema = z.object({
-  projectId: z.string().uuid()
+  projectId: z.guid()
 });
 
 const projectDatabaseByIdParamsSchema = z.object({
-  projectId: z.string().uuid(),
-  databaseId: z.string().uuid()
+  projectId: z.guid(),
+  databaseId: z.guid()
 });
 
 const projectDatabaseBackupArtifactByIdParamsSchema = z.object({
-  projectId: z.string().uuid(),
-  databaseId: z.string().uuid(),
-  backupArtifactId: z.string().uuid()
+  projectId: z.guid(),
+  databaseId: z.guid(),
+  backupArtifactId: z.guid()
 });
 
 const projectDatabaseRestoreRequestByIdParamsSchema = z.object({
-  projectId: z.string().uuid(),
-  databaseId: z.string().uuid(),
-  restoreRequestId: z.string().uuid()
+  projectId: z.guid(),
+  databaseId: z.guid(),
+  restoreRequestId: z.guid()
 });
 
 const serviceNamesSchema = z.array(
@@ -84,7 +84,7 @@ const updateProjectDatabaseBackupArtifactSchema = z.object({
 });
 
 const createProjectDatabaseRestoreRequestSchema = z.object({
-  backupArtifactId: z.string().uuid().nullable().default(null),
+  backupArtifactId: z.guid().nullable().default(null),
   target: z.string().trim().min(1).max(160),
   summary: z.string().trim().min(1).max(160),
   detail: z.string().trim().max(2000).default('')

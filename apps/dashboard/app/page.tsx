@@ -23,7 +23,10 @@ function summarize(overview: PlatformOverview): string {
   const running = overview.projects.filter((project) => ['running', 'updating'].includes(getProjectStatus(project).key)).length;
   const attention = overview.projects.filter(needsAttention).length;
   const applications = `${running} of ${overview.projects.length} ${overview.projects.length === 1 ? 'application' : 'applications'} running`;
-  return attention > 0 ? `${applications}, ${attention} ${attention === 1 ? 'needs' : 'need'} attention` : `Everything works. ${applications}.`;
+  if (attention > 0) {
+    return `${applications}, ${attention} ${attention === 1 ? 'needs' : 'need'} attention`;
+  }
+  return overview.folderHelperConnected ? `Everything works. ${applications}.` : `${applications}.`;
 }
 
 export default async function OverviewPage() {
@@ -53,6 +56,11 @@ export default async function OverviewPage() {
       {!overview.system ? (
         <Notice level="error" title="Applications cannot be controlled right now">
           Check that Docker Desktop is running. If it is, open the Vcloudrunner menu and choose Restart.
+        </Notice>
+      ) : null}
+      {overview.system && !overview.folderHelperConnected && overview.projects.length > 0 ? (
+        <Notice level="warning" title="The folder helper is not running">
+          Your applications keep running, but updates from a folder, copies of backups and notifications do not work. Double-click Vcloudrunner on the desktop of this computer.
         </Notice>
       ) : null}
       {freeDisk !== null && freeDisk < 10 * 1024 ** 3 ? (

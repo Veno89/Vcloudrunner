@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { getProjectStatus, getServiceStatus, hasFailedUpdate, needsAttention } from './app-state';
+import { getProjectStatus, getServiceStatus, hasFailedUpdate, needsAttention, primaryAddress } from './app-state';
 import type { DeploymentSummary, HostedProject, HostedService } from './hosting';
 
 const deployment = (status: DeploymentSummary['status'], id = 'd1', createdAt = '2026-01-01T00:00:00Z'): DeploymentSummary => ({
@@ -34,6 +34,16 @@ describe('service status', () => {
     expect(hasFailedUpdate(input)).toBe(true);
     expect(needsAttention({ services: [input] } as HostedProject)).toBe(true);
   });
+});
+
+it('shows the address that works for everybody the project is open to', () => {
+  const addresses = { local: 'http://game.localhost', network: ['http://192.168.1.20:8101'], public: ['https://game.example'] };
+  expect(primaryAddress({ addresses, visibility: 'local' })).toBe('http://game.localhost');
+  expect(primaryAddress({ addresses, visibility: 'network' })).toBe('http://192.168.1.20:8101');
+  expect(primaryAddress({ addresses, visibility: 'public' })).toBe('https://game.example');
+  // The helper has not reported the network yet, or no domain was added.
+  expect(primaryAddress({ addresses: { ...addresses, network: [], public: [] }, visibility: 'network' })).toBe('http://game.localhost');
+  expect(primaryAddress({ addresses: { local: null, network: [], public: [] }, visibility: 'public' })).toBeNull();
 });
 
 it('the most important service decides the status of a project', () => {

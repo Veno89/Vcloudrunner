@@ -87,8 +87,9 @@ export const STAGE_LABELS: Record<DeploymentStage, string> = {
 };
 
 /** The address on this computer always works here, whatever a domain leads to. */
-export function primaryAddress(project: Pick<HostedProject, 'addresses'>) {
-  return project.addresses.local;
+/** The address to pass on: the one that works for everybody the project is open to. */
+export function primaryAddress({ addresses, visibility }: Pick<HostedProject, 'addresses' | 'visibility'>) {
+  return (visibility === 'public' ? addresses.public[0] : visibility === 'network' ? addresses.network[0] : null) ?? addresses.local;
 }
 
 export function describeAppType(project: Pick<HostedProject, 'services' | 'sourceType'>) {

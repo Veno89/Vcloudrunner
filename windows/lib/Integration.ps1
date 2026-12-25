@@ -97,6 +97,20 @@ function Set-VcrAutostart([bool]$Enabled) {
     Write-Host '    closed, see Settings > System > Power. Vcloudrunner does not change this for you.'
 }
 
+function Send-VcrStartProblem([string]$Message, [string]$Place) {
+    # The automatic start has no window, so without this nobody would learn that it failed.
+    try { [IO.File]::AppendAllText((Join-Path (Get-VcrHome) 'start.log'), "$(Get-Date -Format s) $Message $Place`r`n") } catch { }
+    if (-not $script:VcrIsWindows) { return }
+    try {
+        $source = [IO.File]::ReadAllText((Join-Path $script:VcrRoot 'windows/agent/FolderHelper.cs'))
+        Add-Type -IgnoreWarnings -TypeDefinition ("#define WINDOWS_DESKTOP`n" + $source) -ReferencedAssemblies @('System.dll', 'System.Core.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll')
+        # The settings may be what is broken.
+        $address = $(try { Get-VcrDashboardUrl } catch { 'http://localhost:8000' })
+        [Vcloudrunner.Notifications]::Send('Vcloudrunner did not start by itself', "$Message Double-click Vcloudrunner on the desktop to try again.", $address)
+    }
+    catch { }
+}
+
 function Test-VcrAutostart { return $script:VcrIsWindows -and (Test-Path -LiteralPath (Get-VcrStartupShortcut)) }
 
 function Edit-VcrTrustedCertificates([string]$AddFile) {
@@ -160,6 +174,8 @@ function Uninstall-Vcr {
         Remove-Item -LiteralPath (Get-VcrStartMenuFolder) -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Get-VcrStartupShortcut) -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Vcloudrunner.lnk') -Force -ErrorAction SilentlyContinue
+        # The name under which Windows shows notifications.
+        Remove-Item -LiteralPath 'HKCU:\Software\Classes\AppUserModelId\Vcloudrunner' -Recurse -Force -ErrorAction SilentlyContinue
     }
 
     if ($script:VcrIsWindows) { Set-VcrTrustedHttps $false }

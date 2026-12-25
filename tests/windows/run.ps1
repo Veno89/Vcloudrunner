@@ -178,6 +178,61 @@ Test-Case 'links are not followed, and private files stay behind' {
     [IO.Directory]::Delete("$folder\link")
 }
 
+Test-Case 'folders that Docker ignores are left out, only when the project is built that way' {
+    $folder = Join-Path $work 'docker project'
+    foreach ($path in @('src', 'docs\audits', 'docs\guide', 'packages\a\coverage', 'keep')) { [void][IO.Directory]::CreateDirectory("$folder\$path"); [IO.File]::WriteAllText("$folder\$path\file.txt", 'x') }
+    [IO.File]::WriteAllText("$folder\Dockerfile", 'FROM scratch')
+    [IO.File]::WriteAllText("$folder\notes.log", 'x')
+    [IO.File]::WriteAllText("$folder\.dockerignore", "# comment`r`n/docs/audits/`r`n**/coverage`r`n*.log`r`nDockerfile`r`naudits`r`n")
+    function Get-Names([bool]$DockerIgnore) { return ((New-Object Vcloudrunner.FolderScan $folder, 100, 1000000, $DockerIgnore).Files | ForEach-Object { $_.Name } | Sort-Object) -join ' ' }
+    Assert-Equal (Get-Names $true) '.dockerignore Dockerfile docs/guide/file.txt keep/file.txt notes.log src/file.txt' 'the copied files'
+    if ((Get-Names $false) -notmatch 'docs/audits/file.txt') { throw 'a project that Vcloudrunner builds itself lost files' }
+    # With an exception, or rules of their own for one Dockerfile, everything is copied.
+    [IO.File]::AppendAllText("$folder\.dockerignore", '!docs/audits/file.txt')
+    if ((Get-Names $true) -notmatch 'docs/audits/file.txt') { throw 'an exception was ignored' }
+    [IO.File]::WriteAllText("$folder\.dockerignore", 'docs')
+    [IO.File]::WriteAllText("$folder\Dockerfile.dockerignore", '')
+    if ((Get-Names $true) -notmatch 'docs/audits/file.txt') { throw 'the rules of the Dockerfile were ignored' }
+}
+
+Test-Case 'a full drive loses its oldest backup copies, and only when that is enough' {
+    $folder = Join-Path $work 'copies'
+    [void][IO.Directory]::CreateDirectory($folder)
+    $names = 1..4 | ForEach-Object { "vcloudrunner-2026010$_-030000-0000000$_.vcrbackup" }
+    foreach ($name in $names) { [IO.File]::WriteAllBytes("$folder\$name", (New-Object byte[] 1000)) }
+    [IO.File]::WriteAllText("$folder\private.txt", 'x')
+    $task = New-Object 'Collections.Generic.Dictionary[string,string]'
+    $task['spare'] = "$($names[0])|vcloudrunner-20250101-030000-00000000.vcrbackup|..\copies\private.txt|$($names[1])|$($names[2])"
+    $removed = New-Object 'Collections.Generic.List[string]'
+    [Vcloudrunner.Backups]::MakeRoom($folder, 5000, $task, $removed)
+    Assert-Equal $removed.Count 0 'copies deleted for nothing'
+    [Vcloudrunner.Backups]::MakeRoom($folder, 1500, $task, $removed)
+    Assert-Equal ($removed -join ' ') "$($names[0]) $($names[1])" 'the deleted copies'
+    Assert-Equal ((Get-ChildItem -LiteralPath $folder | ForEach-Object { $_.Name }) -join ' ') "private.txt $($names[2]) $($names[3])" 'what is left'
+}
+
+Test-Case 'a notification cannot be broken by its text' {
+    $toast = [xml][Vcloudrunner.Notifications]::Describe('Shop & "Blog"', '<b> stopped', 'http://localhost:8000/?a=1&b=2')
+    Assert-Equal (($toast.toast.visual.binding.text) -join '|') 'Shop & "Blog"|<b> stopped' 'the text'
+    Assert-Equal $toast.toast.launch 'http://localhost:8000/?a=1&b=2' 'the address'
+}
+
+Test-Case 'an update renews every ready-made program, and none of the platform itself' {
+    $compose = [IO.File]::ReadAllText((Join-Path $root 'docker-compose.yml')) -replace "`r", ''
+    $ready = @([regex]::Matches($compose, '(?m)^  ([a-z-]+):\n(?:(?!^  [a-z]).*\n)*?    image: (?!vcloudrunner-platform/)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+    Write-VcrFile (Get-VcrConfigPath) "CLOUDFLARED_TOKEN=x`n"
+    Assert-Equal ((Get-VcrBasePrograms | Sort-Object) -join ' ') ($ready -join ' ') 'the programs'
+    Write-VcrFile (Get-VcrConfigPath) "A=1`n"
+    if ((Get-VcrBasePrograms) -contains 'cloudflared') { throw 'the tunnel is downloaded although nobody uses it' }
+}
+
+Test-Case 'a failed automatic start is written down' {
+    $wasWindows = $script:VcrIsWindows
+    $script:VcrIsWindows = $false # No notification during the tests.
+    try { Send-VcrStartProblem 'Docker is not ready yet.' '(file:1)' } finally { $script:VcrIsWindows = $wasWindows }
+    if ([IO.File]::ReadAllText((Join-Path (Get-VcrHome) 'start.log')) -notmatch 'Docker is not ready yet\. \(file:1\)') { throw 'the reason is missing' }
+}
+
 Test-Case 'whole drives and folders of Windows are refused' {
     $check = [Vcloudrunner.FolderHelper].GetMethod('CheckFolder', [Reflection.BindingFlags]'NonPublic, Static')
     foreach ($path in @("$env:SystemDrive\", $env:USERPROFILE, $env:SystemRoot, $env:ProgramFiles)) {

@@ -307,7 +307,7 @@ export const backups = pgTable('backups', {
   sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull().default(0),
   checked: jsonb('checked').$type<Record<string, unknown>>(),
   checkedAt: timestamp('checked_at', { withTimezone: true }),
-  copyStatus: varchar('copy_status', { length: 16 }).$type<'pending' | 'copying' | 'copied' | 'failed'>(),
+  copyStatus: varchar('copy_status', { length: 16 }).$type<'pending' | 'copying' | 'copied' | 'failed' | 'removed'>(),
   copyError: text('copy_error'),
   copyAttemptedAt: timestamp('copy_attempted_at', { withTimezone: true }),
   errorMessage: text('error_message'),

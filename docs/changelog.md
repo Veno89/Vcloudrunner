@@ -6,6 +6,18 @@ Reverse-chronological summary of all major additions and changes.
 
 ## 2026-12-24
 
+### After the first days of use
+- An application that is open to the home network or the internet shows the address that works there. It
+  showed the one that only works on this computer.
+- A full backup drive could never make room for the next backup. The oldest automatic copies are deleted now.
+- A copy stays in the backup folder when its backup is deleted by hand, as the dashboard says.
+- Folders that `.dockerignore` names are not copied any more when the project has its own Dockerfile. Updates
+  and backups get smaller.
+- The overview says when the folder helper is not running. A failed automatic start shows a notification and
+  is written to `start.log`.
+- Notifications carry the name Vcloudrunner and stay in the action center of Windows until they were seen.
+- Caddy 2.11 instead of 2.8. Update now also renews the databases, the proxy and the tunnel.
+
 ### Assistant
 - New page **Assistant**, also reachable from a failed deployment: explains problems with Claude, through
   Claude Code on this computer and the owner's own plan.

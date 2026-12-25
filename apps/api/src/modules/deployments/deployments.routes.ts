@@ -26,16 +26,16 @@ const createDeploymentBodySchema = z.object({
   branch: z.string().min(1).max(255).optional(),
   serviceName: z.string().min(1).max(32).regex(/^[a-z][a-z0-9-]*$/).optional(),
   runtime: runtimeSchema.optional(),
-  metadata: z.record(z.unknown()).optional()
+  metadata: z.record(z.string(), z.unknown()).optional()
 });
 
 const projectIdParamsSchema = z.object({
-  projectId: z.string().uuid()
+  projectId: z.guid()
 });
 
 const deploymentParamsSchema = z.object({
-  projectId: z.string().uuid(),
-  deploymentId: z.string().uuid()
+  projectId: z.guid(),
+  deploymentId: z.guid()
 });
 
 const controlBodySchema = z.object({

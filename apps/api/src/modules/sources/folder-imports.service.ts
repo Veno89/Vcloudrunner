@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 
 import { analyzeProject, type ProjectAnalysis } from '@vcloudrunner/project-analyzer';
+import { normalizeProjectServices } from '@vcloudrunner/shared-types';
 import { openJson, sealJson } from '@vcloudrunner/shared-types/sealed';
 import { and, eq, inArray, isNull, lt, ne } from 'drizzle-orm';
 
@@ -40,6 +41,16 @@ export interface FolderImportsDependencies {
   logger: Logger;
   /** Called for imports that belong to a project, once their copy is complete. */
   deploySnapshot(input: { projectId: string; snapshotId: string; noCache: boolean }): Promise<void>;
+}
+
+/**
+ * Docker leaves out what .dockerignore names, so folders in it need not be copied. This is only certain
+ * when the project's own Dockerfile in the main folder builds everything. Otherwise Vcloudrunner writes
+ * the Dockerfile, and then the rules of the project do not count.
+ */
+export function isBuiltByDockerfile(services: unknown): boolean {
+  const built = normalizeProjectServices(services as Parameters<typeof normalizeProjectServices>[0]).filter((service) => !service.image);
+  return built.length > 0 && built.every((service) => service.sourceRoot === '.' && service.build?.kind === 'dockerfile' && !/[\\/]/.test(service.build.dockerfilePath ?? 'Dockerfile'));
 }
 
 export class FolderImportsService {
@@ -105,7 +116,7 @@ export class FolderImportsService {
     if (project) {
       this.deployWhenReady.set(record!.id, { projectId: project.id, noCache: input.noCache === true });
     }
-    this.agent.enqueue({ id: record!.id, folderId });
+    this.agent.enqueue({ id: record!.id, folderId, ...(project && isBuiltByDockerfile(project.services) ? { fields: { dockerIgnore: 'yes' } } : {}) });
 
     return this.view(record!);
   }

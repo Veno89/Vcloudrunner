@@ -62,7 +62,7 @@ export const createPlatformRoutes = ({ db, runtime, projectsService, notificatio
   app.get('/projects/:projectId/resource-history', async (request) => {
     const actor = requireActor(request);
     requireScope(actor, 'projects:read');
-    const { projectId } = z.object({ projectId: z.string().uuid() }).parse(request.params);
+    const { projectId } = z.object({ projectId: z.guid() }).parse(request.params);
     const { hours } = z.object({ hours: z.coerce.number().int().min(1).max(336).default(24) }).parse(request.query);
     await ensureProjectAccess(projectsService, { projectId, actor });
 

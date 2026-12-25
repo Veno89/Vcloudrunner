@@ -32,10 +32,26 @@ function Test-VcrImagesPresent {
     return $true
 }
 
-function Build-VcrPlatform {
+function Get-VcrBasePrograms {
+    # Named one by one: Docker would look for the platform's own images on the internet, and give up.
+    $names = @('postgres', 'apps-postgres', 'redis', 'caddy')
+    if ((Read-VcrEnvFile (Get-VcrConfigPath)).Contains('CLOUDFLARED_TOKEN')) { $names += 'cloudflared' }
+    return $names
+}
+
+function Update-VcrBasePrograms {
+    # Databases, proxy and tunnel come ready-made. Docker keeps the first copy forever, also when
+    # security fixes were published for it. Without internet access, the stored ones are used.
+    Write-VcrStep 'Looking for newer versions of the database and network programs'
+    $result = Invoke-VcrCompose (@('--profile', 'tunnel', 'pull', '--quiet') + (Get-VcrBasePrograms)) 1200
+    if ($result.ExitCode -ne 0) { Write-VcrNote 'They could not be downloaded. The stored versions are used.' }
+}
+
+function Build-VcrPlatform([bool]$Newest) {
     Write-VcrStep 'Preparing Vcloudrunner. The first time takes about 3 to 10 minutes.'
     $log = Join-Path (Get-VcrHome) 'last-build.log'
-    $result = Invoke-VcrCompose @('--progress', 'plain', 'build') 3600
+    if ($Newest) { Update-VcrBasePrograms }
+    $result = Invoke-VcrCompose (@('--progress', 'plain', 'build') + @($(if ($Newest) { '--pull' }) | Where-Object { $_ })) 3600
     [IO.File]::WriteAllText($log, $result.Output + $result.ErrorOutput)
     if ($result.ExitCode -ne 0) {
         $text = $result.ErrorOutput
@@ -121,7 +137,7 @@ function Open-VcrDashboard {
     Start-Process $url | Out-Null
 }
 
-function Start-Vcr([switch]$Rebuild) {
+function Start-Vcr([switch]$Rebuild, [switch]$Newest) {
     Write-VcrTitle 'Starting Vcloudrunner'
     $checks = @((Test-VcrWindowsVersion), (Test-VcrWsl), (Test-VcrDockerInstalled), (Test-VcrDisk))
     $failed = @($checks | Where-Object { $_.Status -eq 'failed' })
@@ -138,7 +154,7 @@ function Start-Vcr([switch]$Rebuild) {
     $ports = Test-VcrPorts $config
     if ($ports.Status -eq 'failed') { Show-VcrChecks @($ports); Stop-WithProblem 'A network port is in use.' 'Choose Repair to let Vcloudrunner use another port.' }
 
-    if ($Rebuild -or -not (Test-VcrImagesPresent)) { Build-VcrPlatform }
+    if ($Rebuild -or -not (Test-VcrImagesPresent)) { Build-VcrPlatform ([bool]$Newest) }
     Start-VcrServices
     if (-not (Test-VcrDashboard $config['VCR_DASHBOARD_PORT'])) { Stop-WithProblem 'The dashboard does not answer.' 'Choose Repair.' }
     Start-VcrTunnel $config
@@ -220,7 +236,7 @@ function Update-Vcr {
         Write-VcrOk "Safety backup: $file"
     }
     Stop-VcrAgent
-    Start-Vcr -Rebuild
+    Start-Vcr -Rebuild -Newest
 }
 
 function Protect-VcrText([string]$Text) {
@@ -248,6 +264,8 @@ function Save-VcrDiagnostics {
     }
     $agentLog = Join-Path (Get-VcrHome) 'agent.log'
     if (Test-Path -LiteralPath $agentLog) { $lines += @('', '=== Folder helper', ((Get-Content -LiteralPath $agentLog -Tail 80) -join "`n")) }
+    $startLog = Join-Path (Get-VcrHome) 'start.log'
+    if (Test-Path -LiteralPath $startLog) { $lines += @('', '=== Automatic starts that failed', ((Get-Content -LiteralPath $startLog -Tail 20) -join "`n")) }
 
     $file = Join-Path (Get-VcrHome) "diagnostics-$(Get-Date -Format 'yyyyMMdd-HHmmss').txt"
     [IO.File]::WriteAllText($file, (Protect-VcrText ($lines -join "`r`n")))

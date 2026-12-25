@@ -9,10 +9,10 @@ import type { HostAgentService } from '../sources/host-agent.service.js';
 import { ActionNotPossibleError, type PlatformCall } from './assistant-actions.js';
 import type { AssistantService } from './assistant.service.js';
 
-const idSchema = z.object({ id: z.string().uuid() });
+const idSchema = z.object({ id: z.guid() });
 const questionSchema = z.object({
   question: z.string().trim().min(1, 'Enter a question').max(4_000, 'The question is too long'),
-  projectId: z.string().uuid().optional(),
+  projectId: z.guid().optional(),
   includeCode: z.boolean().optional(),
   timeZone: z.string().max(64).refine((value) => {
     try { return Boolean(new Intl.DateTimeFormat('en', { timeZone: value })); } catch { return false; }

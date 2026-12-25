@@ -44,7 +44,7 @@ test('parseEnv rejects invalid worker boolean strings', () => {
       ...REQUIRED_ENV,
       DEPLOYMENT_LOG_ARCHIVE_DELETE_LOCAL_AFTER_UPLOAD: 'definitely'
     }),
-    /Expected boolean/
+    /expected boolean/
   );
 });
 
@@ -77,7 +77,7 @@ test('parseEnv rejects malformed worker numeric strings', () => {
         ...REQUIRED_ENV,
         DEPLOYMENT_EXECUTION_TIMEOUT_MS: '10m'
       }),
-    /Expected number/
+    /expected number/
   );
 });
 

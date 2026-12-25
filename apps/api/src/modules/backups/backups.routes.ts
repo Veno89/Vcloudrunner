@@ -10,7 +10,7 @@ import { ensurePlatformOwner } from '../platform/platform-owner.js';
 import type { HostAgentService } from '../sources/host-agent.service.js';
 import type { BackupsService } from './backups.service.js';
 
-const idSchema = z.object({ id: z.string().uuid() });
+const idSchema = z.object({ id: z.guid() });
 const settingsSchema = z.object({
   automatic: z.boolean(),
   frequency: z.enum(['daily', 'weekly']),
@@ -20,7 +20,7 @@ const settingsSchema = z.object({
     try { return Boolean(new Intl.DateTimeFormat('en', { timeZone: value })); } catch { return false; }
   }, 'This time zone is not known'),
   keep: z.number().int().min(1).max(90),
-  projectIds: z.array(z.string().uuid()).min(1, 'Select at least one project').max(200).nullable()
+  projectIds: z.array(z.guid()).min(1, 'Select at least one project').max(200).nullable()
 });
 
 /** Backups contain the secrets of every project, so only the owner of the server may use them. */
@@ -101,7 +101,7 @@ export const createBackupsRoutes = ({ db, backups }: { db: DbClient; backups: Ba
   app.post('/backups/:id/restore', async (request, reply) => {
     const actor = await requireOwner(request, 'projects:write');
     requireScope(actor, 'deployments:write');
-    const { projectId, name } = z.object({ projectId: z.string().uuid(), name: z.string().trim().min(1).max(64) }).parse(request.body);
+    const { projectId, name } = z.object({ projectId: z.guid(), name: z.string().trim().min(1).max(64) }).parse(request.body);
     return reply.code(202).send({ data: await backups.restore({ userId: actor.userId, backupId: idSchema.parse(request.params).id, projectId, name }) });
   });
 
@@ -137,7 +137,7 @@ export const createBackupHelperRoutes = ({ agent, backups }: { agent: HostAgentS
   });
 
   app.post('/backup-tasks/:id/result', async (request) => {
-    const result = z.object({ status: z.enum(['done', 'cancelled', 'failed']), message: z.string().max(2000).optional() }).parse(request.body);
+    const result = z.object({ status: z.enum(['done', 'cancelled', 'failed']), message: z.string().max(2000).optional(), removed: z.array(z.string().max(100)).max(200).optional() }).parse(request.body);
     await backups.helperFinished(idSchema.parse(request.params).id, result);
     return { data: { ok: true } };
   });

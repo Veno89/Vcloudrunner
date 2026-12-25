@@ -8,8 +8,8 @@ import type { ProjectsService } from '../projects/projects.service.js';
 import type { LogsService } from './logs.service.js';
 
 const paramsSchema = z.object({
-  projectId: z.string().uuid(),
-  deploymentId: z.string().uuid()
+  projectId: z.guid(),
+  deploymentId: z.guid()
 });
 
 function queryInteger<T extends z.ZodNumber>(schema: T, defaultValue: number) {

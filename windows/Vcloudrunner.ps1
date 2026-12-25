@@ -136,6 +136,7 @@ function Invoke-VcrSafely([string]$Name) {
         while ($problem.InnerException -and $problem -isnot [VcrProblem]) { $problem = $problem.InnerException }
         Write-Host ''
         Write-VcrProblem $problem.Message
+        $script:VcrLastProblem = @{ Message = $problem.Message; Place = $(if ($problem -is [VcrProblem]) { '' } else { "($($_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber))" }) }
         if ($problem -is [VcrProblem]) { Write-Host "            $($problem.Fix)" }
         else {
             Write-Host '            This was not expected. Choose Diagnostics to collect the details.'
@@ -185,6 +186,7 @@ function Show-VcrMenu {
 if ($Action -eq 'menu') { Show-VcrMenu; exit 0 }
 
 $succeeded = Invoke-VcrSafely $Action
+if (-not $succeeded -and $NonInteractive -and $Action -eq 'start') { Send-VcrStartProblem $script:VcrLastProblem.Message $script:VcrLastProblem.Place }
 if (-not $NonInteractive -and $script:VcrIsWindows) {
     if (-not $succeeded) { [void](Read-Host '  Press Enter to close') }
     elseif ($Action -in @('check', 'stop', 'repair', 'update', 'diagnostics', 'uninstall', 'autostart-on')) { [void](Read-Host '  Press Enter to close') }

@@ -77,7 +77,7 @@ const DEFAULT_SETTINGS: StoredSettings = {
 /** What the folder helper is asked to do. Each kind is started by a person or follows a backup. */
 type HelperWork =
   | { kind: 'choose-backup-folder' }
-  | { kind: 'save-backup'; backupId: string; remove: string[] }
+  | { kind: 'save-backup'; backupId: string; remove: string[]; spare: string[] }
   | { kind: 'open-backup'; backupId: string };
 
 interface BackupsServiceDependencies {
@@ -96,6 +96,15 @@ interface BackupsServiceDependencies {
 export function backupFileName(row: Pick<BackupRow, 'id' | 'madeAt'>) {
   const [day, time] = row.madeAt.toISOString().split('T') as [string, string];
   return `vcloudrunner-${day.replace(/-/g, '')}-${time.slice(0, 8).replace(/:/g, '')}-${row.id.slice(0, 8)}${BACKUP_FILE_EXTENSION}`;
+}
+
+/**
+ * Copies that may be deleted when the drive is too full for a new one, oldest first: those of automatic
+ * backups, and those whose backup is gone here. The newest copy always stays, so there is one until the
+ * next is complete.
+ */
+export function findSpareCopies(copied: string[], known: Map<string, Pick<BackupRow, 'trigger'>>): string[] {
+  return [...copied].sort().slice(0, -1).filter((name) => known.get(name)?.trigger !== 'manual');
 }
 
 /** Makes settings of a restored copy point to the copy instead of to the original. */
@@ -336,6 +345,9 @@ export class BackupsService {
   async remove(id: string) {
     const row = await this.requireBackup(id);
     if (row.status === 'running' || row.status === 'receiving' || row.step) throw new BackupRunningError();
+    // From now on, its copy belongs to the person and is not deleted together with older ones.
+    const { copied = [] } = await this.readCopied();
+    if (copied.includes(backupFileName(row))) await this.writeCopied(copied.filter((name) => name !== backupFileName(row)));
     await this.discard(row);
   }
 
@@ -459,11 +471,12 @@ export class BackupsService {
 
     // Copies of automatic backups that were already deleted here. The helper only accepts names
     // of its own making, and only in the backup folder.
-    const known = new Set((await this.db.select().from(backups)).map(backupFileName));
+    const known = new Map((await this.db.select().from(backups)).map((row) => [backupFileName(row), row]));
     const { copied = [] } = (await this.readCopied());
     const remove = copied.filter((name) => !known.has(name));
+    const spare = findSpareCopies(copied, known);
     await this.update(next.id, { copyStatus: 'copying', copyAttemptedAt: new Date(this.now()) });
-    this.ask({ kind: 'save-backup', backupId: next.id, remove }, { folderId, fields: { name: backupFileName(next), size: String(next.sizeBytes), remove: remove.join('|') } });
+    this.ask({ kind: 'save-backup', backupId: next.id, remove, spare }, { folderId, fields: { name: backupFileName(next), size: String(next.sizeBytes), remove: remove.join('|'), spare: spare.join('|') } });
   }
 
   private async readCopied(): Promise<{ copied?: string[] }> {
@@ -508,7 +521,7 @@ export class BackupsService {
     }
   }
 
-  async helperFinished(taskId: string, result: { status: 'done' | 'cancelled' | 'failed'; message?: string }) {
+  async helperFinished(taskId: string, result: { status: 'done' | 'cancelled' | 'failed'; message?: string; removed?: string[] }) {
     const work = this.helperWork.get(taskId);
     if (!work) throw new BackupNotFoundError();
     this.helperWork.delete(taskId);
@@ -517,6 +530,13 @@ export class BackupsService {
       this.folderProblem = result.status === 'failed' ? result.message ?? 'The folder could not be used.' : null;
       if (result.status === 'done') await this.copyPending(true);
     } else if (work.kind === 'save-backup') {
+      const madeRoom = (result.removed ?? []).filter((name) => work.spare.includes(name));
+      if (madeRoom.length > 0) {
+        await this.writeCopied(((await this.readCopied()).copied ?? []).filter((name) => !madeRoom.includes(name)));
+        for (const row of await this.db.select().from(backups)) {
+          if (madeRoom.includes(backupFileName(row))) await this.update(row.id, { copyStatus: 'removed' });
+        }
+      }
       await this.update(work.backupId, result.status === 'done' ? { copyStatus: 'copied', copyError: null } : { copyStatus: 'failed', copyError: result.message ?? 'The copy failed.' });
       if (result.status === 'done') {
         const row = await this.db.query.backups.findFirst({ where: eq(backups.id, work.backupId) });

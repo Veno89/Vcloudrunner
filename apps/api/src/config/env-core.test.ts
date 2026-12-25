@@ -47,7 +47,7 @@ test('parseEnv honors common truthy and falsy env boolean strings', () => {
 test('parseEnv rejects invalid boolean strings', () => {
   assert.throws(
     () => parseEnv({ ...REQUIRED_ENV, ENABLE_DEV_AUTH: 'definitely' }),
-    /Expected boolean/
+    /expected boolean/
   );
 });
 
@@ -101,7 +101,7 @@ test('parseEnv rejects malformed numeric strings', () => {
         ...REQUIRED_ENV,
         PORT: '4000ms'
       }),
-    /Expected number/
+    /expected number/
   );
 });
 

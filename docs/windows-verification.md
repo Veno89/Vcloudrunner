@@ -70,7 +70,7 @@ question.
 
 The laptop has since answered some of these, see [its results](#results-on-the-laptop-with-windows-10-from-24-december-2026).
 
-- An answer of the real Claude in the assistant. Tested so far, on the desktop PC in a separate installation: the
+- An answer of the real Claude in the assistant: seen on the laptop since, see below. Tested before that, on the desktop PC in a separate installation: the
   real program (2.1.355) with a stand-in for Anthropic's server. It repaired a project in a copy, the change was
   confirmed, undone and confirmed again, and the project ran after the update. It was refused files outside the
   copy, and neither a value from `.env` nor one typed into a card reached it
@@ -108,6 +108,7 @@ it was seen working on this laptop.
 | 4.1 Home network, phone | Works. With the Wi-Fi set to private in Windows, the opened application appeared on a phone. The firewall allows Docker Desktop on private networks and blocks it on public ones |
 | A real project, home network, another computer | Works. A browser game with its server (Node.js, WebSocket, PostgreSQL and Redis, built from a Dockerfile) was deployed from a folder in about 90 seconds. The owner opened it on the main computer, signed in and joined a run, which the log of the server confirms. It uses about 210 MB of memory with one player |
 | 4.2 Other ports | Works. The phone got no answer on ports 8000 and 80 |
+| Assistant with the real Claude | Works. Claude Code 2.1.358 with a Pro plan. A question in the dashboard about the whole installation got a correct answer. Suggested steps came back for a made-up example, in 5 seconds. **Not tested here:** confirming a step, and changes to code |
 | 4.4 Cloudflare | **Not tested.** Decision of the owner: not now |
 | 5.1 Backup to a folder | Works. A real USB drive (FAT, 0.5 GB), chosen as a whole drive. The file is encrypted and can be opened with the recovery password. Daily backups are switched on, but none has run by itself yet |
 | 5.2 Drive missing | **Not tested** with this USB drive |
@@ -119,7 +120,8 @@ it was seen working on this laptop.
 
 1. **A wrong sentence after a failed update.** The page said that visitors notice nothing, although a project that keeps
    files pauses for some seconds. Corrected in `failure-panel.tsx`, **not built or tested yet**.
-2. **Notifications carry the name Windows PowerShell.** The owner did not recognise the first one. Not changed.
+2. **Notifications carry the name Windows PowerShell.** The owner did not recognise the first one.
+   Corrected on 25 December: they carry the name Vcloudrunner. Seen in the list that Windows keeps of them.
 3. **A forgotten password locked the owner out.** Added: "More actions", Set a new password for the dashboard. Used for
    real on this laptop: the password was changed, and earlier sign-ins ended.
 4. **8 GB of memory is tight.** 0.2 GB was free while preparing, about 1 GB with one small application.
@@ -128,7 +130,12 @@ it was seen working on this laptop.
    hides the start time of those. The automatic start failed without anyone seeing it, so the helper was missing for six
    hours, and starting by hand showed the message. Corrected in `Integration.ps1`, with a test that failed before.
    Starting with the desktop shortcut then brought the helper back, with the same old number still saved.
-6. **A failed automatic start is invisible.** Its window is hidden and nothing is written down. Not changed.
+6. **A failed automatic start is invisible.** Its window is hidden and nothing is written down. Corrected on
+   25 December with a notification and `start.log`, **not seen yet** at a real failed start.
+7. **The address on top of a project only worked on the laptop itself.** The owner tried it on another computer.
+   Corrected on 25 December.
+8. **The backup drive would have been full after three more nights**, without a way to make room. Corrected on
+   25 December. The limit was not reached for real.
 
 ### Still open on the laptop
 
