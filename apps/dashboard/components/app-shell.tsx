@@ -1,18 +1,16 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import Link from 'next/link';
+import Link from '@/components/link';
 import { usePathname } from 'next/navigation';
-import { Archive, Database, Gauge, LayoutGrid, Menu, MessageCircleQuestion, Settings, X } from 'lucide-react';
+import { Archive, LayoutGrid, Menu, MessageCircleQuestion, Settings, X } from 'lucide-react';
 
 import { Logo } from '@/components/logo';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 const NAV_ITEMS = [
-  { href: '/', label: 'Overview', icon: Gauge },
-  { href: '/projects', label: 'Projects', icon: LayoutGrid },
-  { href: '/databases', label: 'Databases', icon: Database },
+  { href: '/', label: 'Applications', icon: LayoutGrid },
   { href: '/backups', label: 'Backups', icon: Archive },
   { href: '/assistant', label: 'Assistant', icon: MessageCircleQuestion },
   { href: '/settings', label: 'Settings', icon: Settings }
@@ -26,7 +24,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <nav aria-label="Main" className="flex flex-col gap-0.5">
       {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
-        const active = href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
+        const active = (href === '/' ? ['/projects', '/deployments'] : [href]).some((path) => pathname === href || pathname.startsWith(`${path}/`));
         return (
           <Link
             key={href}

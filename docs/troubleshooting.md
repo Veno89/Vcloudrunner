@@ -3,8 +3,8 @@
 First steps that solve most problems:
 
 1. Read what the dashboard says. For failed deployments it explains the reason and what to do.
-2. Start menu, **Vcloudrunner - More actions**, **Check the installation**.
-3. In the same menu, **Repair**. It keeps applications, data and settings.
+2. Start menu, **Vcloudrunner - More actions**, **Repair**. It keeps applications, data and settings. Under **Advanced** there,
+   **Check the installation** shows what is wrong without changing anything.
 
 ## Installing and starting
 
@@ -19,7 +19,7 @@ First steps that solve most problems:
 | "The download was interrupted" | Check the internet connection and start again. Finished parts are kept |
 | The desktop shortcut does nothing after you moved the program folder | Double-click **Vcloudrunner.cmd** in the new place once and choose **Repair** |
 | Update says that program files were changed on this computer | Somebody edited files in the program folder. To get new versions again, download Vcloudrunner anew and replace the contents of the folder. Settings and data are not in it |
-| Vcloudrunner itself behaves strangely since an update | Open "More actions" and type `back`. The version before the update returns, and your data stays |
+| Vcloudrunner itself behaves strangely since an update | "More actions", **Advanced**, **Go back to the version before the last update**. The version before the update returns, and your data stays |
 
 ## Folders
 
@@ -43,7 +43,7 @@ First steps that solve most problems:
 | "A file or package is missing", but it works on your computer | Linux distinguishes `Header.jsx` and `header.jsx`. Compare the capitals in the import with the file name |
 | "The list of installed packages is out of date" | Run `npm install` in the project folder and update |
 | "The build ran out of memory" | Stop other applications, or [give Docker more memory](guide.md#memory-and-disk-space) |
-| "The application needs more memory" | Raise the limit under **Configuration** |
+| "The application needs more memory" | Raise the limit under **Settings** |
 | "The application did not start correctly" | Read its last messages. Often a setting is wrong or the port differs. Applications should listen on the port in the setting `PORT` and on all addresses (`0.0.0.0`), not only on `localhost` |
 | "A change to the database failed" | A migration stopped. The message names it. The old version keeps running |
 | An update shows the old content | Reload the page with Ctrl+F5. If that does not help, **Rebuild without cache** |
@@ -56,10 +56,10 @@ First steps that solve most problems:
 | "This site can't be reached" for `http://name.localhost` | Use Chrome, Edge or Firefox. Some other programs do not know these addresses |
 | "… is not running" | Start it in the dashboard |
 | "No application here" | The project was renamed or deleted. Open it from the dashboard |
-| A warning about the certificate for `https://name.localhost` | "More actions", **Trust secure addresses**, choose Yes in the security warning of Windows, then restart the browser. Firefox keeps its own list, see the text in that window |
+| A warning about the certificate for `https://name.localhost` | "More actions", **Advanced**, **Trust secure addresses**, choose Yes in the security warning of Windows, then restart the browser. Firefox keeps its own list, see the text in that window |
 | A phone cannot open the address | Same Wi-Fi? No guest network? Home network switched on in "More actions"? Connection set to **Private network** in Windows? |
 | It worked yesterday, and today the phone cannot find it | The router gave your computer another address. The current one is shown under **Access** |
-| You forgot the password of the dashboard, or your password manager lost it | "More actions", **Set a new password for the dashboard**. Projects and data are kept |
+| You forgot the password of the dashboard, or your password manager lost it | "More actions", **Advanced**, **Set a new password for the dashboard**. Projects and data are kept |
 | Signing in works on the computer, but not on the phone | The application only allows sign-in over a secure connection. Use the internet access instead |
 
 ## Internet access
@@ -102,6 +102,6 @@ off, double-click **Vcloudrunner**. To avoid that, switch on the automatic start
 
 ## Asking for help
 
-"More actions", **Save diagnostic information**, creates a text file with the state of all parts.
+"More actions", **Advanced**, **Save diagnostic information**, creates a text file with the state of all parts.
 Passwords and keys of this installation are removed. Look through it before you give it to somebody:
 it contains the name of your computer, of folders and of projects.

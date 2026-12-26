@@ -44,3 +44,29 @@ test('the database server gets a certificate that applications can verify, and k
     await rm(directory, { recursive: true });
   }
 });
+
+test('the regular check looks into the database server once a day, and again after a failure or for a new server', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'vcr-tls-'));
+  let time = Date.now();
+  let looked: string[] = [];
+  let broken = true;
+  const tls = new DatabaseTls({
+    exec: async (id: string, command: string[]) => {
+      if (command[0] === 'cat') looked.push(id);
+      if (broken) throw new Error('the server is starting');
+      return { exitCode: 0, output: command[0] === 'cat' ? await readFile(join(directory, 'server.crt'), 'utf8') : 'on' };
+    }
+  } as never, directory, () => time);
+  try {
+    await assert.rejects(tls.keepCurrent('one'));
+    broken = false;
+    for (const id of ['one', 'one', 'two', 'two']) assert.equal(await tls.keepCurrent(id), false);
+    assert.deepEqual(looked, ['one', 'one', 'two']);
+    looked = [];
+    time += 25 * 60 * 60_000;
+    await tls.keepCurrent('two');
+    assert.deepEqual(looked, ['two']);
+  } finally {
+    await rm(directory, { recursive: true });
+  }
+});

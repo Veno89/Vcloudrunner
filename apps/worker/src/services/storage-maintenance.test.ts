@@ -73,6 +73,19 @@ test('cleaning up removes only own leftovers and never stored files', async () =
   assert.deepEqual(await readdir(join(root, 'builds')), [id('3')]);
 });
 
+test('leftovers are removed soon after a start and then once a day', async (t) => {
+  let time = 1_000_000;
+  t.mock.method(Date, 'now', () => time);
+  const { service, removed } = createHarness();
+  const counts: number[] = [];
+  for (const minutes of [0, 11, 60, 24 * 60]) {
+    time += minutes * 60_000;
+    await service.cleanUpDaily();
+    counts.push(removed.length);
+  }
+  assert.deepEqual(counts, [0, 2, 2, 4]);
+});
+
 test('stored files can only be deleted after their project', async () => {
   const { service, removed } = createHarness();
   await assert.rejects(service.removeLeftoverFiles('kept'), { code: 'FILES_IN_USE' });

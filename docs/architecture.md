@@ -37,9 +37,10 @@ whether Caddy still runs it, and everything every 30 seconds.
 |---|---|---|
 | 8000 | `127.0.0.1:8000` | Dashboard, API tokens (`api.localhost`), folder helper |
 | 8080, 8443 | `127.0.0.1:80`, `:443` | All applications as `<name>.localhost` |
-| 8100-8129 | this computer only, until home-network access is on | One application each |
+| 8100-8129 | this computer only, until home-network access is on. `VCR_NETWORK_PORTS` | One application each |
 | 8081 | not published | Public applications by their domain. The only one the tunnel may use |
-| 8082 | not published | Scheduled requests of the API, with a token |
+| 8082 | not published | Scheduled requests and the check of the API whether applications answer, with a token |
+| none | `127.0.0.1:5433` | `apps-postgres`, for database programs. `edge` asks the API for every connection and refuses it unless a person switched this on in the last 12 hours |
 
 Listeners for this computer refuse requests that come from the networks of hosted applications.
 
@@ -47,6 +48,14 @@ The ports do not belong to Caddy itself. Caddy joins the network of every projec
 Docker Desktop leads published ports through any one of the networks of a container. Caddy would then
 refuse everybody, and deleting that one project would cut off every address. `edge` only has the network
 of the platform.
+
+## Password in front of an application
+
+For visitors from other devices and the internet, not on this computer. The page that asks for it comes from the API
+(`apps/api/src/modules/access`), reached through one fixed address of the application. After that only Caddy decides:
+it compares a cookie with a value that is derived from the platform key and the stored hash. So applications stay
+reachable while the platform is updated, and a new password makes every earlier cookie worthless. Applications on the
+home network share one address and therefore see the cookies of each other.
 
 ## Isolation
 
@@ -70,6 +79,28 @@ of the platform.
 ## Deployment
 
 See [deployment flow](deployment-flow.md).
+
+## Changed settings
+
+Every version stores two keyed hashes (`describeApplied` in `deployments.service.ts`): of what was built into it, and
+of what it reads when it starts. When one differs from now, the project shows "Changes are waiting". If only the
+second one does, the stored image is started again with the new values. The command before the start, usually database
+migrations, runs then as well, because a new database may be among the changes.
+
+Generated Dockerfiles copy the lists of packages first (`install-files.ts`), so Docker reuses installed packages while
+these lists stay the same. Projects whose installation may need other files get all of them first, and if an
+installation fails, it is tried once more that way.
+
+## Notifications
+
+The API looks for problems once a minute, right after it opened the page of every running application. Messages go to
+the folder helper, and if wanted to a channel of ntfy or a webhook. They are tried again for an hour when there is no
+internet. The folder helper itself reports when the platform does not answer for five minutes.
+
+## Databases as files
+
+The worker fills a new database as the user of the project, with `\restrict` of psql, so a file can neither start
+programs nor reach another database. Then both names are exchanged in one transaction. The API makes a backup before.
 
 ## New commits for project folders
 
@@ -160,7 +191,9 @@ The launcher creates `vcloudrunner.env`. Useful optional values:
 | `DEPLOYMENT_CONCURRENCY` | Builds at the same time, 1 by default |
 | `ALLOW_REGISTRATION` | `true` lets further people register |
 | `LOG_LEVEL` | `debug` for more details |
-| `VCR_DASHBOARD_PORT`, `VCR_APPS_PORT`, `VCR_APPS_HTTPS_PORT` | Ports on this computer |
+| `VCR_DASHBOARD_PORT`, `VCR_APPS_PORT`, `VCR_APPS_HTTPS_PORT`, `VCR_DATABASE_PORT` | Ports on this computer |
+| `VCR_NETWORK_PORTS` | Ports for other devices, for example `8200-8229` |
+| `VCR_UPDATE_CHECK` | `false` stops asking GitHub for new versions |
 
 All variables with their defaults are in `apps/api/src/config/env-core.ts` and
 `apps/worker/src/config/env-core.ts`.

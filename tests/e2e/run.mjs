@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -144,6 +145,128 @@ const tests = {
     assert.equal(JSON.parse((await platform.open(app.slug)).text).visits, 1, 'data survives an update');
   },
 
+  async apply() {
+    const app = await deploy('node-api', { name: 'apply', settings: [{ key: 'API_PASSWORD', from: 'value', value: 'first' }] });
+    const waits = async () => (await platform.api('GET', `/overview?projectId=${app.id}`)).projects[0].waitingChanges;
+    const messages = async (query = '') => (await platform.api('GET', `/projects/${app.id}/runtime-logs?tail=200${query}`)).lines.map((line) => line.message).join('\n');
+    assert.equal(await waits(), 'none');
+
+    // A value that the application reads when it starts needs no new build.
+    await platform.api('PUT', `/projects/${app.id}/environment-variables`, { key: 'API_PASSWORD', value: 'second' });
+    assert.equal(await waits(), 'restart');
+    assert.deepEqual((await platform.api('POST', `/projects/${app.id}/apply`)).services, [{ serviceName: 'app', how: 'restart' }]);
+    const [applied] = await platform.waitForDeployment(app.id);
+    assert.equal(applied.status, 'running', applied.errorMessage);
+    assert.equal(applied.imageTag, app.latest.imageTag, 'the stored version runs with the new value');
+    assert.equal(await waits(), 'none');
+    assert.match(await messages(), /password is second/);
+    // The new version already answers while the one before is still finishing its work.
+    await eventually(async () => assert.match(await messages('&previous=true'), /password is first[\s\S]*stopping cleanly/, 'the last messages of the version before'));
+
+    // Another build command does, but not another installation of the packages.
+    const { services } = await platform.api('GET', `/projects/${app.id}`);
+    await platform.api('PATCH', `/projects/${app.id}`, { services: services.map((service) => ({ ...service, build: { ...service.build, buildCommand: 'echo built' } })) });
+    assert.equal(await waits(), 'rebuild');
+    await platform.api('POST', `/projects/${app.id}/apply`);
+    const [built] = await platform.waitForDeployment(app.id);
+    assert.equal(built.status, 'running', built.errorMessage);
+    const output = (await platform.api('GET', `/projects/${app.id}/deployments/${built.id}/logs?limit=1000`)).map((line) => line.message);
+    const step = output.map((line) => /^#(\d+) \[.*\] RUN .*\/install\.sh/.exec(line)?.[1]).find(Boolean);
+    assert.ok(step && output.includes(`#${step} CACHED`), `the installed packages are used again:\n${output.join('\n').slice(0, 3000)}`);
+  },
+
+  async password() {
+    const app = await deploy('node-api', { name: 'password' });
+    const setPassword = (password) => platform.api('PUT', `/projects/${app.id}/access-password`, { password });
+    await setPassword('open sesame');
+    const { networkPort, accessPasswordHash } = await platform.api('PUT', `/projects/${app.id}/visibility`, { visibility: 'network' });
+    assert.equal(accessPasswordHash, undefined, 'the stored password never leaves the platform');
+    const visit = (path = '/', options = {}) => request(networkPort, '192.168.1.10', path, { timeout: 5_000, ...options, headers: { accept: 'text/html', ...options.headers } });
+    const send = (password) => visit('/.vcloudrunner/sign-in', { method: 'POST', body: `password=${encodeURIComponent(password)}&to=%2F%3Fa%3D1`, headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+
+    await eventually(async () => assert.equal((await visit('/?a=1')).status, 401));
+    const page = await visit('/?a=1');
+    assert.match(page.text, /<form method="post"[\s\S]*value="\/\?a=1"/);
+    assert.doesNotMatch(page.text, /"version"/);
+    assert.equal((await visit('/', { headers: { accept: 'application/json' } })).status, 401);
+    assert.equal((await visit('/', { method: 'POST' })).status, 401);
+    assert.equal((await send('wrong')).status, 401);
+    const welcome = await send('open sesame');
+    assert.deepEqual([welcome.status, welcome.headers.location], [303, '/?a=1']);
+    const cookie = welcome.headers['set-cookie'][0].split(';')[0];
+    assert.match((await visit('/', { headers: { cookie: `theme=dark; ${cookie}` } })).text, /"version":1/);
+    assert.equal((await visit('/', { headers: { cookie: `${cookie}0` } })).status, 401);
+    assert.equal((await platform.open(app.slug)).status, 200, 'this computer needs no password');
+
+    // Another password signs everybody out, and without one the way is free again.
+    await setPassword('another one');
+    await eventually(async () => assert.equal((await visit('/', { headers: { cookie } })).status, 401));
+    await setPassword(null);
+    await eventually(async () => assert.equal((await visit()).status, 200));
+  },
+
+  async files() {
+    const app = await deploy('storage-app', { name: 'files' });
+    await platform.open(app.slug, '/write');
+    const { services: [service] } = await platform.api('GET', `/projects/${app.id}`);
+    const folder = (path) => `service=${service.name}&volume=${service.volumes[0].name}&path=${encodeURIComponent(path)}`;
+    const raw = (method, path, body) => request(platform.dashboardPort, 'api.localhost', `/v1/projects/${app.id}/files${path}`, { method, body, headers: { authorization: `Bearer ${platform.token}`, ...(body ? { 'content-type': 'application/octet-stream' } : {}) } });
+
+    const { entries } = await platform.api('GET', `/projects/${app.id}/files?${folder('')}`);
+    assert.deepEqual(entries.map((entry) => [entry.name, entry.type, entry.bytes]), [['notes.txt', 'file', 1]]);
+    assert.equal((await raw('GET', `/content?${folder('notes.txt')}`)).text, 'x');
+    assert.equal((await raw('PUT', `/content?${folder('')}&name=notes.txt`, 'from outside')).status, 200);
+    assert.equal((await platform.open(app.slug)).text, 'from outside');
+    await platform.open(app.slug, '/write');
+    assert.equal((await platform.open(app.slug)).text, 'from outsidex', 'the file belongs to the application');
+    assert.equal((await raw('GET', `?${folder('../../etc')}`)).status, 404);
+  },
+
+  async data() {
+    const app = await deploy('postgres-app', { name: 'data' });
+    const visits = async () => JSON.parse((await platform.open(app.slug)).text).visits;
+    await platform.open(app.slug, '/add');
+    const [{ id }] = await platform.api('GET', `/projects/${app.id}/databases`);
+    const content = (method, body) => request(platform.dashboardPort, 'api.localhost', `/v1/projects/${app.id}/databases/${id}/content`, { method, body, headers: { authorization: `Bearer ${platform.token}`, ...(body ? { 'content-type': 'application/octet-stream' } : {}) } });
+    const fill = async (body) => {
+      assert.equal((await content('PUT', body)).status, 202);
+      return eventually(async () => { const state = await platform.api('GET', `/projects/${app.id}/databases/${id}/fill`); assert.ok(state.finishedAt, state.step); return state; }, 180);
+    };
+
+    const copy = await content('GET');
+    assert.equal(copy.status, 200);
+    assert.match(copy.text, /CREATE TABLE public\.visits/);
+    await platform.open(app.slug, '/add');
+    assert.equal(await visits(), 2);
+
+    const refused = await fill('create table visits2 (id int);\ncommit;\ncreate tabel x;');
+    assert.deepEqual([refused.step, refused.message], ['failed', 'Line 3 of the file: syntax error at or near "tabel"']);
+    assert.equal(await visits(), 2, 'a file with a mistake changes nothing');
+    assert.deepEqual((await fill(copy.text)).step, 'done');
+    await eventually(async () => assert.equal(await visits(), 1, 'the contents of the copy'));
+    await platform.open(app.slug, '/add');
+    assert.equal(await visits(), 2, 'the application can write');
+
+    // Database programs only get through while that is switched on. The server answers S or N to this question.
+    const ask = () => new Promise((resolve) => {
+      const socket = connect(Number(settings.VCR_DATABASE_PORT), '127.0.0.1', () => socket.write(Buffer.from([0, 0, 0, 8, 4, 210, 22, 47])));
+      socket.setTimeout(10_000, () => socket.destroy());
+      socket.once('data', (answer) => { resolve(answer.toString()); socket.destroy(); }).on('error', () => undefined).once('close', () => resolve('closed'));
+    });
+    assert.equal(await ask(), 'closed');
+    await platform.api('PUT', '/platform/database-access', { open: true });
+    assert.match(await ask(), /^[SN]$/);
+    await platform.api('PUT', '/platform/database-access', { open: false });
+    assert.equal(await ask(), 'closed');
+  },
+
+  async repository() {
+    // Looks into a repository without creating anything. This one has no application in it.
+    const analysis = await platform.api('POST', '/source-analysis', { repositoryUrl: 'https://github.com/octocat/Hello-World', branch: 'master' });
+    assert.deepEqual([analysis.suggestedName, analysis.candidates], ['Hello-World', []]);
+    await assert.rejects(platform.api('POST', '/source-analysis', { repositoryUrl: 'https://github.com/octocat/Hello-World', branch: 'no-such-branch' }), /branch "no-such-branch" does not exist/);
+  },
+
   async python() {
     const app = await deploy('python-app', { settings: [{ key: 'GREETING', from: 'value', value: 'hej' }] });
     assert.deepEqual(JSON.parse((await platform.open(app.slug)).text), { python: true, greeting: 'hej' });
@@ -192,8 +315,9 @@ const tests = {
     assert.deepEqual(running(), []);
     await update(app.id, 'multi-service', (_name, content) => content);
     await eventually(async () => assert.deepEqual(running(), ['api']));
-    const all = execFileSync('docker', ['ps', '--all', '--quiet', '--filter', `label=vcloudrunner.project-id=${app.id}`], { encoding: 'utf8' }).trim().split('\n');
-    assert.equal(all.length, 1, 'the container of the removed service is gone');
+    // It is stopped first and deleted right after that.
+    const all = () => execFileSync('docker', ['ps', '--all', '--quiet', '--filter', `label=vcloudrunner.project-id=${app.id}`], { encoding: 'utf8' }).trim().split('\n');
+    await eventually(async () => assert.equal(all().length, 1, 'the container of the removed service is gone'));
   },
 
   async storage() {
@@ -463,7 +587,7 @@ async function openSocket(port, host) {
 }
 
 /** These restart parts of the platform, or clean up what others may be about to use. */
-const ALONE = new Set(['interruptions', 'housekeeping', 'backups']);
+const ALONE = new Set(['interruptions', 'housekeeping', 'data', 'backups']);
 const selected = process.argv.slice(2).length > 0 ? process.argv.slice(2) : Object.keys(tests);
 let failures = 0;
 

@@ -14,6 +14,8 @@ import { RuntimeControlError } from './runtime-control.js';
 const VERSION_IMAGE = /^vcloudrunner\/[^:]+:([0-9a-f-]{36})$/;
 const PLATFORM_IMAGE = /^vcloudrunner-platform\//;
 const CLEANUP_INTERVAL_MS = 24 * 60 * 60_000;
+/** After a start, everything else comes first. */
+const FIRST_CLEANUP_AFTER_MS = 10 * 60_000;
 
 type MaintenanceState = Pick<DeploymentStateRepository, 'listProjectIds' | 'listStoredImages' | 'listActiveDeploymentIds' | 'listSnapshotIds'>;
 
@@ -37,7 +39,7 @@ async function directorySize(directory: string): Promise<number> {
  * Files that an application stored are never removed automatically.
  */
 export class StorageMaintenance {
-  private lastCleanupAt = Date.now();
+  private nextCleanupAt = Date.now() + FIRST_CLEANUP_AFTER_MS;
 
   constructor(
     private readonly docker: Docker,
@@ -103,7 +105,7 @@ export class StorageMaintenance {
 
   /** Removes only what can be recreated and belongs to nothing any more. */
   async cleanUp(): Promise<{ versions: number; networks: number; copies: number }> {
-    this.lastCleanupAt = Date.now();
+    this.nextCleanupAt = Date.now() + CLEANUP_INTERVAL_MS;
     const listed = await this.docker.listImages({ filters: { reference: ['vcloudrunner/*'] } });
     const unused = await this.findUnusedImages(listed.map((image) => ({ tags: image.RepoTags ?? [], labels: image.Labels ?? {} })));
     for (const tag of unused) {
@@ -125,8 +127,9 @@ export class StorageMaintenance {
     return result;
   }
 
+  /** Also soon after each start: a laptop is rarely on for a whole day. */
   async cleanUpDaily() {
-    if (Date.now() - this.lastCleanupAt >= CLEANUP_INTERVAL_MS) {
+    if (Date.now() >= this.nextCleanupAt) {
       await this.cleanUp();
     }
   }

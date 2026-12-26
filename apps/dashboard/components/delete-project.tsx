@@ -18,7 +18,7 @@ export function DeleteProject({ projectId, projectName, databaseCount, hasStorag
 
   return (
     <section aria-labelledby="delete" className="space-y-3 border-t pt-6">
-      <h2 id="delete" className="text-sm font-semibold">Delete project</h2>
+      <h2 id="delete" className="text-base font-semibold">Delete project</h2>
       <p className="max-w-prose text-sm text-muted-foreground">
         Removes the application, its versions and its settings from this server.
         {databaseCount > 0 ? ` ${databaseCount === 1 ? 'Its database is' : `Its ${databaseCount} databases are`} deleted as well. Create a backup first if you may need the data.` : ''} The original project folder is never touched.
@@ -32,7 +32,7 @@ export function DeleteProject({ projectId, projectName, databaseCount, hasStorag
               const result = await deleteProjectAction(projectId, deleteData);
               if (result.ok) {
                 toast.success(`${projectName} was deleted`);
-                router.push('/projects');
+                router.push('/');
               } else {
                 toast.error(result.message);
               }

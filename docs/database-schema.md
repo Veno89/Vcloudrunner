@@ -91,10 +91,21 @@ Projects from a folder, Git or an image. A project belongs to one account and ca
 | `visibility` | varchar(16) | NOT NULL, `local`, `network` or `public` |
 | `network_port` | integer | nullable, unique |
 | `local_https` | boolean | NOT NULL, default false |
+| `access_password_hash` | text | nullable, bcrypt. Password for visitors from other devices |
 | `auto_deploy`, `auto_deploy_commit`, `auto_deploy_error`, `auto_deploy_checked_at` | | Updates from Git by itself |
 | `created_at` / `updated_at` | timestamptz | NOT NULL |
 
 Indexes: `user_id`
+
+### `saved_logs`
+
+The last messages of a version that was replaced, up to 2,000 lines. The three newest ones of each service are kept.
+
+| Column | Type | Constraints |
+|--------|------|-------------|
+| `deployment_id` | uuid | PK, FK → deployments, cascade |
+| `content` | text | NOT NULL, one message per line, with the time in front |
+| `saved_at` | timestamptz | NOT NULL |
 
 ### `deployments`
 

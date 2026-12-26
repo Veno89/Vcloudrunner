@@ -333,7 +333,7 @@ export async function analyzeProject(files: ProjectFiles, options: { folderName?
     }
   }
   if (['better-sqlite3', 'sqlite3', 'libsql', '@libsql/client'].some(depends)) {
-    notices.push({ code: 'sqlite', level: 'warning', title: 'Uses a database file', detail: 'This project uses SQLite. Add a storage folder for the database file under Storage, or its data is lost with every update.' });
+    notices.push({ code: 'sqlite', level: 'warning', title: 'Uses a database file', detail: 'This project uses SQLite. Add the folder of the database file under "Folders to keep", or its data is lost with every update.' });
   }
 
   // Databases.

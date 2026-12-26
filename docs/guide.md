@@ -7,10 +7,13 @@
 - [Redis](#redis)
 - [Files that have to be kept](#files-that-have-to-be-kept)
 - [Updating a project](#updating-a-project)
+- [Changing where a project comes from](#changing-where-a-project-comes-from)
+- [Reading logs](#reading-logs)
 - [Going back to an older version](#going-back-to-an-older-version)
 - [Opening an application on your phone](#opening-an-application-on-your-phone)
 - [Opening an application to the internet](#opening-an-application-to-the-internet)
 - [Scheduled tasks and automatic updates](#scheduled-tasks-and-automatic-updates)
+- [When something goes wrong](#when-something-goes-wrong)
 - [Asking the assistant](#asking-the-assistant)
 - [Memory and disk space](#memory-and-disk-space)
 - [Updating Vcloudrunner](#updating-vcloudrunner)
@@ -67,9 +70,11 @@ Settings are the values that a project reads from its `.env` file. In the review
 - let Vcloudrunner create secure random values for secrets
 - enter values yourself, or import a whole `.env` file
 
-All values are stored encrypted. The running version keeps the earlier values until the next update. The
-Settings page offers one after a change. It uses the stored copy of your folder, so unfinished work in
-the folder is not published by it.
+All values are stored encrypted.
+
+**After a change,** the project shows **Changes are waiting** until you choose **Apply now**. Most values take effect
+with a restart, which takes a few seconds. Only what becomes part of the application itself needs a new build, for
+example public values or another build command. Unfinished work in your folder is not published by this.
 
 Settings whose names start with `NEXT_PUBLIC_`, `VITE_` or `PUBLIC_` become part of the website.
 Everyone who opens it can read them. Never put a password there.
@@ -81,7 +86,7 @@ computer. Vcloudrunner points this out and replaces the addresses it knows.
 
 If a project needs a database, leave **Create a PostgreSQL database** switched on in the review.
 A database, a user and a password are created, and the application receives the address as
-`DATABASE_URL`. You can add one later under **Storage and databases**.
+`DATABASE_URL`. You can add one later under **Data**.
 
 If the project has database migrations (Prisma, Drizzle), they run before each new version starts. If
 one fails, the new version is not used and the old one keeps running.
@@ -89,14 +94,23 @@ one fails, the new version is not used and the old one keeps running.
 **Going back to an older version does not undo changes to the database.** Before an update that
 changes the database, make a backup.
 
-Moving existing data into the database: open **Storage and databases**, show the address and give it
-to the person or tool that has your data. The address only works from inside the project.
+**Moving existing data in and out:** open **Data** and the menu (⋯) of the database.
+
+- **Download a copy** saves everything as one SQL file.
+- **Fill from a file** replaces everything in the database by the contents of a file: SQL, SQL with gzip, or a dump of
+  `pg_dump`, DBeaver or pgAdmin. A backup is made first. The file goes into a new database, which only takes the
+  place of yours when everything in it worked. The application is started again afterwards.
+
+**Looking into it with a program** such as DBeaver or pgAdmin: under **Data**, open **Connect a database program** and
+switch it on. Programs on this computer can then connect to `localhost` with the port that is shown. The menu of the
+database shows the user and the password. It switches itself off after 12 hours, and other devices can never connect.
 
 ## Redis
 
 Some applications use Redis for queues, sessions or caches. Leave **Create a Redis server** switched
-on in the review, or choose **Add Redis** later under **Storage and databases**. The application
-receives the address as `REDIS_URL`. Each project has its own Redis.
+on in the review, or choose **Add Redis** later under **Data**. The application
+receives the address as `REDIS_URL`. Each project has its own Redis. It saves its data at least once a minute, so a
+power cut costs the changes of the last minute.
 
 ## Files that have to be kept
 
@@ -104,7 +118,10 @@ Everything an application writes is lost with the next update, except in folders
 examples are uploads, game saves and SQLite databases.
 
 Vcloudrunner recognises SQLite databases and folders that a setting such as `UPLOAD_DIR` names. Add others
-under **Configuration**, for example: name `uploads`, folder `/app/uploads`. Projects always live in `/app`.
+under **Settings**, for example: name `uploads`, folder `/app/uploads`. Projects always live in `/app`.
+
+Under **Data**, **Show files** lists what is in these folders. You can download files and add new ones. Stop the
+application first when you replace a file that it is using.
 
 Projects with such folders pause for a few seconds during an update, because two versions must not
 write to the same files.
@@ -134,7 +151,21 @@ folder as it is**. Only the branch that is open in the folder is updated, and on
 The new version has to start and answer before visitors reach it. If it does not, you see the reason
 and the previous version keeps running.
 
-**Rebuild without cache** in the menu (⋯) next to Update helps when an update seems to have no effect.
+An update only downloads the packages of your project again when their list has changed. **Rebuild without cache** in the menu (⋯) next to Update helps when an update seems to have no effect.
+
+## Changing where a project comes from
+
+Under **Settings**, **Source**: another branch, a repository that moved, or a newer version of a Docker image, for
+example `ghost:6-alpine` instead of `ghost:5-alpine`. Make a backup before you change to a new main version. Then
+choose **Apply now**.
+
+## Reading logs
+
+**Logs** shows what the application writes. **Problems only** leaves out the rest. **Version before** shows the last
+messages of the version that was replaced, which often contain the reason for a problem. The arrow downloads
+everything as a text file.
+
+If an application consists of several parts, each one has its own menu (⋯) on the overview: start, stop, restart.
 
 ## Going back to an older version
 
@@ -149,13 +180,15 @@ This works for devices that use the same router.
 2. In Windows Settings, open Network & internet, choose your connection and set it to
    **Private network**.
 3. In the project, open **Access**, choose **Home network** and save.
-4. Open the address it shows on your phone, for example `http://192.168.1.20:8100`.
+4. Point the camera of your phone at the code, or open the address next to it, for example
+   `http://192.168.1.20:8100`.
 
 If Windows Security asks about Docker Desktop, allow it for private networks. Vcloudrunner does not
 change your firewall.
 
-Only applications you open this way can be reached. The dashboard never can. There is no password in
-front of the application, unless it has its own sign-in.
+Only applications you open this way can be reached. The dashboard never can. If the application has no sign-in of its
+own, set a **password** on the same page. Other devices then have to enter it once, and stay signed in for 90 days.
+This computer never needs it.
 
 Browsers treat these addresses as insecure, so the camera, the microphone and some other functions do
 not work there. They do work on this computer and through the internet address.
@@ -171,7 +204,7 @@ tells you whether the domain leads to your application, and what is missing if n
 
 Think about this first:
 
-- Everything without a sign-in can be read by everyone.
+- Everything without a sign-in can be read by everyone. If the application has none, set a password under **Access** first.
 - Your internet connection and computer carry the visitors.
 - Keep the project up to date. Published software is attacked automatically, whoever owns it.
 - Tunnels carry websites and WebSocket connections, but no UDP. Games that need UDP do not work.
@@ -180,13 +213,27 @@ To close everything at once: "More actions", **Internet access** switches the tu
 
 ## Scheduled tasks and automatic updates
 
-Under **Automation** of a project:
+Under **Settings** of a project:
 
 - **Scheduled tasks** open an address of the application at set times. This replaces the cron jobs or
   scheduled functions of hosting services. If the address needs a secret, choose the setting that
-  contains it, for example `CRON_SECRET`.
+  contains it, for example `CRON_SECRET`. Tasks that your previous host ran are found when you add the project, and
+  created if you want.
 - **Deploy new commits by itself** is for projects from Git. Your computer looks for changes every two
   minutes. Nothing on the internet has to be able to reach it.
+
+## When something goes wrong
+
+Vcloudrunner opens the page of every running application once a minute. After three failures in a row it is shown as
+**Not answering**. This and other problems are reported as Windows notifications: failed updates, applications that
+keep stopping, failed backups and scheduled tasks, and a disk that is nearly full.
+
+**On your phone as well:** open **Settings**, **Notifications**, and choose **Also send them to my phone**. The page shows
+how to set up the free app ntfy, which takes a minute and needs no account. **Send a test** shows whether it works. The
+messages contain the names of your applications and pass through the server of ntfy. Under *Advanced* you can choose
+what is reported, and send the same messages to a Discord channel.
+
+If Vcloudrunner itself does not run for five minutes although the computer is on, Windows shows that too.
 
 ## Asking the assistant
 
@@ -246,8 +293,8 @@ code of this project** switched on.
 
 ## Memory and disk space
 
-The bar on the overview shows what uses your memory. Every application has a limit, 512 MB unless you
-change it under **Configuration**. One that needs more is stopped and started again, so it cannot
+The bar below your applications shows what uses your memory. Every application has a limit, 512 MB unless you
+change it under **Settings**. One that needs more is stopped and started again, so it cannot
 slow down everything else.
 
 Docker itself may use half of the memory of the computer. That is the right amount for most computers. **With 8 GB
@@ -276,6 +323,8 @@ databases of your applications are never removed by that.
 
 ## Updating Vcloudrunner
 
+The dashboard tells you when there is a new version. It asks GitHub once a day for that.
+
 Make a backup first. Then "More actions", **Update**. The newest version is downloaded from GitHub and
 installed. Settings and data are stored elsewhere and are kept.
 
@@ -290,14 +339,15 @@ installed. Settings and data are stored elsewhere and are kept.
 Your applications keep running while the new version is prepared and are interrupted for about a minute
 when it starts.
 
-**If the new version causes trouble,** type `back` in the same window. The version before the last update starts
+**If the new version causes trouble,** open "More actions" again, **Advanced**, **Go back to the version before the last
+update**. The version before the last update starts
 again within a minute. Applications, databases, backups and settings stay as they are, also what you added since
 the update. The next **Update** skips the version you left and takes the one after it. The way back exists until the
 next update, and for the first time after the second update from December 2026 on.
 
 ## Removing Vcloudrunner
 
-"More actions", type `uninstall`. You are asked whether data should be deleted as well. Unless you
+"More actions", **Advanced**, **Remove Vcloudrunner**. You are asked whether data should be deleted as well. Unless you
 type DELETE, databases, files and settings are kept and come back when you install it again.
 
 Your project folders and the copies in your backup folder are never touched. Docker Desktop stays

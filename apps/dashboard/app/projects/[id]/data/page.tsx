@@ -1,9 +1,11 @@
-import Link from 'next/link';
+import Link from '@/components/link';
 
 import { addRedis } from '@/app/hosting-actions';
 import { ActionButton } from '@/components/action-button';
 import { DatabaseList } from '@/components/database-list';
+import { DatabasePrograms } from '@/components/database-programs';
 import { KeepLast } from '@/components/keep-last';
+import { KeptFolder } from '@/components/kept-folder';
 import type { ProjectDetails } from '@/lib/hosting';
 import { describeDatabase } from '@/lib/databases';
 import { fetchDatabases, hostingApi } from '@/lib/hosting-api';
@@ -13,10 +15,11 @@ export const dynamic = 'force-dynamic';
 
 export default async function StoragePage(props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
-  const [{ project }, databases, details] = await Promise.all([
+  const [{ project }, databases, details, programs] = await Promise.all([
     loadProject(params.id),
     fetchDatabases(params.id).catch(() => null),
-    hostingApi<ProjectDetails>('GET', `/projects/${params.id}`).catch(() => null)
+    hostingApi<ProjectDetails>('GET', `/projects/${params.id}`).catch(() => null),
+    hostingApi<{ openUntil: string | null; port: number }>('GET', '/platform/database-access').catch(() => null)
   ]);
   if (!project || !databases || !details) {
     return <KeepLast quiet problem={{ title: 'The databases and folders could not be loaded' }} />;
@@ -30,9 +33,10 @@ export default async function StoragePage(props: { params: Promise<{ id: string 
         <section aria-labelledby="databases" className="space-y-3">
           <div>
             <h2 id="databases" className="text-sm font-semibold">Databases</h2>
-            <p className="max-w-prose text-sm text-muted-foreground">A connected application receives the address of its database as DATABASE_URL. Updates and rollbacks never change the data.</p>
+            <p className="max-w-prose text-sm text-muted-foreground">A connected application receives the address of its database as DATABASE_URL. Updates never change the data.</p>
           </div>
-          <DatabaseList projectId={project.id} services={project.services.map((service) => service.name)} databases={databases.map((database) => ({ id: database.id, name: database.name, serviceNames: database.serviceNames, verifyTls: database.verifyTls ?? false, ...describeDatabase(database) }))} />
+          <DatabaseList projectId={project.id} services={project.services.map((service) => service.name)} databases={databases.map((database) => ({ id: database.id, name: database.name, serviceNames: database.serviceNames, verifyTls: database.verifyTls ?? false, ...describeDatabase(database) }))} programPort={programs?.openUntil ? programs.port : null} />
+          {programs && databases.length > 0 ? <DatabasePrograms openUntil={programs.openUntil} port={programs.port} /> : null}
         </section>
 
         <section aria-labelledby="redis" className="space-y-3">
@@ -50,10 +54,10 @@ export default async function StoragePage(props: { params: Promise<{ id: string 
           </div>
           {folders.length > 0 ? (
             <ul className="divide-y rounded-lg border bg-card">
-              {folders.map((folder) => <li key={`${folder.service}-${folder.name}`} className="flex flex-wrap gap-x-5 px-4 py-2.5"><span className="min-w-32 font-medium">{folder.name}</span><code className="text-[0.8125rem] text-muted-foreground">{folder.mountPath}</code>{project.services.length > 1 ? <span className="text-sm text-muted-foreground">{folder.service}</span> : null}</li>)}
+              {folders.map((folder) => <KeptFolder key={`${folder.service}-${folder.name}`} projectId={project.id} service={folder.service} name={folder.name} mountPath={folder.mountPath} showService={project.services.length > 1} />)}
             </ul>
           ) : null}
-          <Link href={`/projects/${project.id}/configuration`} className="inline-block text-sm text-primary hover:underline">{folders.length > 0 ? 'Change folders' : 'Add a folder'}</Link>
+          <Link href={`/projects/${project.id}/settings#resources`} className="inline-block text-sm text-primary hover:underline">{folders.length > 0 ? 'Change folders' : 'Add a folder'}</Link>
         </section>
       </div>
     </KeepLast>

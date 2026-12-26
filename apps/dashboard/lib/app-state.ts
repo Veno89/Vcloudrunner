@@ -4,7 +4,7 @@ import type { HostedProject, HostedService } from './hosting';
 
 export type AppStatusKey =
   | 'running' | 'starting' | 'building' | 'updating' | 'stopped'
-  | 'not-deployed' | 'failed' | 'unhealthy' | 'offline' | 'unknown';
+  | 'not-deployed' | 'failed' | 'unhealthy' | 'silent' | 'offline' | 'unknown';
 
 export type StatusTone = 'good' | 'busy' | 'idle' | 'warning' | 'bad';
 
@@ -17,7 +17,7 @@ export interface AppStatus {
 }
 
 const STATUSES: Record<AppStatusKey, Omit<AppStatus, 'key'>> = {
-  running: { label: 'Running', tone: 'good', explanation: 'The application is running and answers.' },
+  running: { label: 'Running', tone: 'good', explanation: 'The application is running.' },
   starting: { label: 'Starting', tone: 'busy', explanation: 'The application is starting and does not answer yet.' },
   building: { label: 'Building', tone: 'busy', explanation: 'The first version is being prepared.' },
   updating: { label: 'Updating', tone: 'busy', explanation: 'A new version is being prepared. The current one keeps running until it is ready.' },
@@ -25,6 +25,7 @@ const STATUSES: Record<AppStatusKey, Omit<AppStatus, 'key'>> = {
   'not-deployed': { label: 'Not deployed', tone: 'idle', explanation: 'This application has not been deployed yet.' },
   failed: { label: 'Deployment failed', tone: 'bad', explanation: 'The deployment did not succeed, and no earlier version is running.' },
   unhealthy: { label: 'Unhealthy', tone: 'warning', explanation: 'The application keeps restarting or reports a problem.' },
+  silent: { label: 'Not answering', tone: 'bad', explanation: 'The application is running, but its page does not open. A restart often helps.' },
   offline: { label: 'Offline', tone: 'bad', explanation: 'The application should be running, but it is not.' },
   unknown: { label: 'Unknown', tone: 'warning', explanation: 'Docker does not answer, so the state of the application is not known.' }
 };
@@ -68,13 +69,14 @@ export function getServiceStatus(service: HostedService): AppStatus {
 /** The status that matters most decides how the whole project is shown. */
 const PRIORITY: AppStatusKey[] = ['updating', 'building', 'failed', 'offline', 'unhealthy', 'starting', 'unknown', 'running', 'stopped', 'not-deployed'];
 
-export function getProjectStatus(project: Pick<HostedProject, 'services'>): AppStatus {
+export function getProjectStatus(project: Pick<HostedProject, 'services' | 'answering'>): AppStatus {
   const keys = project.services.map((service) => getServiceStatus(service).key);
-  return describeStatus(PRIORITY.find((key) => keys.includes(key)) ?? 'not-deployed');
+  const key = PRIORITY.find((candidate) => keys.includes(candidate)) ?? 'not-deployed';
+  return describeStatus(key === 'running' && project.answering === false ? 'silent' : key);
 }
 
 export function needsAttention(project: HostedProject) {
-  return ['failed', 'offline', 'unhealthy'].includes(getProjectStatus(project).key) || project.services.some(hasFailedUpdate);
+  return ['failed', 'offline', 'unhealthy', 'silent'].includes(getProjectStatus(project).key) || project.services.some(hasFailedUpdate);
 }
 
 export const STAGE_LABELS: Record<DeploymentStage, string> = {
@@ -86,7 +88,6 @@ export const STAGE_LABELS: Record<DeploymentStage, string> = {
   ready: 'Ready'
 };
 
-/** The address on this computer always works here, whatever a domain leads to. */
 /** The address to pass on: the one that works for everybody the project is open to. */
 export function primaryAddress({ addresses, visibility }: Pick<HostedProject, 'addresses' | 'visibility'>) {
   return (visibility === 'public' ? addresses.public[0] : visibility === 'network' ? addresses.network[0] : null) ?? addresses.local;

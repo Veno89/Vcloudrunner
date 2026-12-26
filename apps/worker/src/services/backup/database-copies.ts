@@ -32,6 +32,25 @@ if [ -s "$1.rights" ]; then
   { echo "SET ROLE \\"$3\\";"; sed "s/\\b$4\\b/$3/g" "$1.sql"; } | psql -U postgres -v ON_ERROR_STOP=1 --single-transaction -q -d "$2" -f - > /dev/null
 fi`;
 
+/*
+ * Fills an empty database from a file of the person: SQL, compressed SQL, or a dump in the format of pg_dump.
+ * Everything happens as the user of this one database, so the file can reach nothing else. "\\restrict"
+ * switches off the commands with which a file could start programs. Newer versions of pg_dump use it as well,
+ * and one of them is enough.
+ * $1 file, $2 database, $3 user, $4 word that ends the restriction
+ */
+const FILL_SCRIPT = `set -e
+case "$(head -c 5 "$1" | od -An -tx1 | tr -d ' \\n')" in
+  5047444d50) pg_restore --no-owner --no-acl -f "$1.sql" "$1" ;;
+  1f8b*) gunzip -c "$1" > "$1.sql" ;;
+  *) mv "$1" "$1.sql" ;;
+esac
+sed -i -E '/^SET transaction_timeout = /d; /^CREATE SCHEMA public;$/d; /^\\\\(un)?restrict( |$)/d' "$1.sql"
+echo "\\\\restrict $4" > "$1.before"
+psql -X -U "$3" -d "$2" -v ON_ERROR_STOP=1 -q -f "$1.before" -f "$1.sql" > /dev/null
+psql -X -U "$3" -d "$2" -q -c 'analyze' > /dev/null 2>&1 || true`;
+const SWAP_ATTEMPTS = 5;
+
 /** Copies databases with the tools of the database server itself, so versions always match. */
 export class DatabaseCopies {
   constructor(private readonly docker: Docker, private readonly runtime: ContainerRuntimeManager) {}
@@ -80,12 +99,13 @@ export class DatabaseCopies {
     return JSON.parse(text) as BackupDatabaseRole[];
   }
 
-  async dump(database: { databaseName: string; server: 'apps' | 'platform' }, consume: (content: Readable) => Promise<void>) {
+  /** As a dump for backups, or as SQL that every PostgreSQL program can read. */
+  async dump(database: { databaseName: string; server: 'apps' | 'platform' }, consume: (content: Readable) => Promise<void>, format: 'dump' | 'sql' = 'dump') {
     assertSafe(database.databaseName);
     const container = await this.server(database.server);
     const path = `/tmp/vcr-${randomUUID()}`;
     try {
-      await this.run(container, ['pg_dump', '-U', 'postgres', '-Fc', '-Z', '1', '-f', path, database.databaseName], `Copying the database ${database.databaseName}`);
+      await this.run(container, ['pg_dump', '-U', 'postgres', ...(format === 'dump' ? ['-Fc', '-Z', '1'] : ['--no-owner', '--no-acl']), '-f', path, database.databaseName], `Copying the database ${database.databaseName}`);
       const archive = await this.docker.getContainer(container).getArchive({ path }) as unknown as Readable;
       const extract = tar.extract();
       const content = new PassThrough();
@@ -152,6 +172,59 @@ export class DatabaseCopies {
     }
   }
 
+  /**
+   * Replaces a database by the contents of a file. They go into a new database first, and only take the
+   * place of the current one when everything worked. The application keeps running until that moment.
+   */
+  async fill(content: Readable, target: { databaseName: string; username: string; server: 'apps' | 'platform' }) {
+    assertSafe(target.databaseName, target.username);
+    const container = await this.server(target.server);
+    const id = randomUUID().replace(/-/g, '');
+    const path = `/tmp/vcr-${randomUUID()}`;
+    const [filled, replaced] = [`vcr_new_${id}`, `vcr_old_${id}`];
+    const drop = (name: string) => this.runtime.exec(container, ['psql', '-U', 'postgres', '-d', 'postgres', '-c', `drop database if exists "${name}" with (force)`], 60_000).catch(() => undefined);
+    try {
+      await this.upload(container, content, path);
+      await this.sql(container, 'postgres', `create database "${filled}" owner "${target.username}"`, 'Creating a database');
+      const { exitCode, output } = await this.runtime.exec(container, ['sh', '-c', FILL_SCRIPT, 'sh', path, filled, target.username, id], TIMEOUT_MS);
+      if (exitCode !== 0) {
+        throw new BackupFileError('DATABASE_FILE_REFUSED', describeFillProblem(output));
+      }
+      await this.copyDatabaseRights(container, target.databaseName, filled);
+      await this.swap(container, target.databaseName, filled, replaced);
+      await drop(replaced);
+    } finally {
+      await drop(filled);
+      await this.removeTemporary(container, path);
+    }
+  }
+
+  /** Who may connect is part of a database, and not of the file it is filled from. */
+  private async copyDatabaseRights(container: string, from: string, to: string) {
+    const statements = await this.sql(container, 'postgres', `
+      select format('grant %s on database %I to %s%s;', item.privilege_type, '${to}', case when item.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(item.grantee)) end, case when item.is_grantable then ' with grant option' else '' end)
+      from pg_database d, aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) item where d.datname = '${from}'`, 'Reading rights');
+    await this.sql(container, 'postgres', `revoke all on database "${to}" from public; ${statements.split('\n').join(' ')}`, 'Setting rights');
+  }
+
+  /** Both names change in one step. An application that connects again in between makes it start over. */
+  private async swap(container: string, name: string, filled: string, replaced: string) {
+    const allow = (allowed: boolean) => this.sql(container, 'postgres', `alter database "${name}" with allow_connections ${allowed}`, 'Pausing the database');
+    await allow(false);
+    try {
+      for (let attempt = 1; ; attempt += 1) {
+        const { exitCode, output } = await this.runtime.exec(container, ['psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-qAt', '--single-transaction',
+          '-c', `select count(pg_terminate_backend(pid)) from pg_stat_activity where datname in ('${name}', '${filled}')`, '-c', 'select pg_sleep(0.3)',
+          '-c', `alter database "${name}" rename to "${replaced}"`, '-c', `alter database "${filled}" rename to "${name}"`], 60_000);
+        if (exitCode === 0) return;
+        if (attempt >= SWAP_ATTEMPTS) throw new BackupFileError('DATABASE_COPY_FAILED', `The database could not be replaced, so nothing was changed. ${output.trim().slice(-300)}`);
+      }
+    } catch (error) {
+      await allow(true).catch(() => undefined);
+      throw error;
+    }
+  }
+
   /** Proves that a dump can be used, in a database that exists only for this moment. */
   async tryRestore(content: Readable): Promise<number> {
     const container = await this.server('apps');
@@ -173,6 +246,16 @@ function assertSafe(...names: string[]) {
   if (!names.every((name) => SAFE_NAME.test(name))) {
     throw new BackupFileError('BACKUP_DAMAGED', 'This backup contains a database name that is not allowed.');
   }
+}
+
+/** The first problem is the reason. What follows only happens because of it. */
+export function describeFillProblem(output: string) {
+  const lines = output.split(/\r?\n/).filter((line) => line.trim() !== '');
+  const problem = lines.find((line) => /\b(ERROR|FATAL|error|not found|invalid)\b/.test(line)) ?? lines.at(-1) ?? 'The file could not be read.';
+  if (/unsupported version .* in file header/.test(problem)) return 'This file is a copy from a newer version of PostgreSQL, or it is damaged. Save the copy as SQL instead.';
+  if (/backslash commands are restricted/i.test(problem)) return 'The file contains commands for the program psql. For safety, only SQL is accepted.';
+  const [, line, text] = /\.sql:(\d+): (?:ERROR|FATAL): +(.*)$/.exec(problem) ?? [];
+  return text ? `Line ${line} of the file: ${text}` : problem.replace(/^.*?(ERROR|FATAL|error): */, '').slice(0, 500);
 }
 
 /** Creates missing roles without ever changing one that exists. */

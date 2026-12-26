@@ -2,6 +2,7 @@
 
 import { useId, useMemo, useState } from 'react';
 
+import { LocalTime } from '@/components/local-time';
 import { formatBytes, formatPercent } from '@/lib/format';
 import { buildSeries, type ResourceSample } from '@/lib/resource-series';
 
@@ -33,7 +34,7 @@ function Chart({ title, samples, read, format, minimumTop = 0 }: {
   const series = useMemo(() => buildSeries(samples.map((sample) => ({ at: Date.parse(sample.at), value: read(sample) })), { width: WIDTH, height: HEIGHT, minimumTop }), [samples, read, minimumTop]);
   const last = series.points.at(-1);
   const point = active === null ? null : series.points[active] ?? null;
-  const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = (at: number) => <LocalTime value={new Date(at).toISOString()} show="short" />;
 
   const select = (clientX: number, element: SVGSVGElement) => {
     const box = element.getBoundingClientRect();
@@ -48,7 +49,7 @@ function Chart({ title, samples, read, format, minimumTop = 0 }: {
     <figure className="min-w-0">
       <figcaption id={id} className="flex items-baseline justify-between gap-3 text-sm">
         <span className="font-medium">{title}</span>
-        <span className="tabular text-muted-foreground" suppressHydrationWarning>
+        <span className="tabular text-muted-foreground">
           {point ? <><span className="font-semibold text-foreground">{format(point.value)}</span> at {time(point.at)}</> : <><span className="font-semibold text-foreground">{format(last.value)}</span> now, highest {format(series.highest)}</>}
         </span>
       </figcaption>
@@ -75,7 +76,7 @@ function Chart({ title, samples, read, format, minimumTop = 0 }: {
           {point ? <line x1={point.x} x2={point.x} y1={0} y2={HEIGHT} className="stroke-foreground/50" strokeWidth={1} vectorEffect="non-scaling-stroke" /> : null}
         </svg>
         <div className="tabular flex flex-col justify-between text-right text-[0.6875rem] leading-none text-muted-foreground" aria-hidden="true"><span>{format(series.top)}</span><span>{format(series.top / 2)}</span><span>0</span></div>
-        <div className="tabular mt-1 flex justify-between text-[0.6875rem] text-muted-foreground" aria-hidden="true" suppressHydrationWarning><span>{time(series.points[0]!.at)}</span><span>{time(last.at)}</span></div>
+        <div className="tabular mt-1 flex justify-between text-[0.6875rem] text-muted-foreground" aria-hidden="true"><span>{time(series.points[0]!.at)}</span><span>{time(last.at)}</span></div>
       </div>
     </figure>
   );

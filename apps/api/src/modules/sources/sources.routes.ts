@@ -6,7 +6,9 @@ import type { HostMetrics } from '@vcloudrunner/shared-types';
 import { UnauthorizedError } from '../../server/domain-errors.js';
 import { ensureProjectAccess, requireActor, requireScope } from '../auth/auth-utils.js';
 import type { OverviewServiceReader } from '../overview/overview.service.js';
-import { projectServicesSchema } from '../projects/project-services.schema.js';
+import { scheduledRequestSchema } from '../automation/automation.routes.js';
+import { gitSourceSchema, imageSourceSchema, projectServicesSchema } from '../projects/project-services.schema.js';
+import { withoutPassword } from '../projects/projects.repository.js';
 import type { ProjectsService } from '../projects/projects.service.js';
 import type { FolderImportsService } from './folder-imports.service.js';
 import { describeTask, type HostAgentService } from './host-agent.service.js';
@@ -29,13 +31,11 @@ const launchSchema = z.object({
   name: z.string().trim().min(1).max(64),
   source: z.discriminatedUnion('type', [
     z.object({ type: z.literal('folder'), importId: z.guid() }),
-    z.object({
+    gitSourceSchema.extend({
       type: z.literal('git'),
-      repositoryUrl: z.string().url().max(2048),
-      branch: z.string().trim().min(1).max(255).regex(/^[^-\s][^\s]*$/).default('main'),
       githubInstallationId: z.number().int().positive().optional()
     }),
-    z.object({ type: z.literal('image'), image: z.string().trim().min(1).max(512).regex(/^[a-z0-9][\w./:@-]*$/i, 'This is not a valid image name') })
+    imageSourceSchema.extend({ type: z.literal('image') })
   ]),
   services: projectServicesSchema,
   settings: z.array(z.discriminatedUnion('from', [
@@ -51,6 +51,7 @@ const launchSchema = z.object({
     verifyTls: z.boolean().optional()
   })).max(5).default([]),
   redis: z.object({ envKey: settingKeySchema }).optional(),
+  schedules: z.array(scheduledRequestSchema).max(50).default([]),
   localHttps: z.boolean().optional()
 });
 
@@ -92,6 +93,12 @@ export const createSourcesRoutes = (dependencies: SourcesRoutesDependencies): Fa
     return reply.code(204).send();
   });
 
+  app.post('/source-analysis', { config: { rateLimit: { max: 20, timeWindow: 60_000 } } }, async (request) => {
+    const actor = requireActor(request);
+    requireScope(actor, 'projects:write');
+    return { data: await launchService.analyzeRepository(gitSourceSchema.extend({ githubInstallationId: z.number().int().positive().optional() }).parse(request.body)) };
+  });
+
   app.post('/launch', async (request, reply) => {
     const actor = requireActor(request);
     requireScope(actor, 'projects:write');
@@ -107,7 +114,17 @@ export const createSourcesRoutes = (dependencies: SourcesRoutesDependencies): Fa
     const { projectId } = projectParamsSchema.parse(request.params);
     requireScope(actor, 'projects:write');
     await ensureProjectAccess(projectsService, { projectId, actor });
-    return { data: await launchService.setVisibility(projectId, visibilitySchema.parse(request.body).visibility) };
+    return { data: withoutPassword(await launchService.setVisibility(projectId, visibilitySchema.parse(request.body).visibility)) };
+  });
+
+  app.put('/projects/:projectId/access-password', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = projectParamsSchema.parse(request.params);
+    const { password } = z.object({ password: z.string().min(6, 'Use at least 6 characters').max(200).nullable() }).parse(request.body);
+    requireScope(actor, 'projects:write');
+    await ensureProjectAccess(projectsService, { projectId, actor });
+    await launchService.setAccessPassword(projectId, password);
+    return { data: { protected: password !== null } };
   });
 
   app.post('/projects/:projectId/redis', async (request, reply) => {
@@ -145,7 +162,9 @@ const hostSchema = z.object({
   memoryFreeBytes: z.number().nonnegative(),
   diskTotalBytes: z.number().nonnegative(),
   diskFreeBytes: z.number().nonnegative(),
-  lanAddresses: z.array(z.union([z.ipv4(), z.ipv6()])).max(16)
+  lanAddresses: z.array(z.union([z.ipv4(), z.ipv6()])).max(16),
+  programVersion: z.string().regex(/^[0-9a-f]{40}$/).nullable().optional(),
+  skippedVersion: z.string().regex(/^[0-9a-f]{40}$/).nullable().optional()
 });
 
 const folderSchema = z.object({
@@ -186,6 +205,13 @@ export const createHostAgentRoutes = (
     socket.once('close', onClose);
     const task = await agent.poll(host.success ? (host.data.host as HostMetrics | undefined) ?? null : null, abandoned.signal).finally(() => socket.off('close', onClose));
     return reply.type('text/plain').send(task ? describeTask(task) : '');
+  });
+
+  // While the helper is busy, for example with an open folder window.
+  app.post('/alive', async (request) => {
+    const host = z.object({ host: hostSchema.optional() }).safeParse(request.body);
+    agent.update(host.success ? (host.data.host as HostMetrics | undefined) ?? null : null);
+    return { data: { ok: true } };
   });
 
   // Answers with an error as soon as nobody waits for the task any more.

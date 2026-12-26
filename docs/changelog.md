@@ -4,6 +4,51 @@ Reverse-chronological summary of all major additions and changes.
 
 ---
 
+## 2026-12-27
+
+### New
+- **Problems on your phone.** Settings, Notifications: through the free app ntfy, without an account. Also to a Discord
+  channel or any webhook. Failed scheduled tasks, Git updates that do not load, applications that stop several times
+  an hour and a full disk are now reported as well.
+- **A password in front of an application**, for other devices and the internet. One checkbox under Access.
+- **Changes are waiting, Apply now.** A line on the project, until everything you changed is in use. Most changes only
+  need a restart of some seconds, no new build.
+- **Databases as files.** Download a copy as SQL, or fill a database from a file. A backup is made first, and a file with
+  a mistake changes nothing.
+- **Database programs** such as DBeaver can connect from this computer, for 12 hours at a time.
+- **Not answering.** Every application is opened once a minute. One that runs but does not answer is shown and reported.
+- Another branch, repository address or image version for an existing project, under Settings, Source.
+- Start, stop and restart a single part of an application.
+- Logs of the version before, "Problems only", and a download.
+- Projects from Git are looked at before they start, like folders, so settings and a database are there from the
+  beginning. Images can get both as well.
+- Scheduled tasks of the previous host are created if you want.
+- The files in folders to keep can be listed, downloaded and added.
+- A code for the camera of the phone next to the address.
+- The dashboard says when there is a new version of Vcloudrunner. Windows says when Vcloudrunner has not been running for
+  five minutes.
+
+### Simpler
+- Four menu items instead of six: Applications, Backups, Assistant, Settings. Six pages per project instead of eight:
+  everything you can change is under Settings, everything stored under Data.
+- The launcher shows everyday actions first and the rest under Advanced.
+- Times are those of your clock, not UTC. The output of a build has a search and a download.
+
+### Easier on the computer
+- The dashboard asks the server for a quarter of what it did: 3 requests for a project page instead of 11 or 12.
+- An update only installs packages when their list changed. All stored versions share them.
+- Health checks and the regular check start a fifth of the programs they did.
+- The parts of Vcloudrunner are built one after another, and Linux ends a build before a database when memory runs out.
+- Projects from Git and images may use one processor by default, no longer half of one.
+- Leftovers are removed soon after each start, not only after 24 hours without a break. Stopping is 10 seconds faster.
+
+### Fixed
+- **Saving the configuration of a project with a Redis server broke that server** at the next update.
+- Redis saves at least once a minute, and right before a backup. It could lose up to an hour.
+- The first **Update** of a new application no longer builds everything again when nothing changed.
+- An open folder window no longer makes the folder helper look as if it was gone.
+- **Repair** also solves a conflict on the ports for other devices.
+
 ## 2026-12-26
 
 ### Fixed

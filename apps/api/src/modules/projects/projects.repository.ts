@@ -46,6 +46,13 @@ export interface ProjectActiveDeploymentRecord {
   status: 'queued' | 'building' | 'running';
 }
 
+/** What may leave the API. The password in front of an application is only checked, never shown. */
+export function withoutPassword<T extends object>(project: T): Omit<T, 'accessPasswordHash'> {
+  const visible = { ...project } as T & { accessPasswordHash?: unknown };
+  delete visible.accessPasswordHash;
+  return visible as Omit<T, 'accessPasswordHash'>;
+}
+
 export class ProjectsRepository {
   constructor(private readonly db: DbClient) {}
 

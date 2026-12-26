@@ -67,3 +67,16 @@ test('a project without a list of services keeps running', async () => {
   await deploy(project, 'app', 'running', 'x');
   assert.deepEqual(await repository.retireRemovedServices(project), []);
 });
+
+test('the messages of the last three replaced versions are kept for each service', async () => {
+  const project = await addProject('talkative', ['app', 'other']);
+  const ids: string[] = [];
+  for (let index = 0; index < 5; index += 1) ids.push(await deploy(project, 'app', 'superseded'));
+  await repository.saveLogs(await deploy(project, 'other', 'superseded'), 'other');
+  for (const [index, id] of ids.entries()) {
+    await repository.saveLogs(id, `log ${index}`);
+    await database.query("update saved_logs set saved_at = now() - ($2::int * interval '1 minute') where deployment_id = $1", [id, 10 - index]);
+  }
+  await repository.saveLogs(ids[4]!, 'log 4 again');
+  assert.deepEqual((await database.query('select content from saved_logs order by content')).rows.map((row) => row.content), ['log 2', 'log 3', 'log 4 again', 'other']);
+});

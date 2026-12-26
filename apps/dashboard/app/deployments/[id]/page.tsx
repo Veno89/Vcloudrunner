@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/link';
 import { ChevronLeft } from 'lucide-react';
 
 import { AutoRefresh } from '@/components/auto-refresh';
@@ -6,7 +6,7 @@ import { CancelDeploymentButton } from '@/components/cancel-deployment-button';
 import { DeploymentProgress } from '@/components/deployment-progress';
 import { FailurePanel } from '@/components/failure-panel';
 import { KeepLast } from '@/components/keep-last';
-import { LogsLiveStream } from '@/components/logs-live-stream';
+import { LogLines } from '@/components/log-lines';
 import { PageHeader } from '@/components/page-header';
 import { PageLayout } from '@/components/page-layout';
 import { loadDeployment, type DeploymentView } from '@/lib/deployment-data';
@@ -50,7 +50,7 @@ function Deployment({ deployment, project, logs }: DeploymentView) {
       {deployment.status === 'failed' ? <FailurePanel project={project} deployment={summary} output={logs.slice(-60).map((line) => line.message)} previousVersionRuns={service?.current?.status === 'running'} /> : null}
       <section aria-labelledby="output" className="space-y-2.5">
         <h2 id="output" className="text-sm font-semibold">Build output</h2>
-        <LogsLiveStream projectId={project.id} deploymentId={deployment.id} deploymentStatus={deployment.status} initialLogs={logs} />
+        <LogLines label="Build output" lines={logs} empty={active ? 'The first messages appear in a moment.' : 'Nothing was written. Old output is removed after two weeks.'} download={`/api/projects/${project.id}/build-output?deployment=${deployment.id}`} />
       </section>
     </div>
   );

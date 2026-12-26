@@ -114,6 +114,12 @@ function Test-VcrPorts($Config) {
             return New-VcrCheck 'ports' 'Network ports' 'failed' "Port $port is already used$by." 'Close that program, or choose Repair to let Vcloudrunner use another port.'
         }
     }
+    $taken = $(if ($Config.Contains('VCR_NETWORK_PORTS')) { Find-VcrTakenPort $Config['VCR_NETWORK_PORTS'] } else { 0 })
+    if ($taken -ne 0) {
+        $owner = Get-VcrPortOwner $taken
+        $by = $(if ($owner) { " by $owner" } else { ' by another program' })
+        return New-VcrCheck 'ports' 'Network ports' 'failed' "Port $taken is already used$by." 'Close that program, or choose Repair to let Vcloudrunner use another port.'
+    }
     return New-VcrCheck 'ports' 'Network ports' 'ok' 'Free'
 }
 

@@ -2,12 +2,18 @@ import { DOCKER_LABELS } from '@vcloudrunner/shared-types';
 
 import { env } from '../config/env.js';
 import { logger } from '../logger/logger.js';
-import type { ContainerRuntimeManager } from './runtime/container-runtime-manager.js';
+import type { ContainerRuntimeManager, RuntimeNetworkSummary } from './runtime/container-runtime-manager.js';
 
 const SUBNET_PREFIX = '10.213';
 const SUBNET_ATTEMPTS = 8;
 const REMOVE_ATTEMPTS = 5;
 const NETWORK_PREFIX = 'vcloudrunner-project-';
+
+/** What Docker says at one moment, so that a check of many projects asks only once. */
+export interface NetworkState {
+  networks: RuntimeNetworkSummary[];
+  containers: Map<string, string | null>;
+}
 
 /** Name under which hosted applications reach the application database server. */
 export const APP_DATABASE_HOST = 'vcloudrunner-database';
@@ -47,15 +53,19 @@ export class AppNetworks {
     return this.platformContainer('apps-postgres');
   }
 
-  async ensure(projectId: string): Promise<string> {
+  async readState(): Promise<NetworkState> {
+    return { networks: await this.runtime.listNetworks(), containers: new Map() };
+  }
+
+  async ensure(projectId: string, state?: NetworkState): Promise<string> {
     const name = projectNetworkName(projectId);
-    let networks = await this.runtime.listNetworks();
-    let network = networks.find((item) => item.name === name);
+    const known = state ?? await this.readState();
+    let network = known.networks.find((item) => item.name === name);
 
     if (!network) {
-      await this.create(name, projectId, new Set(networks.flatMap((item) => item.subnets)));
-      networks = await this.runtime.listNetworks();
-      network = networks.find((item) => item.name === name);
+      await this.create(name, projectId, new Set(known.networks.flatMap((item) => item.subnets)));
+      known.networks = await this.runtime.listNetworks();
+      network = known.networks.find((item) => item.name === name);
     }
 
     const members: Array<[service: string, aliases: string[]]> = [['caddy', []], ['apps-postgres', [APP_DATABASE_HOST]]];
@@ -63,7 +73,8 @@ export class AppNetworks {
       members.push(['postgres', ['postgres']]);
     }
     for (const [service, aliases] of members) {
-      const containerId = await this.platformContainer(service);
+      const containerId = known.containers.has(service) ? known.containers.get(service) : await this.platformContainer(service);
+      known.containers.set(service, containerId ?? null);
       if (containerId && !network?.containerIds.includes(containerId)) {
         await this.runtime.connectToNetwork(name, containerId, aliases);
       }

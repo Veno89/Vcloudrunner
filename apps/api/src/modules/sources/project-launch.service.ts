@@ -17,6 +17,8 @@ import { projects } from '../../db/schema.js';
 import { FolderImportNotReadyError, NoNetworkPortAvailableError, ProjectDatabaseNotCreatedError, ProjectNotFoundError, RedisAlreadyExistsError } from '../../server/domain-errors.js';
 import type { WorkerRuntime } from '../../services/worker-runtime.client.js';
 import type { DeploymentsService } from '../deployments/deployments.service.js';
+import { hashPassword } from '../auth/password-utils.js';
+import type { ScheduledRequestInput } from '../automation/automation.service.js';
 import type { EnvironmentService } from '../environment/environment.service.js';
 import type { ProjectDatabasesService } from '../project-databases/project-databases.service.js';
 import type { ProjectsService } from '../projects/projects.service.js';
@@ -45,6 +47,8 @@ export interface LaunchInput {
   databases: Array<{ name: string; envKey: string; serviceNames: string[]; verifyTls?: boolean }>;
   /** Adds a Redis server for this project and stores its address in this setting. */
   redis?: { envKey: string };
+  /** Tasks that the previous hosting service ran. */
+  schedules?: ScheduledRequestInput[];
   /** For applications that insist on a secure connection. */
   localHttps?: boolean;
   correlationId: string;
@@ -82,8 +86,16 @@ export class ProjectLaunchService {
     private readonly databasesService: Pick<ProjectDatabasesService, 'createProjectDatabase'>,
     private readonly deploymentsService: Pick<DeploymentsService, 'deployAllServices' | 'listDeployments'>,
     private readonly folderImports: Pick<FolderImportsService, 'requireOwned' | 'readEnvironment' | 'attachToProject'>,
-    private readonly runtime: Pick<WorkerRuntime, 'syncRoutes'>
+    private readonly runtime: Pick<WorkerRuntime, 'syncRoutes' | 'analyzeRepository'>,
+    private readonly createSchedule: (projectId: string, input: ScheduledRequestInput) => Promise<unknown> = async () => undefined,
+    private readonly readAccessToken: (installationId: number | null) => Promise<string | null> = async () => null
   ) {}
+
+  /** What a repository contains, before a project exists for it. */
+  async analyzeRepository(input: { repositoryUrl: string; branch: string; githubInstallationId?: number }) {
+    const accessToken = await this.readAccessToken(input.githubInstallationId ?? null);
+    return this.runtime.analyzeRepository({ repositoryUrl: input.repositoryUrl, branch: input.branch, ...(accessToken ? { accessToken } : {}) });
+  }
 
   async launch(input: LaunchInput) {
     const folder = input.source.type === 'folder'
@@ -134,6 +146,9 @@ export class ProjectLaunchService {
           // The application would only crash without it, and with a message about something else.
           throw new ProjectDatabaseNotCreatedError(created.statusDetail);
         }
+      }
+      for (const schedule of input.schedules ?? []) {
+        await this.createSchedule(project.id, schedule);
       }
       deployments = await this.deploymentsService.deployAllServices({
         projectId: project.id,
@@ -203,6 +218,17 @@ export class ProjectLaunchService {
 
     await this.runtime.syncRoutes();
     return updated;
+  }
+
+  /** Visitors from other devices need this password. A new one signs everybody out. */
+  async setAccessPassword(projectId: string, password: string | null) {
+    const updated = await this.db.update(projects)
+      .set({ accessPasswordHash: password === null ? null : await hashPassword(password), updatedAt: new Date() })
+      .where(eq(projects.id, projectId)).returning({ id: projects.id });
+    if (updated.length === 0) {
+      throw new ProjectNotFoundError();
+    }
+    await this.runtime.syncRoutes();
   }
 
   /** Switches between http and https on this computer, including settings that contain the address. */

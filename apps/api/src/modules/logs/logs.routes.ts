@@ -44,11 +44,6 @@ const querySchema = z.object({
   latest: z.enum(['true', 'false']).transform((value) => value === 'true').optional()
 });
 
-const streamQuerySchema = z.object({
-  after: z.string().datetime().optional(),
-  pollMs: queryInteger(z.number().int().min(1000).max(10000), 2000)
-});
-
 const exportQuerySchema = z.object({
   from: z.string().datetime().optional(),
   to: z.string().datetime().optional(),
@@ -68,121 +63,6 @@ export const createLogsRoutes = (
     await ensureProjectAccess(projectsService, { projectId, actor });
     const data = await logsService.list(projectId, deploymentId, after, limit, latest);
     return { data };
-  });
-
-  app.get('/projects/:projectId/deployments/:deploymentId/logs/stream', async (request, reply) => {
-    const actor = requireActor(request);
-    const { projectId, deploymentId } = paramsSchema.parse(request.params);
-    const { after, pollMs } = streamQuerySchema.parse(request.query);
-
-    requireScope(actor, 'logs:read');
-    await ensureProjectAccess(projectsService, { projectId, actor });
-
-    reply.raw.setHeader('content-type', 'text/event-stream');
-    reply.raw.setHeader('cache-control', 'no-cache, no-transform');
-    reply.raw.setHeader('connection', 'keep-alive');
-    reply.raw.flushHeaders?.();
-
-    let intervalId: ReturnType<typeof setInterval> | null = null;
-    let closed = false;
-    let lastTimestamp = after;
-    let pollInFlight = false;
-
-    const writeChunk = (chunk: string) => {
-      if (closed || reply.raw.destroyed || reply.raw.writableEnded) {
-        return false;
-      }
-
-      reply.raw.write(chunk);
-      return true;
-    };
-
-    const closeStream = (message?: string) => {
-      if (closed) {
-        return;
-      }
-
-      if (intervalId) {
-        clearInterval(intervalId);
-        intervalId = null;
-      }
-
-      if (message) {
-        if (!reply.raw.destroyed && !reply.raw.writableEnded) {
-          reply.raw.write(`event: error\ndata: ${JSON.stringify({ message })}\n\n`);
-        }
-      }
-
-      closed = true;
-
-      if (!reply.raw.destroyed && !reply.raw.writableEnded) {
-        reply.raw.end();
-      }
-    };
-
-    const sendLogs = async () => {
-      if (closed || reply.raw.destroyed || reply.raw.writableEnded) {
-        return;
-      }
-
-      const entries = await logsService.list(projectId, deploymentId, lastTimestamp, 200);
-
-      if (closed || reply.raw.destroyed || reply.raw.writableEnded) {
-        return;
-      }
-
-      if (entries.length === 0) {
-        writeChunk(': keepalive\n\n');
-        return;
-      }
-
-      for (const item of entries) {
-        lastTimestamp = item.timestamp.toISOString();
-        if (!writeChunk(`data: ${JSON.stringify({
-          id: item.id,
-          level: item.level,
-          message: item.message,
-          timestamp: item.timestamp
-        })}\n\n`)) {
-          return;
-        }
-      }
-    };
-
-    const sendLogsWithGuard = async () => {
-      if (pollInFlight) {
-        return;
-      }
-
-      pollInFlight = true;
-
-      try {
-        await sendLogs();
-      } finally {
-        pollInFlight = false;
-      }
-    };
-
-    try {
-      await sendLogsWithGuard();
-    } catch (error) {
-      request.log.warn({ error, projectId, deploymentId }, 'initial live log stream send failed');
-      closeStream('Live log streaming temporarily unavailable.');
-      return reply.hijack();
-    }
-
-    intervalId = setInterval(() => {
-      void sendLogsWithGuard().catch((error) => {
-        request.log.warn({ error, projectId, deploymentId }, 'live log stream polling failed');
-        closeStream('Live log streaming temporarily unavailable.');
-      });
-    }, pollMs);
-
-    request.raw.on('close', () => {
-      closeStream();
-    });
-
-    return reply.hijack();
   });
 
   app.get('/projects/:projectId/deployments/:deploymentId/logs/export', async (request, reply) => {

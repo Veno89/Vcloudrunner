@@ -10,6 +10,7 @@ import {
 import { projectServicesSchema } from './project-services.schema.js';
 import { checkDomain } from './domain-check.js';
 import type { ProjectsService } from './projects.service.js';
+import { withoutPassword } from './projects.repository.js';
 
 const createProjectSchema = z.object({
   userId: z.guid(),
@@ -68,7 +69,7 @@ export const createProjectsRoutes = (
 
     const project = await projectsService.createProject(payload);
 
-    return reply.code(201).send({ data: project });
+    return reply.code(201).send({ data: withoutPassword(project) });
   });
 
   app.get('/users/:userId/projects', async (request) => {
@@ -89,7 +90,7 @@ export const createProjectsRoutes = (
     requireScope(actor, 'projects:read');
     const project = await ensureProjectAccess(projectsService, { projectId, actor });
 
-    return { data: project };
+    return { data: withoutPassword(project) };
   });
 
   app.patch('/projects/:projectId', async (request) => {
@@ -102,7 +103,7 @@ export const createProjectsRoutes = (
 
     const updated = await projectsService.updateProject(projectId, payload);
 
-    return { data: updated };
+    return { data: withoutPassword(updated) };
   });
 
   app.delete('/projects/:projectId', async (request, reply) => {

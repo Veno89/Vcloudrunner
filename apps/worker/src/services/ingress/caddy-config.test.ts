@@ -5,7 +5,7 @@ import { renderCaddyConfig, type AppRoute } from './caddy-config.js';
 
 const app: AppRoute = {
   projectId: 'p1', name: 'Shop', localHosts: ['shop.localhost'], publicHosts: ['shop.example.com'],
-  visibility: 'local', localHttps: false, networkPort: 8100, upstream: 'abc123:3000'
+  visibility: 'local', localHttps: false, networkPort: 8100, accessToken: null, upstream: 'abc123:3000'
 };
 
 function render(apps: AppRoute[]) {
@@ -31,6 +31,23 @@ test('a home-network application gets its own port and nothing else', () => {
   assert.match(text('network-8100'), /abc123:3000/);
   assert.match(text('network-8100'), /upgrade-insecure-requests/);
   assert.doesNotMatch(text('public'), /abc123/);
+});
+
+test('a password stands in front of other devices, and never in front of this computer', () => {
+  const secret = { ...app, projectId: '11111111-2222-4333-8444-555555555555', accessToken: 'f'.repeat(64), publicHosts: ['shop.example.com'] };
+  for (const [visibility, name] of [['network', 'network-8100'], ['public', 'public']] as const) {
+    const { servers, text } = render([{ ...secret, visibility }]);
+    const { routes } = (JSON.parse(JSON.stringify(servers[name]!.routes)) as Array<{ handle: Array<{ handler: string; routes?: Array<{ match?: unknown[]; handle: Array<{ handler: string; uri?: string }> }> }> }>)
+      .flatMap((route) => route.handle).find((handler) => handler.handler === 'subroute')!;
+    assert.deepEqual(routes!.map((route) => route.handle.map((handler) => handler.handler).join()), ['headers,rewrite,reverse_proxy', 'reverse_proxy', 'headers,rewrite,reverse_proxy', 'static_response']);
+    const { pattern } = (routes![1]!.match![0] as { header_regexp: { Cookie: { pattern: string } } }).header_regexp.Cookie;
+    const accepts = (cookie: string) => new RegExp(pattern).test(cookie);
+    assert.ok(accepts(`theme=dark; vcloudrunner_access_11111111=${'f'.repeat(64)}; x=1`));
+    assert.ok(!accepts(`xvcloudrunner_access_11111111=${'f'.repeat(64)}`) && !accepts(`vcloudrunner_access_11111111=${'f'.repeat(64)}0`) && !accepts('vcloudrunner_access_11111111='));
+    // The application itself is only behind the route with the cookie.
+    assert.equal(text(name).split('abc123:3000').length, 2);
+    assert.doesNotMatch(text('local') + text('internal'), /access\/v1/);
+  }
 });
 
 test('the public listener only knows public applications by their own domain', () => {

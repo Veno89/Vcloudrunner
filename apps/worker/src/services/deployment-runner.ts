@@ -22,6 +22,8 @@ import type {
 } from './runtime/runtime-executor.js';
 
 const GRACEFUL_STOP_SECONDS = 30;
+const SAVED_LOG_LINES = 2_000;
+const SAVED_LOG_CHARACTERS = 500_000;
 const MIN_FREE_DISK_BYTES = 2 * 1024 ** 3;
 const RELEASE_COMMAND_TIMEOUT_MS = 10 * 60_000;
 /** Docker resolves container names as DNS labels, which are limited to 63 characters. */
@@ -40,7 +42,8 @@ export class DeploymentRunner implements RuntimeExecutor {
     private readonly networks: AppNetworks,
     private readonly readiness: Pick<ReadinessProbe, 'waitUntilReady'>,
     private readonly databaseTls: Pick<DatabaseTls, 'getAuthorityCertificate'>,
-    private readonly freeDiskBytes: () => Promise<number | null> = readFreeDiskBytes
+    private readonly freeDiskBytes: () => Promise<number | null> = readFreeDiskBytes,
+    private readonly saveLogs: (deploymentId: string, text: string) => Promise<void> = async () => undefined
   ) {}
 
   async run(
@@ -63,7 +66,7 @@ export class DeploymentRunner implements RuntimeExecutor {
       hooks.onStage('starting');
       containerId = await this.startContainer({ job, secrets, serviceName, containerName, image });
 
-      if (image.generated && job.build?.releaseCommand && job.source.type !== 'built-image') {
+      if (this.needsPreparation(job, image) && job.build?.releaseCommand) {
         await this.runReleaseCommand(containerId, job.build.releaseCommand, hooks);
       }
 
@@ -110,7 +113,21 @@ export class DeploymentRunner implements RuntimeExecutor {
         continue;
       }
       await this.runtime.stopContainer(container.id, GRACEFUL_STOP_SECONDS);
+      await this.keepLogs(container);
       await this.runtime.removeContainer(container.id);
+    }
+  }
+
+  /** The reason for a problem is often in the messages of the version before. */
+  private async keepLogs(container: { id: string; deploymentId: string }) {
+    try {
+      const text = await this.runtime.readLogs(container.id, { tail: SAVED_LOG_LINES });
+      if (text.trim()) {
+        // PostgreSQL cannot store the character 0.
+        await this.saveLogs(container.deploymentId, text.slice(-SAVED_LOG_CHARACTERS).replaceAll('\0', ''));
+      }
+    } catch (error) {
+      logger.warn('could not keep the messages of the previous version', { deploymentId: container.deploymentId, message: getErrorMessage(error) });
     }
   }
 
@@ -120,6 +137,11 @@ export class DeploymentRunner implements RuntimeExecutor {
     if (free !== null && free < MIN_FREE_DISK_BYTES) {
       throw new DeploymentFailure('DEPLOYMENT_DISK_FULL', `Only ${Math.round(free / 1024 ** 2)} MB of disk space are left. A deployment needs at least 2 GB.`, false);
     }
+  }
+
+  /** An earlier version must not prepare a database that a later one already changed. */
+  private needsPreparation(job: DeploymentJobPayload, image: PreparedImage) {
+    return image.generated && (job.source.type !== 'built-image' || job.source.prepare === true);
   }
 
   /** Two versions must never write to the same files, so storage means the old one stops first. */
@@ -154,7 +176,7 @@ export class DeploymentRunner implements RuntimeExecutor {
       await this.pausePrevious(job, serviceName);
     }
 
-    const hasReleaseCommand = image.generated && Boolean(job.build?.releaseCommand) && job.source.type !== 'built-image';
+    const hasReleaseCommand = this.needsPreparation(job, image) && Boolean(job.build?.releaseCommand);
     const { containerId } = await this.runtime.startContainer({
       name: containerName,
       imageTag: image.imageTag,
@@ -178,6 +200,7 @@ export class DeploymentRunner implements RuntimeExecutor {
       memoryMb: job.runtime.memoryMb,
       cpuMillicores: job.runtime.cpuMillicores,
       volumes,
+      ...(job.command ? { command: job.command } : {}),
       files: [{ path: DATABASE_CA_PATH, content: await this.databaseTls.getAuthorityCertificate() }],
       hardened: image.generated,
       ...(job.runtime.healthCheck ? { healthCheck: job.runtime.healthCheck } : {}),

@@ -6,17 +6,25 @@ import type { DbClient } from '../../db/client.js';
 import { resourceSamples } from '../../db/schema.js';
 import type { WorkerRuntime } from '../../services/worker-runtime.client.js';
 import { ensureProjectAccess, requireActor, requireScope } from '../auth/auth-utils.js';
-import type { NotificationsService } from '../automation/notifications.service.js';
+import { NOTIFICATION_EVENTS, type NotificationsService } from '../automation/notifications.service.js';
 import type { ProjectsService } from '../projects/projects.service.js';
 import { ensurePlatformOwner } from './platform-owner.js';
 
 const HOUR_MS = 60 * 60_000;
+const webAddress = z.string().trim().max(500).regex(/^https?:\/\/[^\s]+$/i, 'Enter an address that starts with https://');
+/** Every part can be changed on its own. */
+const notificationsSchema = z.object({
+  enabled: z.boolean().optional(),
+  phone: z.object({ enabled: z.boolean(), server: webAddress.optional(), newTopic: z.boolean().optional() }).optional(),
+  webhook: webAddress.nullable().optional(),
+  events: z.array(z.enum(NOTIFICATION_EVENTS)).optional()
+});
 
 interface PlatformRoutesDependencies {
   db: DbClient;
   runtime: Pick<WorkerRuntime, 'getStorageUsage' | 'cleanUpStorage' | 'removeLeftoverFiles'>;
   projectsService: ProjectsService;
-  notifications: Pick<NotificationsService, 'isEnabled' | 'setEnabled'>;
+  notifications: Pick<NotificationsService, 'readSettings' | 'updateSettings' | 'test'>;
 }
 
 export const createPlatformRoutes = ({ db, runtime, projectsService, notifications }: PlatformRoutesDependencies): FastifyPluginAsync => async (app) => {
@@ -47,16 +55,21 @@ export const createPlatformRoutes = ({ db, runtime, projectsService, notificatio
     const actor = requireActor(request);
     requireScope(actor, 'projects:read');
     await ensurePlatformOwner(db, actor);
-    return { data: { enabled: await notifications.isEnabled() } };
+    return { data: await notifications.readSettings() };
   });
 
   app.put('/platform/notifications', async (request) => {
     const actor = requireActor(request);
     requireScope(actor, 'projects:write');
     await ensurePlatformOwner(db, actor);
-    const { enabled } = z.object({ enabled: z.boolean() }).parse(request.body);
-    await notifications.setEnabled(enabled);
-    return { data: { enabled } };
+    return { data: await notifications.updateSettings(notificationsSchema.parse(request.body)) };
+  });
+
+  app.post('/platform/notifications/test', async (request) => {
+    const actor = requireActor(request);
+    requireScope(actor, 'projects:write');
+    await ensurePlatformOwner(db, actor);
+    return { data: await notifications.test() };
   });
 
   app.get('/projects/:projectId/resource-history', async (request) => {

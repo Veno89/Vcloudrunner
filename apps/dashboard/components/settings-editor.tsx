@@ -6,23 +6,14 @@ import { toast } from 'sonner';
 
 import { importSettings, removeSetting, revealSetting, saveSetting } from '@/app/hosting-actions';
 import { Notice } from '@/components/notice';
-import { RetryButton } from '@/components/retry-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
-interface SettingsEditorProps {
-  projectId: string;
-  settings: Array<{ key: string; updatedAt: string }>;
-  /** When the running version was deployed. Later changes need an update to take effect. */
-  deployedAt: string | null;
-}
-
-export function SettingsEditor({ projectId, settings, deployedAt }: SettingsEditorProps) {
+export function SettingsEditor({ projectId, names }: { projectId: string; names: string[] }) {
   const [key, setKey] = useState('');
   const [value, setValue] = useState('');
   const [importText, setImportText] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const changed = deployedAt !== null && settings.some((setting) => Date.parse(setting.updatedAt) > Date.parse(deployedAt));
 
   const add = (event: React.FormEvent) => {
     event.preventDefault();
@@ -49,24 +40,21 @@ export function SettingsEditor({ projectId, settings, deployedAt }: SettingsEdit
 
   return (
     <div className="space-y-6">
-      <p className="max-w-prose text-sm text-muted-foreground">Passwords, keys and addresses that the application reads when it starts. Developers call them environment variables. They are stored encrypted.</p>
-      {changed ? <Notice level="info" title="Update the application to use the changed settings" actions={<RetryButton projectId={projectId} fromFolder={false} />}>The running version still uses the earlier values.</Notice> : null}
-
       <form onSubmit={add} className="flex flex-wrap items-end gap-2.5">
         <div className="min-w-48 flex-1"><label htmlFor="new-key" className="field-label">Name</label><Input id="new-key" required value={key} spellCheck={false} autoComplete="off" pattern="[A-Za-z_][A-Za-z0-9_]*" title="Letters, digits and underscores" placeholder="SMTP_PASSWORD" className="h-9 font-mono text-[0.8125rem]" onChange={(event) => setKey(event.target.value)} /></div>
         <div className="min-w-56 flex-[1.5]"><label htmlFor="new-value" className="field-label">Value</label><Input id="new-value" value={value} spellCheck={false} autoComplete="off" className="h-9 font-mono text-[0.8125rem]" onChange={(event) => setValue(event.target.value)} /></div>
         <Button type="submit" disabled={pending}>{pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}Save</Button>
       </form>
 
-      {settings.length === 0 ? <Notice title="There are no settings yet">Add one above, or import the contents of a .env file.</Notice> : (
+      {names.length === 0 ? <Notice title="There are no settings yet">Add one above, or import the contents of a .env file.</Notice> : (
         <ul className="divide-y rounded-lg border bg-card">
-          {settings.map((setting) => <SettingRow key={setting.key} projectId={projectId} name={setting.key} />)}
+          {names.map((name) => <SettingRow key={name} projectId={projectId} name={name} />)}
         </ul>
       )}
 
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline" onClick={() => setImportText((text) => (text === null ? '' : null))}><Upload className="h-3.5 w-3.5" />Import a .env file</Button>
-        {settings.length > 0 ? <Button asChild size="sm" variant="ghost"><a href={`/api/env-export?projectId=${projectId}`} download=".env">Export</a></Button> : null}
+        {names.length > 0 ? <Button asChild size="sm" variant="ghost"><a href={`/api/env-export?projectId=${projectId}`} download=".env">Export</a></Button> : null}
       </div>
       {importText !== null ? (
         <div className="space-y-2">

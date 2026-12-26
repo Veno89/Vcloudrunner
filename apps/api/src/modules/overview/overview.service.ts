@@ -3,7 +3,8 @@ import {
   type HostMetrics,
   type ProjectServiceDefinition,
   type RuntimeAppState,
-  type RuntimeSystemState
+  type RuntimeSystemState,
+  type WaitingChanges
 } from '@vcloudrunner/shared-types';
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 
@@ -11,6 +12,7 @@ import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/client.js';
 import { deployments, domains, projects } from '../../db/schema.js';
 import type { WorkerRuntime } from '../../services/worker-runtime.client.js';
+import type { NewVersion } from '../platform/update-check.service.js';
 import type { HostAgentService } from '../sources/host-agent.service.js';
 import { localAppUrl } from '../sources/project-launch.service.js';
 
@@ -47,13 +49,21 @@ export interface OverviewProject {
   sourceFolderKnown: boolean;
   visibility: 'local' | 'network' | 'public';
   localHttps: boolean;
+  /** Other devices have to enter a password. */
+  hasPassword: boolean;
   autoDeploy: { enabled: boolean; checkedAt: Date | null; error: string | null };
   addresses: { local: string | null; network: string[]; public: string[] };
   services: OverviewService[];
+  /** Only known when a single project is asked for. */
+  waitingChanges: WaitingChanges | null;
+  /** Whether the page opens, or null while nothing is known about it. */
+  answering: boolean | null;
   createdAt: Date;
 }
 
 export interface PlatformOverview {
+  /** A tested version of Vcloudrunner that is newer than the installed one. */
+  newVersion: NewVersion | null;
   host: HostMetrics | null;
   folderHelperConnected: boolean;
   /** Null when the deployment service or Docker does not answer. */
@@ -66,7 +76,10 @@ export class OverviewServiceReader {
   constructor(
     private readonly db: DbClient,
     private readonly runtime: Pick<WorkerRuntime, 'getOverview'>,
-    private readonly agent: Pick<HostAgentService, 'getHostMetrics' | 'isConnected'>
+    private readonly agent: Pick<HostAgentService, 'getHostMetrics' | 'isConnected'>,
+    private readonly describeWaitingChanges: (projectId: string) => Promise<WaitingChanges> = async () => 'none',
+    private readonly isAnswering: (projectId: string) => boolean | null = () => null,
+    private readonly findNewVersion: (host: HostMetrics | null) => NewVersion | null = () => null
   ) {}
 
   async read(userId: string, projectId?: string): Promise<PlatformOverview> {
@@ -89,6 +102,7 @@ export class OverviewServiceReader {
       this.db.select({ projectId: domains.projectId, host: domains.host }).from(domains).where(inArray(domains.projectId, ids))
     ]);
 
+    const waitingChanges = projectId && ids.length > 0 ? await this.describeWaitingChanges(projectId).catch(() => null) : null;
     const host = this.agent.getHostMetrics();
     const key = (id: string, service: string) => `${id}/${service}`;
     const latestByService = new Map(latest.map((row) => [key(row.projectId, row.serviceName), row]));
@@ -96,6 +110,7 @@ export class OverviewServiceReader {
     const states = new Map((runtime?.apps ?? []).map((app) => [app.deploymentId, app]));
 
     return {
+      newVersion: this.findNewVersion(host),
       host,
       folderHelperConnected: this.agent.isConnected(),
       system: runtime?.system ?? null,
@@ -114,11 +129,12 @@ export class OverviewServiceReader {
           sourceFolderKnown: project.sourceFolderId !== null,
           visibility: project.visibility,
           localHttps: project.localHttps,
+          hasPassword: project.accessPasswordHash !== null,
           autoDeploy: { enabled: project.autoDeploy, checkedAt: project.autoDeployCheckedAt, error: project.autoDeployError },
           addresses: {
             local: isWeb ? localAppUrl(project.slug, project.localHttps) : null,
             network: isWeb && project.visibility === 'network' && project.networkPort !== null
-              ? (host?.lanAddresses ?? []).map((address) => `http://${address}:${project.networkPort}`)
+              ? (host?.lanAddresses ?? []).map((address) => `http://${address}:${project.networkPort! - env.APP_NETWORK_PORT_START + Number.parseInt(env.APPS_NETWORK_PORTS, 10)}`)
               : [],
             public: isWeb && project.visibility === 'public'
               ? hosts.filter((row) => row.projectId === project.id && !row.host.endsWith(`.${env.PLATFORM_DOMAIN}`)).map((row) => `https://${row.host}`)
@@ -137,6 +153,8 @@ export class OverviewServiceReader {
               runtime: live ? states.get(live.id) ?? null : null
             };
           }),
+          waitingChanges,
+          answering: this.isAnswering(project.id),
           createdAt: project.createdAt
         };
       })

@@ -50,3 +50,11 @@ test('the helper counts as connected only while it keeps asking', async () => {
   assert.equal(agent.isConnected(), false);
   assert.equal(agent.getHostMetrics(), null);
 });
+
+test('the helper does not hold up the end of the server', async () => {
+  const agent = new HostAgentService(token, Date.now, 60_000);
+  const waiting = agent.poll(null);
+  agent.stop();
+  assert.equal(await waiting, null);
+  assert.equal(await agent.poll(null), null);
+});

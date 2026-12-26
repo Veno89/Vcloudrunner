@@ -78,10 +78,16 @@ export class RuntimeReconciler {
         });
       }
 
-      for (const projectId of new Set(rows.filter((row) => row.status === 'running').map((row) => row.project_id))) {
-        if (!this.beingRemoved.has(projectId)) {
-          await this.attempt('could not repair the network of a project', { projectId }, () => this.networks.ensure(projectId));
-        }
+      const running = new Set(rows.filter((row) => row.status === 'running').map((row) => row.project_id));
+      if (running.size > 0) {
+        await this.attempt('could not read the networks', {}, async () => {
+          const networks = await this.networks.readState();
+          for (const projectId of running) {
+            if (!this.beingRemoved.has(projectId)) {
+              await this.attempt('could not repair the network of a project', { projectId }, () => this.networks.ensure(projectId, networks));
+            }
+          }
+        });
       }
     } finally {
       this.running = false;

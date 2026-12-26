@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
-import { ChevronRight, HardDrive, KeyRound, User } from 'lucide-react';
+import Link from '@/components/link';
+import { ChevronRight, HardDrive, User } from 'lucide-react';
 
 import { NotificationsForm } from '@/components/notifications-form';
 import { PageHeader } from '@/components/page-header';
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { formatBytes } from '@/lib/format';
 import { loadGitHub } from '@/lib/github';
 import { hostingApi } from '@/lib/hosting-api';
+import type { NotificationSettings } from '@/lib/notifications';
 import { loadOverview } from '@/lib/page-data';
 
 export const dynamic = 'force-dynamic';
@@ -16,8 +17,7 @@ export const metadata: Metadata = { title: 'Settings' };
 
 const LINKS = [
   { href: '/settings/account', label: 'Account', description: 'Name, email and password', icon: User },
-  { href: '/settings/storage', label: 'Disk space', description: 'What uses the disk, and what can be removed', icon: HardDrive },
-  { href: '/settings/tokens', label: 'API tokens', description: 'Access for scripts and other programs', icon: KeyRound }
+  { href: '/settings/storage', label: 'Disk space', description: 'What uses the disk, and what can be removed', icon: HardDrive }
 ];
 
 const MENU_ACTIONS: Array<[string, string]> = [
@@ -31,7 +31,7 @@ const MENU_ACTIONS: Array<[string, string]> = [
 export default async function SettingsPage() {
   const [{ overview }, notifications, github] = await Promise.all([
     loadOverview('/settings'),
-    hostingApi<{ enabled: boolean }>('GET', '/platform/notifications').catch(() => null),
+    hostingApi<NotificationSettings>('GET', '/platform/notifications').catch(() => null),
     loadGitHub()
   ]);
 
@@ -62,7 +62,7 @@ export default async function SettingsPage() {
       {notifications ? (
         <section aria-labelledby="notifications" className="space-y-2.5">
           <h2 id="notifications" className="text-base font-semibold">Notifications</h2>
-          <NotificationsForm enabled={notifications.enabled} />
+          <NotificationsForm key={JSON.stringify([notifications.webhook, notifications.phone.server])} settings={notifications} />
         </section>
       ) : null}
 
@@ -80,6 +80,11 @@ export default async function SettingsPage() {
         <p className="text-sm text-muted-foreground">These actions change the server itself, so they are not available in the browser. Open &quot;Vcloudrunner - More actions&quot; in the Start menu.</p>
         <dl className="space-y-2 text-sm">{MENU_ACTIONS.map(([name, text]) => <div key={name}><dt className="font-medium">{name}</dt><dd className="text-muted-foreground">{text}</dd></div>)}</dl>
       </section>
+
+      <details>
+        <summary className="w-fit rounded-sm text-sm text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Advanced</summary>
+        <p className="mt-3 text-sm"><Link href="/settings/tokens" className="text-primary hover:underline">API tokens</Link> <span className="text-muted-foreground">give scripts and other programs access to Vcloudrunner.</span></p>
+      </details>
     </PageLayout>
   );
 }

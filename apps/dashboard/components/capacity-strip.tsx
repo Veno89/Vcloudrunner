@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/link';
 
 import type { PlatformOverview } from '@/lib/hosting';
 import { formatBytes, formatPercent } from '@/lib/format';

@@ -12,6 +12,9 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
   if (service) {
     query.set('serviceName', service);
   }
+  if (request.nextUrl.searchParams.get('version') === 'previous') {
+    query.set('previous', 'true');
+  }
   try {
     return Response.json(await hostingApi('GET', `/projects/${params.id}/runtime-logs?${query}`));
   } catch (error) {

@@ -36,7 +36,7 @@ async function reconcile(setup: Setup) {
       stopContainer: async (id: string) => { calls.push(`stop ${id}`); },
       removeContainer: async (id: string) => { calls.push(`remove ${id}`); }
     } as never,
-    { ensure: async (id: string) => { if (setup.brokenNetwork) throw new Error('no such container'); calls.push(`network ${id}`); return 'n'; } } as never,
+    { readState: async () => ({ networks: [], containers: new Map() }), ensure: async (id: string) => { if (setup.brokenNetwork) throw new Error('no such container'); calls.push(`network ${id}`); return 'n'; } } as never,
     { syncRoutes: async () => { calls.push('routes'); } },
     { info() {}, warn() {} },
     new Set(setup.held),

@@ -32,6 +32,7 @@ export function describeTask(task: HostAgentTask): string {
 export class HostAgentService {
   private readonly tasks: HostAgentTask[] = [];
   private waiting: ((task: HostAgentTask | null) => void) | null = null;
+  private stopping = false;
   private lastSeenAt = 0;
   private metrics: HostMetrics | null = null;
 
@@ -58,6 +59,13 @@ export class HostAgentService {
     this.lastSeenAt = this.now();
   }
 
+  update(metrics: HostMetrics | null) {
+    this.touch();
+    if (metrics) {
+      this.metrics = metrics;
+    }
+  }
+
   enqueue(task: HostAgentTask) {
     if (this.waiting) {
       this.waiting(task);
@@ -73,15 +81,18 @@ export class HostAgentService {
     }
   }
 
+  /** Answers the waiting request, so that it does not hold up the end of the server. */
+  stop() {
+    this.stopping = true;
+    this.waiting?.(null);
+  }
+
   poll(metrics: HostMetrics | null, signal?: AbortSignal): Promise<HostAgentTask | null> {
-    this.touch();
-    if (metrics) {
-      this.metrics = metrics;
-    }
+    this.update(metrics);
 
     const next = this.tasks.shift();
-    if (next) {
-      return Promise.resolve(next);
+    if (next || this.stopping) {
+      return Promise.resolve(next ?? null);
     }
 
     // Only the newest request can still be answered, for example after the helper restarted.

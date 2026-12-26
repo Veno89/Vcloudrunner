@@ -57,6 +57,19 @@ test('buildServer exposes health endpoint with request id and closes injected de
   assert.equal(dependencies.getQueueCloseCalls(), 1);
 });
 
+test('the server stops at once although the folder helper waits for work', async () => {
+  await withEnvOverrides({ HOST_AGENT_TOKEN: 'a'.repeat(64) }, async () => {
+    const app = buildServer(createBuildServerDependencies());
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const waiting = fetch(`${address}/agent/v1/poll`, { method: 'POST', headers: { authorization: `Bearer ${'a'.repeat(64)}`, 'content-type': 'application/json' }, body: '{}' });
+    await new Promise((done) => setTimeout(done, 200));
+    const started = Date.now();
+    await app.close();
+    assert.ok(Date.now() - started < 3_000, 'took too long to stop');
+    assert.equal((await waiting).status, 200);
+  });
+});
+
 test('buildServer applies allowlisted CORS headers for configured origins', async () => {
   await withEnvOverrides({
     CORS_ALLOWED_ORIGINS: 'https://allowed.example.com',

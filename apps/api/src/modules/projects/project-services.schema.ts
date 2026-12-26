@@ -9,6 +9,13 @@ function isValidServiceSourceRoot(value: string) {
   );
 }
 
+export const imageNameSchema = z.string().trim().min(1).max(512).regex(/^[a-z0-9][\w./:@-]*$/i, 'This is not a valid image name');
+export const imageSourceSchema = z.object({ image: imageNameSchema });
+export const gitSourceSchema = z.object({
+  repositoryUrl: z.string().trim().max(2048).regex(/^https?:\/\/[^\s]+$/i, 'Enter an address that starts with https://'),
+  branch: z.string().trim().min(1).max(255).regex(/^[^-\s][^\s]*$/, 'This is not a valid branch name').default('main')
+});
+
 const projectServiceRuntimeSchema = z.object({
   containerPort: z.number().int().min(1).max(65535).optional(),
   memoryMb: z.number().int().min(64).max(262144).optional(),
@@ -70,7 +77,7 @@ export const projectServicesSchema = z.array(z.object({
   runtime: projectServiceRuntimeSchema,
   build: serviceBuildSchema,
   volumes: serviceVolumesSchema,
-  image: z.string().trim().min(1).max(512).regex(/^[a-z0-9][\w./:@-]*$/i, 'This is not a valid image name').optional()
+  image: imageNameSchema.optional()
 })).min(1).max(12).superRefine((services, ctx) => {
   const seenNames = new Set<string>();
   let publicServiceCount = 0;

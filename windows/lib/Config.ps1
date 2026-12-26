@@ -5,7 +5,12 @@ $script:VcrPortChoices = @{
     'VCR_DASHBOARD_PORT'  = @(8000, 8010, 8020, 18000)
     'VCR_APPS_PORT'       = @(80, 8080, 8088, 8880, 18080)
     'VCR_APPS_HTTPS_PORT' = @(443, 8443, 9443, 18443)
+    'VCR_DATABASE_PORT'   = @(5433, 5434, 15433, 25433)
 }
+
+# The first of 30 ports in a row, one for each application that other devices may open.
+$script:VcrNetworkPortStarts = @(8100, 8200, 8300, 18100)
+$script:VcrNetworkPortCount = 30
 
 function Get-VcrConfigPath { return Join-Path (Get-VcrHome) 'vcloudrunner.env' }
 
@@ -58,6 +63,23 @@ function Find-VcrFreePort([int[]]$Candidates) {
     Stop-WithProblem 'No free network port was found.' 'Close other server programs, such as IIS, XAMPP or Skype, and try again.'
 }
 
+function Get-VcrNetworkPorts([int]$Start) { return "$Start-$($Start + $script:VcrNetworkPortCount - 1)" }
+
+function Find-VcrTakenPort([string]$Range) {
+    # The first port of the range that another program uses, or 0.
+    $first, $last = $Range.Split('-')
+    foreach ($port in ([int]$first)..([int]$last)) { if (-not (Test-VcrPortFree $port)) { return $port } }
+    return 0
+}
+
+function Find-VcrFreeNetworkPorts {
+    foreach ($start in $script:VcrNetworkPortStarts) {
+        $range = Get-VcrNetworkPorts $start
+        if ((Find-VcrTakenPort $range) -eq 0) { return $range }
+    }
+    Stop-WithProblem 'No free network ports were found.' 'Close other server programs and try again.'
+}
+
 function Test-VcrVolumeExists([string]$Name) {
     return (Invoke-VcrTool 'docker' @('volume', 'inspect', $Name)).ExitCode -eq 0
 }
@@ -106,6 +128,15 @@ function Initialize-VcrConfig {
     }
     if (-not $config.Contains('VCR_APPS_HTTPS_PORT')) {
         $config['VCR_APPS_HTTPS_PORT'] = [string](Find-VcrFreePort $script:VcrPortChoices['VCR_APPS_HTTPS_PORT'])
+        $changed = $true
+    }
+    if (-not $config.Contains('VCR_DATABASE_PORT')) {
+        $config['VCR_DATABASE_PORT'] = [string](Find-VcrFreePort $script:VcrPortChoices['VCR_DATABASE_PORT'])
+        $changed = $true
+    }
+    if (-not $config.Contains('VCR_NETWORK_PORTS')) {
+        # An installation from before this setting uses the first ones already.
+        $config['VCR_NETWORK_PORTS'] = $(if ($isNew) { Find-VcrFreeNetworkPorts } else { Get-VcrNetworkPorts $script:VcrNetworkPortStarts[0] })
         $changed = $true
     }
     if (-not $config.Contains('VCR_NETWORK_BIND')) { $config['VCR_NETWORK_BIND'] = '127.0.0.1'; $changed = $true }

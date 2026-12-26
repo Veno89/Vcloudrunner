@@ -48,13 +48,14 @@ export function composeWorker() {
   const imageBuilder = new DockerImageBuilder();
   const ingress = new CaddyIngressManager(() => repository.listAppRoutes());
   const databaseTls = new DatabaseTls(runtime, env.TLS_DIR);
-  const runner = new DeploymentRunner(imageBuilder, runtime, networks, readiness, databaseTls);
+  const runner = new DeploymentRunner(imageBuilder, runtime, networks, readiness, databaseTls, undefined, (deploymentId, text) => repository.saveLogs(deploymentId, text));
   const retention = new VersionRetention(repository, imageBuilder, runtime, networks, docker);
   const control = new RuntimeControl(repository, runtime, networks, readiness, ingress, docker, new AccessStateReader(docker, runtime));
   const storage = new StorageMaintenance(docker, repository, imageBuilder, networks);
   const history = new ResourceHistory(() => control.sampleProjects(), (samples, keepDays) => repository.addResourceSamples(samples, keepDays));
   const fileCopies = new FileCopies(docker, runtime);
-  const backups = new BackupTasks(new DatabaseCopies(docker, runtime), fileCopies);
+  const databaseCopies = new DatabaseCopies(docker, runtime);
+  const backups = new BackupTasks(databaseCopies, fileCopies);
   const beingRemoved = new Set<string>();
   const reconciler = new RuntimeReconciler(
     {
@@ -77,7 +78,7 @@ export function composeWorker() {
     reconcile: () => reconciler.reconcile(),
     renewDatabaseCertificate: async () => {
       const databaseServer = await networks.findDatabaseContainer();
-      return databaseServer !== null && databaseTls.apply(databaseServer);
+      return databaseServer !== null && databaseTls.keepCurrent(databaseServer);
     },
     housekeeping: [() => history.recordIfDue(), () => storage.cleanUpDaily()],
     logger
@@ -115,7 +116,10 @@ export function composeWorker() {
     internalApi: createInternalApi({
       control,
       storage,
+      databases: databaseCopies,
+      files: fileCopies,
       backups,
+      analyzeRepository: (input) => imageBuilder.analyzeRepository(input),
       readGitHead: (input) => readBranchHead(runProcess, input),
       syncRoutes: () => ingress.syncRoutes(),
       removeProject: async (projectId, options) => {

@@ -1,5 +1,6 @@
 'use server';
 
+import type { ProjectAnalysis } from '@vcloudrunner/project-analyzer';
 import type { DomainCheckResult, ProjectServiceDefinition, ProjectVisibility } from '@vcloudrunner/shared-types';
 
 import type { AssistantConversation } from '@/lib/assistant';
@@ -7,6 +8,7 @@ import { runAction as run, type ActionResult } from '@/lib/action-result';
 import { hostingApi } from '@/lib/hosting-api';
 import type { ScheduledRequestInput } from '@/lib/schedules';
 import type { FolderImport, LaunchRequest } from '@/lib/hosting';
+import type { NotificationChange, NotificationSettings } from '@/lib/notifications';
 
 const CONTROL_TIMEOUT_MS = 185_000;
 
@@ -38,8 +40,25 @@ export async function runSchedule(projectId: string, id: string) {
   return run(() => hostingApi<unknown>('POST', `/projects/${projectId}/schedules/${id}/run`, undefined, 310_000));
 }
 
-export async function setNotifications(enabled: boolean) {
-  return run(() => hostingApi<unknown>('PUT', '/platform/notifications', { enabled }));
+export async function saveNotifications(change: NotificationChange) {
+  return run(() => hostingApi<NotificationSettings>('PUT', '/platform/notifications', change));
+}
+
+export async function testNotifications() {
+  return run(() => hostingApi<{ problems: string[] }>('POST', '/platform/notifications/test', undefined, 45_000));
+}
+
+export async function setAccessPassword(projectId: string, password: string | null) {
+  return run(() => hostingApi<unknown>('PUT', `/projects/${projectId}/access-password`, { password }));
+}
+
+export async function setDatabaseAccess(open: boolean) {
+  return run(() => hostingApi<unknown>('PUT', '/platform/database-access', { open }));
+}
+
+/** What a repository contains. Nothing is created yet. */
+export async function analyzeRepository(source: { repositoryUrl: string; branch: string; githubInstallationId?: number }) {
+  return run(() => hostingApi<ProjectAnalysis>('POST', '/source-analysis', source, 110_000));
 }
 
 /** Collects logs of several applications first, which takes longer than other requests. */
@@ -66,6 +85,15 @@ export async function clearAssistant() {
 /** Builds the project again from its Git branch, image, or the stored copy of its folder. */
 export async function deployProject(projectId: string, noCache = false) {
   return run(() => hostingApi<unknown>('POST', `/projects/${projectId}/deployments/all`, { noCache }));
+}
+
+/** Brings changed settings into effect. Only builds again if they are part of the application. */
+export async function applyChanges(projectId: string) {
+  return run(() => hostingApi<{ services: unknown[] }>('POST', `/projects/${projectId}/apply`, undefined, 60_000));
+}
+
+export async function changeSource(projectId: string, source: { image: string } | { repositoryUrl: string; branch: string }) {
+  return run(() => hostingApi<unknown>('PUT', `/projects/${projectId}/source`, source, 45_000));
 }
 
 export interface FolderImportInput {

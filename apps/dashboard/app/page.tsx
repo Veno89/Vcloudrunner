@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/link';
 import { FolderOpen, Plus } from 'lucide-react';
 
 import { AutoRefresh } from '@/components/auto-refresh';
@@ -9,7 +9,8 @@ import { PageLayout } from '@/components/page-layout';
 import { ProjectList } from '@/components/project-list';
 import { Button } from '@/components/ui/button';
 import { describeStatus, getProjectStatus, hasFailedUpdate, needsAttention } from '@/lib/app-state';
-import type { BackupSummary } from '@/lib/backups';
+import { remindOfBackup, type BackupSummary } from '@/lib/backups';
+import { formatAgo } from '@/lib/format';
 import type { PlatformOverview } from '@/lib/hosting';
 import { hostingApi } from '@/lib/hosting-api';
 import { loadOverview } from '@/lib/page-data';
@@ -34,7 +35,7 @@ export default async function OverviewPage() {
   if (!overview) {
     return (
       <PageLayout>
-        <PageHeader title="Overview" />
+        <PageHeader title="Applications" />
         <Notice level="error" title="The server does not answer">{error} If that does not help, open the Vcloudrunner menu and choose Repair.</Notice>
         <AutoRefresh seconds={5} />
       </PageLayout>
@@ -48,9 +49,9 @@ export default async function OverviewPage() {
   return (
     <PageLayout className="space-y-8">
       <PageHeader
-        title="Overview"
-        description={overview.projects.length > 0 || !overview.system ? summarize(overview) : 'The server works. Add your first project to get started.'}
-        actions={<Button asChild><Link href="/projects/new"><Plus className="h-4 w-4" />Add project</Link></Button>}
+        title="Applications"
+        description={overview.projects.length > 0 || !overview.system ? summarize(overview) : 'The server works. Add your first application to get started.'}
+        actions={<Button asChild><Link href="/projects/new"><Plus className="h-4 w-4" />Add application</Link></Button>}
       />
 
       {!overview.system ? (
@@ -67,19 +68,22 @@ export default async function OverviewPage() {
         <Notice level="warning" title="Little disk space is left" actions={<Button asChild size="sm" variant="outline"><Link href="/settings/storage">Show what uses it</Link></Button>}>Deployments may fail. Free up space on this computer, or delete projects you no longer need.</Notice>
       ) : null}
 
+      {overview.newVersion ? (
+        <Notice title="A new version of Vcloudrunner is ready">
+          From {overview.newVersion.date}: {overview.newVersion.title}. To install it, open &quot;Vcloudrunner - More actions&quot; in the Start menu and choose Update. Your applications are interrupted for about a minute.
+        </Notice>
+      ) : null}
+
       {backups?.problem ? (
         <Notice level="error" title="Your data is not backed up" actions={<Button asChild size="sm" variant="outline"><Link href="/backups">Open backups</Link></Button>}>{backups.problem}</Notice>
       ) : backups && !backups.lastSuccessAt && overview.projects.length > 0 ? (
         <Notice title="There is no backup yet" actions={<Button asChild size="sm" variant="outline"><Link href="/backups">Set up backups</Link></Button>}>Databases and files of your applications only exist on this computer.</Notice>
+      ) : backups && backups.lastSuccessAt && overview.projects.length > 0 && remindOfBackup(backups) ? (
+        <Notice level="warning" title={`The last backup was ${formatAgo(backups.lastSuccessAt)}`} actions={<Button asChild size="sm" variant="outline"><Link href="/backups">Open backups</Link></Button>}>{backups.automatic ? 'The automatic backups did not run since then.' : 'Automatic backups are switched off, so nothing newer is saved.'}</Notice>
       ) : null}
 
       {overview.projects.length === 0 ? <FirstProject /> : (
         <>
-          <div className="space-y-5">
-            <CapacityStrip overview={overview} />
-            <CapacityFacts overview={overview} />
-          </div>
-
           {attention.length > 0 ? (
             <section aria-labelledby="attention" className="space-y-2.5">
               <h2 id="attention" className="text-sm font-semibold">Needs attention</h2>
@@ -100,10 +104,12 @@ export default async function OverviewPage() {
             </section>
           ) : null}
 
-          <section aria-labelledby="applications" className="space-y-2.5">
-            <h2 id="applications" className="text-sm font-semibold">Applications</h2>
-            <ProjectList projects={overview.projects} />
-          </section>
+          <ProjectList projects={overview.projects} />
+
+          <div className="space-y-5">
+            <CapacityStrip overview={overview} />
+            <CapacityFacts overview={overview} />
+          </div>
         </>
       )}
       <AutoRefresh seconds={inProgress ? 3 : 15} />
@@ -119,7 +125,7 @@ function FirstProject() {
         <h2 className="text-lg font-semibold">Deploy a folder from this computer</h2>
         <p className="text-muted-foreground">Choose the folder of a website, app or game. Vcloudrunner works out how to run it and shows you a summary before anything starts. This does not change your folder.</p>
       </div>
-      <Button asChild size="lg"><Link href="/projects/new">Add project</Link></Button>
+      <Button asChild size="lg"><Link href="/projects/new">Add application</Link></Button>
     </section>
   );
 }

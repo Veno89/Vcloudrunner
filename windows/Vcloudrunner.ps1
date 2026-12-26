@@ -149,41 +149,48 @@ function Invoke-VcrSafely([string]$Name) {
     }
 }
 
+function Get-VcrMenu([bool]$Advanced) {
+    # What people need comes first. Each entry is a text and the action behind it.
+    if (-not (Test-Path -LiteralPath (Get-VcrConfigPath))) {
+        return @(@('Install and start', 'install'), @('Check this computer', 'check'), @('Remove what is left of an earlier installation', 'uninstall'))
+    }
+    if ($Advanced) {
+        $entries = @(
+            @('Open the dashboard', 'open'), @('Check the installation', 'check'), @('Save diagnostic information', 'diagnostics'),
+            @('Set a new password for the dashboard', 'password'),
+            $(if (Test-VcrTrustedHttps) { , @('No longer trust secure addresses (https://...localhost)', 'https-off') } else { , @('Trust secure addresses (https://...localhost)', 'https-on') })
+        )
+        if (Read-VcrWayBack) { $entries += , @('Go back to the version before the last update', 'back') }
+        return $entries + , @('Remove Vcloudrunner', 'uninstall')
+    }
+    $config = Read-VcrEnvFile (Get-VcrConfigPath)
+    $network = $config.Contains('VCR_NETWORK_BIND') -and $config['VCR_NETWORK_BIND'] -eq '0.0.0.0'
+    return @(
+        @('Start and open the dashboard', 'start'), @('Stop', 'stop'), @('Restart', 'restart'),
+        @('Update: get the newest version', 'update'), @('Repair: when something does not work', 'repair'),
+        $(if ($network) { , @('Home network is on: turn it off', 'network-off') } else { , @('Home network: let other devices open chosen applications', 'network-on') }),
+        $(if ($config.Contains('CLOUDFLARED_TOKEN')) { , @('Internet access is on: turn it off', 'internet-off') } else { , @('Internet access: publish chosen applications through Cloudflare', 'internet-on') }),
+        $(if (Test-VcrAutostart) { , @('Automatic start is on: turn it off', 'autostart-off') } else { , @('Start automatically after signing in', 'autostart-on') })
+    )
+}
+
 function Show-VcrMenu {
+    $advanced = $false
     while ($true) {
+        $entries = @(Get-VcrMenu $advanced)
         $installed = Test-Path -LiteralPath (Get-VcrConfigPath)
-        Write-VcrTitle 'Vcloudrunner'
-        if (-not $installed) { Write-Host '  1  Install and start' } else { Write-Host '  1  Start and open the dashboard' }
-        Write-Host '  2  Stop'
-        Write-Host '  3  Restart'
-        Write-Host '  4  Open the dashboard'
-        Write-Host '  5  Check the installation'
-        Write-Host '  6  Repair'
-        Write-Host '  7  Update: get the newest version'
-        Write-Host '  8  Save diagnostic information'
-        if (Test-VcrAutostart) { Write-Host '  9  Turn off automatic start' } else { Write-Host '  9  Start automatically after signing in' }
-        Write-Host ' 10  Home network: let other devices open chosen applications'
-        Write-Host ' 11  Internet access: publish chosen applications through Cloudflare'
-        if (Test-VcrTrustedHttps) { Write-Host ' 12  No longer trust secure addresses (https://...localhost)' } else { Write-Host ' 12  Trust secure addresses (https://...localhost)' }
-        Write-Host ' 13  Set a new password for the dashboard'
-        Write-Host '  0  Close this window'
-        if (Read-VcrWayBack) { Write-Host '     (type "back" to return to the version before the last update)' -ForegroundColor DarkGray }
-        Write-Host '     (type "uninstall" to remove Vcloudrunner)' -ForegroundColor DarkGray
+        Write-VcrTitle $(if ($advanced) { 'Vcloudrunner, advanced' } else { 'Vcloudrunner' })
+        for ($index = 0; $index -lt $entries.Count; $index++) { Write-Host "  $($index + 1)  $($entries[$index][0])" }
+        if ($installed -and -not $advanced) { Write-Host "  $($entries.Count + 1)  Advanced" }
+        Write-Host $(if ($advanced) { '  0  Back' } else { '  0  Close this window' })
         $choice = (Read-Host '  Your choice').Trim().ToLowerInvariant()
-        $actions = @{ '1' = 'start'; '2' = 'stop'; '3' = 'restart'; '4' = 'open'; '5' = 'check'; '6' = 'repair'; '7' = 'update'; '8' = 'diagnostics'; '13' = 'password'; 'back' = 'back'; 'uninstall' = 'uninstall' }
-        if ($choice -eq '0' -or $choice -eq 'exit') { return }
-        if ($choice -eq '9') { [void](Invoke-VcrSafely $(if (Test-VcrAutostart) { 'autostart-off' } else { 'autostart-on' })) }
-        elseif ($choice -eq '12') { [void](Invoke-VcrSafely $(if (Test-VcrTrustedHttps) { 'https-off' } else { 'https-on' })) }
-        elseif ($choice -eq '10') {
-            $config = Read-VcrEnvFile (Get-VcrConfigPath)
-            $isOn = $config.Contains('VCR_NETWORK_BIND') -and $config['VCR_NETWORK_BIND'] -eq '0.0.0.0'
-            [void](Invoke-VcrSafely $(if ($isOn) { 'network-off' } else { 'network-on' }))
-        }
-        elseif ($choice -eq '11') {
-            $isOn = (Read-VcrEnvFile (Get-VcrConfigPath)).Contains('CLOUDFLARED_TOKEN')
-            [void](Invoke-VcrSafely $(if ($isOn) { 'internet-off' } else { 'internet-on' }))
-        }
-        elseif ($actions.ContainsKey($choice)) { [void](Invoke-VcrSafely $actions[$choice]) }
+        if ($choice -eq '0' -or $choice -eq 'exit') { if ($advanced) { $advanced = $false; continue } else { return } }
+        $number = 0
+        # The words worked before there was a menu entry for them.
+        if ($choice -in @('back', 'uninstall')) { [void](Invoke-VcrSafely $choice) }
+        elseif (-not [int]::TryParse($choice, [ref]$number)) { continue }
+        elseif ($number -ge 1 -and $number -le $entries.Count) { [void](Invoke-VcrSafely $entries[$number - 1][1]) }
+        elseif ($installed -and -not $advanced -and $number -eq $entries.Count + 1) { $advanced = $true }
     }
 }
 

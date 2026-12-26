@@ -51,8 +51,14 @@ function Build-VcrPlatform([bool]$Newest) {
     Write-VcrStep 'Preparing Vcloudrunner. The first time takes about 3 to 10 minutes.'
     $log = Join-Path (Get-VcrHome) 'last-build.log'
     if ($Newest) { Update-VcrBasePrograms }
-    $result = Invoke-VcrCompose (@('--progress', 'plain', 'build') + @($(if ($Newest) { '--pull' }) | Where-Object { $_ })) 3600
-    [IO.File]::WriteAllText($log, $result.Output + $result.ErrorOutput)
+    # One after another: all three at once need more memory than a small computer has to spare.
+    $output = ''
+    foreach ($part in @('api', 'worker', 'dashboard')) {
+        $result = Invoke-VcrCompose (@('--progress', 'plain', 'build') + @($(if ($Newest) { '--pull' }) | Where-Object { $_ }) + @($part)) 3600
+        $output += $result.Output + $result.ErrorOutput
+        if ($result.ExitCode -ne 0) { break }
+    }
+    [IO.File]::WriteAllText($log, $output)
     if ($result.ExitCode -ne 0) {
         $text = $result.ErrorOutput
         if ($text -match 'no space left on device') { Stop-WithProblem 'The disk is full.' 'Free up at least 10 GB and try again.' }
@@ -201,6 +207,11 @@ function Repair-Vcr {
             Save-VcrConfig $config
             Write-VcrNote "Port $old is taken, so port $($config[$name]) is used from now on. Addresses change accordingly."
         }
+    }
+    if ((Find-VcrTakenPort $config['VCR_NETWORK_PORTS']) -ne 0) {
+        $config['VCR_NETWORK_PORTS'] = Find-VcrFreeNetworkPorts
+        Save-VcrConfig $config
+        Write-VcrNote "Other devices use the ports $($config['VCR_NETWORK_PORTS']) from now on. The dashboard shows the new addresses."
     }
     Stop-VcrAgent
     Start-Vcr -Rebuild

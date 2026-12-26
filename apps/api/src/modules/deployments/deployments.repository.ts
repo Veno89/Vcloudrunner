@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 
 import type { DbClient } from '../../db/client.js';
-import { deploymentLogs, deployments, projects, sourceSnapshots } from '../../db/schema.js';
+import { deploymentLogs, deployments, projects, savedLogs, sourceSnapshots } from '../../db/schema.js';
 
 export interface CreateDeploymentInput {
   projectId: string;
@@ -70,11 +70,26 @@ export class DeploymentsRepository {
     });
   }
 
-  async findByProject(projectId: string) {
+  async findByProject(projectId: string, limit?: number) {
     return this.db.query.deployments.findMany({
       where: eq(deployments.projectId, projectId),
-      orderBy: [desc(deployments.createdAt)]
+      orderBy: [desc(deployments.createdAt)],
+      limit
     });
+  }
+
+  async listRunningServiceNames(projectId: string): Promise<string[]> {
+    const rows = await this.db.select({ name: deployments.serviceName }).from(deployments).where(and(eq(deployments.projectId, projectId), eq(deployments.status, 'running')));
+    return rows.map((row) => row.name);
+  }
+
+  /** The messages of the version that ran before the current one. */
+  async findSavedLogs(projectId: string, serviceName: string) {
+    const [row] = await this.db.select({ deploymentId: savedLogs.deploymentId, content: savedLogs.content }).from(savedLogs)
+      .innerJoin(deployments, eq(deployments.id, savedLogs.deploymentId))
+      .where(and(eq(deployments.projectId, projectId), eq(deployments.serviceName, serviceName)))
+      .orderBy(desc(savedLogs.savedAt)).limit(1);
+    return row ?? null;
   }
 
   async findById(projectId: string, deploymentId: string) {

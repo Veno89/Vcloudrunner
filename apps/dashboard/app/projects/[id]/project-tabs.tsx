@@ -1,19 +1,17 @@
 'use client';
 
-import Link from 'next/link';
+import Link from '@/components/link';
 import { usePathname } from 'next/navigation';
 
 import { cn } from '@/lib/utils';
 
 const TABS = [
   { path: '', label: 'Overview' },
-  { path: '/versions', label: 'Versions' },
   { path: '/logs', label: 'Logs' },
-  { path: '/environment', label: 'Settings' },
-  { path: '/storage', label: 'Storage and databases' },
+  { path: '/versions', label: 'Versions' },
+  { path: '/data', label: 'Data' },
   { path: '/access', label: 'Access' },
-  { path: '/automation', label: 'Automation' },
-  { path: '/configuration', label: 'Configuration' }
+  { path: '/settings', label: 'Settings' }
 ];
 
 export function ProjectTabs({ projectId }: { projectId: string }) {

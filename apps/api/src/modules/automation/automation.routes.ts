@@ -3,9 +3,10 @@ import { z } from 'zod';
 
 import { ensureProjectAccess, requireActor, requireScope } from '../auth/auth-utils.js';
 import type { ProjectsService } from '../projects/projects.service.js';
+import { gitSourceSchema, imageSourceSchema } from '../projects/project-services.schema.js';
 import type { AutomationService } from './automation.service.js';
 
-const requestSchema = z.object({
+export const scheduledRequestSchema = z.object({
   name: z.string().trim().min(1, 'Enter a name').max(64),
   path: z.string().trim().min(1).max(2_000).regex(/^\/(?!\/)[^\s#\\]*$/, 'The address has to start with /, for example /api/cron/daily'),
   method: z.enum(['GET', 'POST']),
@@ -34,12 +35,12 @@ export const createAutomationRoutes = ({ automation, projectsService }: { automa
 
   app.post('/projects/:projectId/schedules', async (request, reply) => {
     const projectId = await authorize(request, 'projects:write');
-    return reply.code(201).send({ data: await automation.create(projectId, requestSchema.parse(request.body)) });
+    return reply.code(201).send({ data: await automation.create(projectId, scheduledRequestSchema.parse(request.body)) });
   });
 
   app.put('/projects/:projectId/schedules/:scheduleId', async (request) => {
     const projectId = await authorize(request, 'projects:write');
-    return { data: await automation.update(projectId, scheduleId(request), requestSchema.parse(request.body)) };
+    return { data: await automation.update(projectId, scheduleId(request), scheduledRequestSchema.parse(request.body)) };
   });
 
   app.delete('/projects/:projectId/schedules/:scheduleId', async (request, reply) => {
@@ -51,6 +52,13 @@ export const createAutomationRoutes = ({ automation, projectsService }: { automa
   app.post('/projects/:projectId/schedules/:scheduleId/run', async (request) => {
     const projectId = await authorize(request, 'projects:write');
     return { data: await automation.runNow(projectId, scheduleId(request)) };
+  });
+
+  app.put('/projects/:projectId/source', async (request) => {
+    const projectId = await authorize(request, 'projects:write');
+    const source = z.union([gitSourceSchema, imageSourceSchema]).parse(request.body);
+    await automation.changeSource(projectId, source);
+    return { data: source };
   });
 
   app.put('/projects/:projectId/auto-deploy', async (request) => {

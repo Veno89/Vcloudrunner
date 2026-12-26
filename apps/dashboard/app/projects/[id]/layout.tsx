@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import Link from 'next/link';
+import Link from '@/components/link';
 import { ChevronLeft } from 'lucide-react';
 
 import { AutoRefresh } from '@/components/auto-refresh';
@@ -8,6 +8,7 @@ import { CopyButton } from '@/components/copy-button';
 import { KeepLast } from '@/components/keep-last';
 import { ProjectActions } from '@/components/project-actions';
 import { StatusIndicator } from '@/components/status-indicator';
+import { WaitingChanges } from '@/components/waiting-changes';
 import { describeAppType, getProjectStatus, isInProgress, primaryAddress } from '@/lib/app-state';
 import type { HostedProject } from '@/lib/hosting';
 import { loadProject } from '@/lib/project-data';
@@ -47,7 +48,7 @@ function ProjectFrame({ project, children }: { project: HostedProject; children:
   return (
     <div className="space-y-6">
       <div className="space-y-4">
-        <Link href="/projects" className="inline-flex items-center gap-1 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ChevronLeft className="h-4 w-4" />Projects</Link>
+        <Link href="/" className="inline-flex items-center gap-1 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ChevronLeft className="h-4 w-4" />Applications</Link>
         <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -61,6 +62,7 @@ function ProjectFrame({ project, children }: { project: HostedProject; children:
           </div>
           <ProjectActions project={project} />
         </header>
+        {project.waitingChanges && project.waitingChanges !== 'none' && !project.services.some(isInProgress) ? <WaitingChanges projectId={project.id} needs={project.waitingChanges} /> : null}
         <ProjectTabs projectId={project.id} />
       </div>
       {children}

@@ -342,6 +342,13 @@ export class NotEnoughDiskSpaceError extends DomainError {
   }
 }
 
+/** Something about stored files or databases that the person can understand and solve. */
+export class StoredDataError extends DomainError {
+  constructor(message: string, statusCode = 409) {
+    super('STORED_DATA', message, statusCode);
+  }
+}
+
 export class AssistantBusyError extends DomainError {
   constructor() {
     super('ASSISTANT_BUSY', 'The last question is still being answered.', 409);

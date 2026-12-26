@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { DOMAIN_CHECK_PATH, type ProjectVisibility } from '@vcloudrunner/shared-types';
+import { ACCESS_PAGE_PATH, DOMAIN_CHECK_PATH, accessCookieName, type ProjectVisibility } from '@vcloudrunner/shared-types';
 
 /** One project as the proxy sees it. `upstream` is null while the application is not running. */
 export interface AppRoute {
@@ -12,6 +12,8 @@ export interface AppRoute {
   /** Serve the application with a certificate of this computer's own authority. */
   localHttps: boolean;
   networkPort: number | null;
+  /** What visitors from other devices have to show, when a password is set. */
+  accessToken: string | null;
   upstream: string | null;
 }
 
@@ -96,6 +98,30 @@ function appHandlers(app: AppRoute, options: { plainHttp: boolean }): Json[] {
   }];
 }
 
+/**
+ * Puts a password in front of an application. The page for it comes from the API. Everything after that is
+ * decided here by the cookie, so the application keeps working while the platform is updated.
+ */
+function guarded(app: AppRoute, handle: Json[], proxyTo: (upstream: string) => Json, apiUpstream: string): Json[] {
+  if (!app.accessToken) {
+    return handle;
+  }
+  const signInPage: Json[] = [
+    { handler: 'headers', request: { set: { 'X-Vcloudrunner-Target': ['{http.request.uri}'] } } },
+    { handler: 'rewrite', uri: `/access/v1/${app.projectId}` },
+    proxyTo(apiUpstream)
+  ];
+  return [{
+    handler: 'subroute',
+    routes: [
+      { match: [{ path: [ACCESS_PAGE_PATH] }], handle: signInPage, terminal: true },
+      { match: [{ header_regexp: { Cookie: { pattern: `(?:^|;\\s*)${accessCookieName(app.projectId)}=${app.accessToken}(?:;|$)` } } }], handle, terminal: true },
+      { match: [{ method: ['GET'], header: { Accept: ['*text/html*'] } }], handle: signInPage, terminal: true },
+      { handle: [{ handler: 'static_response', status_code: 401, headers: { 'Cache-Control': ['no-store'] }, body: 'Enter the password on the start page first.' }] }
+    ]
+  }];
+}
+
 function hostRoute(hosts: string[], handle: Json[]): Json {
   return { match: [{ host: hosts }], handle, terminal: true };
 }
@@ -161,7 +187,7 @@ export function renderCaddyConfig(input: CaddyConfigInput): { config: Json; id: 
         : []),
       ...input.apps
         .filter((app) => app.visibility === 'public' && app.publicHosts.length > 0)
-        .map((app) => hostRoute(app.publicHosts, appHandlers(app, { plainHttp: false }))),
+        .map((app) => hostRoute(app.publicHosts, guarded(app, appHandlers(app, { plainHttp: false }), proxyTo, input.apiUpstream))),
       { handle: [{ handler: 'static_response', status_code: 404 }] }
     ])
   };
@@ -180,7 +206,7 @@ export function renderCaddyConfig(input: CaddyConfigInput): { config: Json; id: 
   for (const app of input.apps) {
     if (app.visibility === 'network' && app.networkPort !== null) {
       servers[`network-${app.networkPort}`] = server(`:${app.networkPort}`, [
-        { handle: appHandlers(app, { plainHttp: true }) }
+        { handle: guarded(app, appHandlers(app, { plainHttp: true }), proxyTo, input.apiUpstream) }
       ]);
     }
   }

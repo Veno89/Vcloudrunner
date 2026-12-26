@@ -63,6 +63,13 @@ export interface BackupSummary {
   problem: string | null;
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
+/** Whether the newest backup is so old that somebody should know. The computer may be off for some days. */
+export function remindOfBackup({ automatic, lastSuccessAt }: Pick<BackupSummary, 'automatic' | 'lastSuccessAt'>, now = Date.now()) {
+  return lastSuccessAt !== null && now - Date.parse(lastSuccessAt) > (automatic ? 9 : 7) * DAY_MS;
+}
+
 export function isActive(backup: Backup) {
   return backup.step !== null || backup.copyStatus === 'copying';
 }

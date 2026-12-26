@@ -9,7 +9,7 @@ import { loadOverview } from '@/lib/page-data';
 import { AddProject } from './add-project';
 
 export const dynamic = 'force-dynamic';
-export const metadata: Metadata = { title: 'Add project' };
+export const metadata: Metadata = { title: 'Add application' };
 
 export default async function NewProjectPage() {
   const [{ overview, error }, github] = await Promise.all([
@@ -19,7 +19,7 @@ export default async function NewProjectPage() {
 
   return (
     <PageLayout className="max-w-3xl">
-      <PageHeader title="Add project" />
+      <PageHeader title="Add application" />
       {overview
         ? <AddProject folderHelperConnected={overview.folderHelperConnected} capacity={readCapacity(overview)} github={github} />
         : <Notice level="error" title="The server does not answer">{error}</Notice>}

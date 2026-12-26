@@ -32,6 +32,12 @@ module.exports = {
         'no-undef': 'off',
         '@typescript-eslint/no-explicit-any': 'off'
       }
+    },
+    {
+      // Loads every visible page in advance, again after each refresh.
+      files: ['apps/dashboard/**/*.tsx'],
+      excludedFiles: ['apps/dashboard/components/link.tsx'],
+      rules: { 'no-restricted-imports': ['error', { paths: [{ name: 'next/link', message: "Use '@/components/link'." }] }] }
     }
   ]
 };

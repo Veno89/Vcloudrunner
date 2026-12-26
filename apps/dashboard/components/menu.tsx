@@ -19,6 +19,9 @@ export function ActionMenu({ label, children }: { label: string; children: React
     const close = (event: MouseEvent | KeyboardEvent) => {
       if (event instanceof KeyboardEvent ? event.key === 'Escape' : !container.current?.contains(event.target as Node)) {
         setOpen(false);
+        if (event instanceof KeyboardEvent) {
+          container.current?.querySelector('button')?.focus();
+        }
       }
     };
     document.addEventListener('mousedown', close);

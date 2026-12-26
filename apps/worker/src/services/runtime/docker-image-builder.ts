@@ -1,15 +1,18 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { access, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
   GENERATED_DOCKERFILE,
   analyzeProject,
+  findInstallFiles,
   generateDockerfile,
-  readProjectDirectory
+  readProjectDirectory,
+  type ProjectAnalysis
 } from '@vcloudrunner/project-analyzer';
 import {
   DOCKER_LABELS,
+  PUBLIC_SETTING,
   type DeploymentJobPayload,
   type DeploymentJobSecrets,
   type ServiceBuildConfig
@@ -26,6 +29,8 @@ import { extractSnapshot } from '../snapshot-extractor.js';
 import type { DeploymentImageBuilder, PreparedImage } from './deployment-image-builder.js';
 import type { RuntimeExecutionHooks } from './runtime-executor.js';
 
+const TEMPORARY_PROBLEM = /(ETIMEDOUT|ECONNRESET|EAI_AGAIN|TLS handshake timeout|i\/o timeout|429 Too Many Requests|failed to resolve source metadata|no space left on device)/i;
+const ANALYSIS_TIMEOUT_MS = 90_000;
 const GENERATED_LABEL = 'vcloudrunner.generated';
 const IGNORED_IN_BUILD = ['.git', '**/node_modules', '**/.next/cache', `${GENERATED_DOCKERFILE}*`, '**/.DS_Store'];
 
@@ -107,6 +112,21 @@ export class DockerImageBuilder implements DeploymentImageBuilder {
           message: error instanceof Error ? error.message : String(error)
         });
       });
+    }
+  }
+
+  /** Finds out how a repository can run, without building or starting anything. */
+  async analyzeRepository(input: { repositoryUrl: string; branch: string; accessToken?: string }): Promise<ProjectAnalysis> {
+    const workspace = join(this.workDirectory, randomUUID());
+    const hooks: RuntimeExecutionHooks = { signal: AbortSignal.timeout(ANALYSIS_TIMEOUT_MS), onLog: () => undefined, onStage: () => undefined };
+    try {
+      await mkdir(workspace, { recursive: true });
+      const directory = join(workspace, 'project');
+      await this.cloneRepository(input, directory, input.accessToken, hooks);
+      const folderName = input.repositoryUrl.split('/').filter(Boolean).at(-1)?.replace(/\.git$/, '');
+      return await analyzeProject(await readProjectDirectory(directory), folderName ? { folderName } : {});
+    } finally {
+      await rm(workspace, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
@@ -214,7 +234,7 @@ export class DockerImageBuilder implements DeploymentImageBuilder {
     if (!candidate) {
       throw new DeploymentFailure(
         'DEPLOYMENT_DOCKERFILE_NOT_FOUND',
-        `Vcloudrunner does not recognise how to run ${sourceRoot === '.' ? 'this project' : `the folder "${sourceRoot}"`}. Choose the type of application under Configuration, or add a Dockerfile.`,
+        `Vcloudrunner does not recognise how to run ${sourceRoot === '.' ? 'this project' : `the folder "${sourceRoot}"`}. Choose the type of application under Settings, Advanced, or add a Dockerfile.`,
         false
       );
     }
@@ -244,14 +264,18 @@ export class DockerImageBuilder implements DeploymentImageBuilder {
     }
 
     let dockerfile: string;
+    const installFiles = generated ? await findInstallFiles(await readProjectDirectory(contextDirectory), build) : null;
+    const writeGenerated = (firstFiles: readonly string[] | null) => writeFile(dockerfile, generateDockerfile({
+      build,
+      sourceRoot,
+      port: job.runtime.containerPort,
+      volumes: job.volumes ?? [],
+      installFiles: firstFiles,
+      buildCache: { id: `vcloudrunner-build-${job.projectId}-${job.serviceName ?? 'app'}`, startEmpty: job.noCache === true }
+    }));
     if (generated) {
       dockerfile = join(contextDirectory, GENERATED_DOCKERFILE);
-      await writeFile(dockerfile, generateDockerfile({
-        build,
-        sourceRoot,
-        port: job.runtime.containerPort,
-        volumes: job.volumes ?? []
-      }));
+      await writeGenerated(installFiles);
       await writeFile(`${dockerfile}.dockerignore`, `${IGNORED_IN_BUILD.join('\n')}\n`);
     } else {
       dockerfile = resolveDeploymentProjectPath(projectDirectory, build.dockerfilePath ?? 'Dockerfile');
@@ -265,7 +289,7 @@ export class DockerImageBuilder implements DeploymentImageBuilder {
     await writeFile(secretFile, environment, { mode: 0o600 });
 
     const publicVariables = Object.entries(secrets.env)
-      .filter(([key]) => /^(NEXT_PUBLIC_|VITE_|REACT_APP_|PUBLIC_|NUXT_PUBLIC_)/.test(key));
+      .filter(([key]) => PUBLIC_SETTING.test(key));
     const args = [
       'buildx', 'build', '--progress=plain', '--load', '--provenance=false',
       '--file', dockerfile,
@@ -287,18 +311,31 @@ export class DockerImageBuilder implements DeploymentImageBuilder {
       contextDirectory
     ];
 
-    try {
-      await this.run('docker', args, {
-        signal: hooks.signal,
-        env: { DOCKER_BUILDKIT: '1', ...(generated ? {} : Object.fromEntries(publicVariables)) },
-        onLine: (line) => {
-          if (/\] RUN .*\/install\.sh/.test(line)) {
-            hooks.onStage('installing');
-          } else if (/\] RUN .*\/build\.sh/.test(line)) {
-            hooks.onStage('building');
-          }
-          hooks.onLog(line);
+    let installing = false;
+    const runBuild = () => this.run('docker', args, {
+      signal: hooks.signal,
+      env: { DOCKER_BUILDKIT: '1', ...(generated ? {} : Object.fromEntries(publicVariables)) },
+      onLine: (line) => {
+        if (/\] RUN .*\/install\.sh/.test(line)) {
+          installing = true;
+          hooks.onStage('installing');
+        } else if (/\] RUN .*\/build\.sh/.test(line)) {
+          installing = false;
+          hooks.onStage('building');
         }
+        hooks.onLog(line);
+      }
+    });
+
+    try {
+      await runBuild().catch(async (error: unknown) => {
+        if (!installFiles || !installing || hooks.signal.aborted || !(error instanceof ProcessFailedError) || TEMPORARY_PROBLEM.test(error.message)) {
+          throw error;
+        }
+        // A project can need more for its packages than anybody can tell from outside.
+        hooks.onLog('Installing the packages again, with all files of the project');
+        await writeGenerated(null);
+        await runBuild();
       });
     } catch (error) {
       hooks.signal.throwIfAborted();
@@ -307,7 +344,7 @@ export class DockerImageBuilder implements DeploymentImageBuilder {
         if (/no space left on device/i.test(text)) {
           throw new DeploymentFailure('DEPLOYMENT_DISK_FULL', 'The disk is full, so the application could not be built.', false);
         }
-        const temporary = /(ETIMEDOUT|ECONNRESET|EAI_AGAIN|TLS handshake timeout|i\/o timeout|429 Too Many Requests|failed to resolve source metadata)/i.test(text);
+        const temporary = TEMPORARY_PROBLEM.test(text);
         throw new DeploymentFailure('DEPLOYMENT_BUILD_FAILED', summarizeBuildError(error.lastLines) || 'The application could not be built.', temporary);
       }
       throw error;

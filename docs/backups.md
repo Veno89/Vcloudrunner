@@ -48,7 +48,7 @@ A restore never overwrites anything. You always get a separate copy with its own
 files. If the copy is the right one, delete the original, or keep both.
 
 Scheduled tasks of the copy are switched off, so that it does not send mails next to the original.
-Switch them on under **Automation** when you decide for the copy.
+Switch them on under **Settings** when you decide for the copy.
 
 If you only need some data back, restore the copy, take the data out of it and delete it.
 

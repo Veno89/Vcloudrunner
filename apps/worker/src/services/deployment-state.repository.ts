@@ -1,4 +1,5 @@
 import type { DeploymentStage } from '@vcloudrunner/shared-types';
+import { deriveAccessToken } from '@vcloudrunner/shared-types/sealed';
 
 import { env } from '../config/env.js';
 import { upstreamFor, type AppRoute } from './ingress/caddy-config.js';
@@ -58,6 +59,7 @@ interface AppRouteRow {
   visibility: AppRoute['visibility'];
   network_port: number | null;
   local_https: boolean;
+  access_password_hash: string | null;
   hosts: string[];
   container_id: string | null;
   internal_port: number | null;
@@ -361,7 +363,7 @@ export class DeploymentStateRepository {
   /** What the proxy should serve, one row per project that has ever had a public service running. */
   async listAppRoutes(): Promise<AppRoute[]> {
     const result = await this.pool.query(
-      `select p.id, p.name, p.slug, p.visibility, p.network_port, p.local_https,
+      `select p.id, p.name, p.slug, p.visibility, p.network_port, p.local_https, p.access_password_hash,
               coalesce(hosts.hosts, array[]::text[]) as hosts,
               live.container_id, live.internal_port
        from projects p
@@ -396,9 +398,26 @@ export class DeploymentStateRepository {
         visibility: row.visibility,
         networkPort: row.network_port,
         localHttps: row.local_https,
+        accessToken: row.access_password_hash ? deriveAccessToken(env.ENCRYPTION_KEY, row.id, row.access_password_hash) : null,
         upstream: row.container_id && row.internal_port ? upstreamFor(row.container_id, row.internal_port) : null
       };
     });
+  }
+
+  /** Keeps the last messages of a replaced version, and of the two before it. */
+  async saveLogs(deploymentId: string, content: string) {
+    await this.pool.query(
+      `insert into saved_logs (deployment_id, content) values ($1, $2) on conflict (deployment_id) do update set content = excluded.content, saved_at = now()`,
+      [deploymentId, content]
+    );
+    await this.pool.query(
+      `delete from saved_logs where deployment_id in (
+         select older.id from deployments older
+         join deployments this on this.id = $1 and this.project_id = older.project_id and this.service_name = older.service_name
+         join saved_logs saved on saved.deployment_id = older.id
+         order by saved.saved_at desc offset 3)`,
+      [deploymentId]
+    );
   }
 
   /** Images of older versions that are no longer needed for a rollback. */

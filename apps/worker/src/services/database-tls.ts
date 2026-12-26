@@ -11,6 +11,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const AUTHORITY_DAYS = 3650;
 const SERVER_DAYS = 800;
 const RENEW_BEFORE_MS = 60 * DAY_MS;
+const CHECK_EVERY_MS = DAY_MS;
 const DATA_DIRECTORY = '/var/lib/postgresql/data';
 const POSTGRES_USER_ID = 70;
 
@@ -62,12 +63,26 @@ function createCertificate(input: {
 /** Certificates for the application database server, so that `sslmode=verify-full` works. */
 export class DatabaseTls {
   private authority: string | null = null;
+  private checked: { containerId: string; at: number } | null = null;
 
-  constructor(private readonly runtime: ContainerRuntimeManager, private readonly directory: string) {}
+  constructor(private readonly runtime: ContainerRuntimeManager, private readonly directory: string, private readonly now: () => number = Date.now) {}
 
   async getAuthorityCertificate(): Promise<string> {
     this.authority ??= (await this.loadOrCreate('ca', () => createCertificate({ commonName: 'Vcloudrunner database CA', days: AUTHORITY_DAYS }))).certificate;
     return this.authority;
+  }
+
+  /**
+   * For the regular check. Looking into the server starts two programs there, so that happens once a day
+   * and for a new server. A failed attempt does not count.
+   */
+  async keepCurrent(containerId: string): Promise<boolean> {
+    if (this.checked?.containerId === containerId && this.now() - this.checked.at < CHECK_EVERY_MS) {
+      return false;
+    }
+    const changed = await this.apply(containerId);
+    this.checked = { containerId, at: this.now() };
+    return changed;
   }
 
   /** Installs the certificate in the running database server. Existing connections are not affected. */

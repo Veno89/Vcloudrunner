@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useTransition } from 'react';
-import Link from 'next/link';
+import Link from '@/components/link';
 import { useRouter } from 'next/navigation';
 import { ExternalLink, FolderSync, Hammer, Loader2, Play, RefreshCw, RotateCw, ScrollText, Settings2, Square } from 'lucide-react';
 import { toast } from 'sonner';
@@ -67,6 +67,7 @@ export function ProjectActions({ project, compact = false }: ProjectActionsProps
     perform('Starting', `${project.name} is being updated`, () => deployProject(project.id, noCache));
   };
 
+  const openLabel = <>{compact ? 'Open' : 'Open application'}<ExternalLink className="h-3.5 w-3.5" /></>;
   const working = copying ? describeImport(folder.state.phase === 'working' ? folder.state.current : ({} as never)) : pending ? busyLabel : null;
 
   return (
@@ -74,9 +75,9 @@ export function ProjectActions({ project, compact = false }: ProjectActionsProps
       <div className="flex items-center gap-1.5">
         {working ? <span role="status" className="mr-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" />{working}</span> : null}
 
-        {address && status.key !== 'not-deployed' && hasVersion ? (
-          <Button asChild size="sm" variant={compact ? 'outline' : 'default'} className={isRunning ? undefined : 'pointer-events-none opacity-50'}>
-            <a href={address} target="_blank" rel="noreferrer" aria-disabled={!isRunning}>{compact ? 'Open' : 'Open application'}<ExternalLink className="h-3.5 w-3.5" /></a>
+        {address && status.key !== 'not-deployed' && hasVersion && (isRunning || !compact) ? (
+          <Button asChild={isRunning} type="button" size="sm" variant={compact ? 'outline' : 'default'} disabled={!isRunning}>
+            {isRunning ? <a href={address} target="_blank" rel="noreferrer">{openLabel}</a> : openLabel}
           </Button>
         ) : null}
         {hasVersion && !isRunning ? (
@@ -105,7 +106,7 @@ export function ProjectActions({ project, compact = false }: ProjectActionsProps
               {project.sourceType === 'folder' ? <MenuButton icon={<FolderSync className="h-4 w-4" />} disabled={disabled || deploying} onClick={() => void folder.start({ projectId: project.id, chooseFolder: true })}>Change folder and update</MenuButton> : null}
             </>
           ) : null}
-          <Link role="menuitem" href={`/projects/${project.id}/configuration`} className={menuItemClass()}><Settings2 className="h-4 w-4" />Configuration</Link>
+          <Link role="menuitem" href={`/projects/${project.id}/settings`} className={menuItemClass()}><Settings2 className="h-4 w-4" />Settings</Link>
         </ActionMenu>
       </div>
 

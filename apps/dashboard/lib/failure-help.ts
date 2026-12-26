@@ -52,7 +52,7 @@ const BUILD_RULES: Rule[] = [
   [/(sh|\/bin\/sh): .*: not found|command not found/i, {
     title: 'A command was not found',
     reason: 'The build uses a program that is not part of the project.',
-    steps: ['Check the commands under Configuration.', 'If the program is a package, add it to the project and deploy again.'],
+    steps: ['Check the commands under Settings, Advanced.', 'If the program is a package, add it to the project and deploy again.'],
     actions: ['configuration', 'source']
   }],
   [/Module not found|Cannot find module|Could not resolve|Can't resolve/i, {
@@ -85,19 +85,19 @@ const READY_RULES: Rule[] = [
   [/P3009|P3018|migration.*failed/i, {
     title: 'A change to the database failed',
     reason: 'One of the migrations of the project stopped with an error. The database remembers this and refuses further changes until it is resolved.',
-    steps: ['Read the message below. It names the migration and the reason.', 'Correct the migration in the project and deploy again.', 'If the database is new and empty, delete it under Storage and databases and create it again.'],
+    steps: ['Read the message below. It names the migration and the reason.', 'Correct the migration in the project and deploy again.', 'If the database is new and empty, delete it under Data and create it again.'],
     actions: ['storage', 'source']
   }],
   [/ECONNREFUSED.*(5432|127\.0\.0\.1:5432|::1:5432)|Can't reach database|P1001|password authentication failed/is, {
     title: 'The application cannot reach its database',
     reason: 'The database address points to another computer, or no database is connected.',
-    steps: ['Connect a database under Storage and databases.', 'Remove an old DATABASE_URL under Settings if it contains "localhost".'],
+    steps: ['Connect a database under Data.', 'Remove an old DATABASE_URL under Settings if it contains "localhost".'],
     actions: ['storage', 'settings']
   }],
   [/ECONNREFUSED.*6379/is, {
     title: 'The application cannot reach Redis',
     reason: 'The Redis address points to this container instead of a Redis server.',
-    steps: ['Add a Redis server under Storage and databases.', 'If you use another one, check REDIS_URL under Settings.'],
+    steps: ['Add a Redis server under Data.', 'If you use another one, check REDIS_URL under Settings.'],
     actions: ['storage', 'settings']
   }],
   [/relation ".*" does not exist|P2021|no such table/i, {
@@ -115,13 +115,13 @@ const READY_RULES: Rule[] = [
   [/EADDRINUSE/i, {
     title: 'The application tried to use its port twice',
     reason: 'Two parts of the application listen on the same port.',
-    steps: ['Check the start command under Configuration.'],
+    steps: ['Check the start command under Settings, Advanced.'],
     actions: ['configuration']
   }],
   [/EACCES|permission denied|EROFS/i, {
     title: 'The application may not write to a folder',
     reason: 'It tries to save files in a place that belongs to the system.',
-    steps: ['Add a storage folder for the path in the message under Storage and databases.'],
+    steps: ['Add a storage folder for the path in the message under Data.'],
     actions: ['storage']
   }]
 ];
@@ -130,13 +130,13 @@ const BY_CODE: Record<string, FailureHelp> = {
   DEPLOYMENT_NOT_READY: {
     title: 'The application did not start correctly',
     reason: 'It was built, but it stopped or did not answer.',
-    steps: ['Read the last messages of the application below.', 'Check that the port under Configuration is the one the application uses.'],
+    steps: ['Read the last messages of the application below.', 'Check that the port under Settings, Advanced, is the one the application uses.'],
     actions: ['configuration', 'settings', 'retry']
   },
   DEPLOYMENT_OUT_OF_MEMORY: {
     title: 'The application needs more memory',
     reason: 'It used more memory than its limit and was stopped.',
-    steps: ['Raise the memory limit under Configuration and try again.'],
+    steps: ['Raise the memory limit under Settings and try again.'],
     actions: ['configuration']
   },
   DEPLOYMENT_RELEASE_COMMAND_FAILED: {
@@ -160,7 +160,7 @@ const BY_CODE: Record<string, FailureHelp> = {
   DEPLOYMENT_SOURCE_UNAVAILABLE: {
     title: 'The code could not be loaded',
     reason: 'The repository, branch or stored folder copy is not available.',
-    steps: ['Check the source under Configuration.', 'Deploy from the folder again.'],
+    steps: ['Check the source under Settings.', 'Deploy from the folder again.'],
     actions: ['configuration', 'source']
   },
   DEPLOYMENT_REPOSITORY_AUTH_FAILED: {
@@ -172,7 +172,7 @@ const BY_CODE: Record<string, FailureHelp> = {
   DEPLOYMENT_REPOSITORY_NOT_FOUND: {
     title: 'The repository was not found',
     reason: 'Its address is wrong, or it was deleted or renamed.',
-    steps: ['Check the address of the repository under Configuration.'],
+    steps: ['Check the address of the repository under Settings, Source.'],
     actions: ['configuration']
   },
   DEPLOYMENT_IMAGE_UNAVAILABLE: {
@@ -184,7 +184,7 @@ const BY_CODE: Record<string, FailureHelp> = {
   DEPLOYMENT_DOCKERFILE_NOT_FOUND: {
     title: 'Vcloudrunner does not know how to run this project',
     reason: 'No supported type of application was found in the folder.',
-    steps: ['Choose the type of application under Configuration.'],
+    steps: ['Choose the type of application under Settings, Advanced.'],
     actions: ['configuration']
   },
   CONTAINER_MISSING: {

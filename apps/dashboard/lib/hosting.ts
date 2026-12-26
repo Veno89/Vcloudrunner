@@ -6,9 +6,12 @@ import type {
   ProjectSourceType,
   ProjectVisibility,
   RuntimeAppState,
-  RuntimeSystemState
+  RuntimeSystemState,
+  WaitingChanges
 } from '@vcloudrunner/shared-types';
 import type { ProjectAnalysis } from '@vcloudrunner/project-analyzer';
+
+import type { ScheduledRequestInput } from './schedules';
 
 export interface DeploymentSummary {
   id: string;
@@ -44,10 +47,18 @@ export interface HostedProject {
   autoDeploy: { enabled: boolean; checkedAt: string | null; error: string | null };
   addresses: { local: string | null; network: string[]; public: string[] };
   services: HostedService[];
+  /** Only known when a single project was loaded. */
+  waitingChanges?: WaitingChanges | null;
+  /** False when it runs, but its page does not open. */
+  answering?: boolean | null;
+  /** Other devices have to enter a password. */
+  hasPassword?: boolean;
   createdAt: string;
 }
 
 export interface PlatformOverview {
+  /** A tested version of Vcloudrunner that is not installed yet. */
+  newVersion?: { id: string; title: string; date: string } | null;
   host: HostMetrics | null;
   folderHelperConnected: boolean;
   system: RuntimeSystemState | null;
@@ -85,6 +96,7 @@ export interface LaunchRequest {
   settings: LaunchSetting[];
   databases: Array<{ name: string; envKey: string; serviceNames: string[]; verifyTls?: boolean }>;
   redis?: { envKey: string };
+  schedules?: ScheduledRequestInput[];
   localHttps?: boolean;
 }
 
@@ -95,6 +107,8 @@ export interface ProjectDetails {
   slug: string;
   sourceType: ProjectSourceType;
   defaultBranch: string;
+  gitRepositoryUrl: string | null;
+  sourceImage: string | null;
   services: ProjectServiceDefinition[];
 }
 

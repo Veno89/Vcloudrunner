@@ -1,6 +1,7 @@
 import { CircleCheck, CircleDashed } from 'lucide-react';
 import type { AccessState } from '@vcloudrunner/shared-types';
 
+import { AccessPassword } from '@/components/access-password';
 import { CopyButton } from '@/components/copy-button';
 import { DomainManager } from '@/components/domain-manager';
 import { KeepLast } from '@/components/keep-last';
@@ -35,7 +36,9 @@ export default async function AccessPage(props: { params: Promise<{ id: string }
   return (
     <KeepLast quiet>
       <div className="max-w-2xl space-y-8">
-        <VisibilityForm key={project.visibility} projectId={project.id} projectName={project.name} visibility={project.visibility} networkAddresses={project.addresses.network} hostKnown={Boolean(overview?.host)} access={access} />
+        <VisibilityForm key={project.visibility} hasPassword={project.hasPassword === true} projectId={project.id} projectName={project.name} visibility={project.visibility} networkAddresses={project.addresses.network} hostKnown={Boolean(overview?.host)} access={access} />
+
+        <AccessPassword projectId={project.id} active={project.hasPassword === true} />
 
         <section aria-labelledby="internet" className="space-y-3">
           <h2 id="internet" className="text-sm font-semibold">Own domain on the internet</h2>
@@ -55,13 +58,16 @@ function Steps({ tunnel }: { tunnel: AccessState['tunnel'] }) {
   return (
     <div className="space-y-3 text-sm">
       <p className="flex items-center gap-2"><Icon className={`h-4 w-4 ${state.done ? 'text-success' : 'text-warning'}`} aria-hidden="true" />{state.text}</p>
-      <ol className="list-decimal space-y-2 pl-5 text-muted-foreground">
+      <details open={!state.done}>
+      <summary className="w-fit rounded-sm text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{state.done ? 'Show the steps for another domain' : 'How to set it up'}</summary>
+      <ol className="mt-3 list-decimal space-y-2 pl-5 text-muted-foreground">
         <li>Create a free account at Cloudflare and add your domain there.</li>
         <li>In the Cloudflare dashboard, create a tunnel. Copy the long token from the install command it shows. On this computer, open &quot;Vcloudrunner - More actions&quot;, choose Internet access and paste the token.</li>
         <li>Add a public hostname to the tunnel, for example www.example.com. Choose the type HTTP and enter this address: <span className="inline-flex items-center gap-1 text-foreground"><code className="rounded bg-muted px-1 py-0.5">caddy:8081</code><CopyButton value="caddy:8081" /></span></li>
         <li>Add the same domain below and choose Check.</li>
       </ol>
-      <p className="text-muted-foreground">Your router does not have to be changed. The tunnel carries websites and WebSocket connections, but no other game traffic such as UDP.</p>
+      <p className="mt-3 text-muted-foreground">Your router does not have to be changed. The tunnel carries websites and WebSocket connections, but no other game traffic such as UDP.</p>
+      </details>
     </div>
   );
 }

@@ -43,7 +43,7 @@ sent anywhere, and nobody else can register afterwards.
 
 ## 5. Deploy your first project
 
-1. Choose **Add project**, then **Choose folder**.
+1. Choose **Add application**, then **Choose folder**.
 2. A window opens. Select the folder of your project: the one that contains `package.json`,
    `index.html` or a `Dockerfile`.
 3. Read the summary. Usually everything is filled in. If a setting is missing, it is marked.

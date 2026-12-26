@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/link';
 
 import { Notice } from '@/components/notice';
 import { RetryButton } from '@/components/retry-button';
@@ -7,9 +7,9 @@ import { explainFailure, type RecoveryAction } from '@/lib/failure-help';
 import type { DeploymentSummary, HostedProject } from '@/lib/hosting';
 
 const LINKS: Partial<Record<RecoveryAction, { label: string; path: string }>> = {
-  configuration: { label: 'Open configuration', path: '/configuration' },
-  settings: { label: 'Open settings', path: '/environment' },
-  storage: { label: 'Open storage and databases', path: '/storage' },
+  configuration: { label: 'Open settings', path: '/settings#resources' },
+  settings: { label: 'Open settings', path: '/settings#values' },
+  storage: { label: 'Open data', path: '/data' },
   versions: { label: 'Choose another version', path: '/versions' },
   logs: { label: 'Open logs', path: '/logs' }
 };
@@ -24,7 +24,8 @@ interface FailurePanelProps {
 
 export function FailurePanel({ project, deployment, output, previousVersionRuns }: FailurePanelProps) {
   const help = explainFailure(deployment.errorCode, deployment.errorMessage, output.join('\n'));
-  const links = help.actions.map((action) => LINKS[action]).filter((link) => link !== undefined);
+  const links = help.actions.map((action) => LINKS[action]).filter((link) => link !== undefined)
+    .filter((link, index, all) => all.findIndex((other) => other.label === link.label) === index);
   const canRetry = help.actions.some((action) => action === 'retry' || action === 'source' || action === 'rebuild');
 
   return (

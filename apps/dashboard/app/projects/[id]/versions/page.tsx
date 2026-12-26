@@ -1,6 +1,7 @@
-import Link from 'next/link';
+import Link from '@/components/link';
 
 import { KeepLast } from '@/components/keep-last';
+import { LocalTime } from '@/components/local-time';
 import { Notice } from '@/components/notice';
 import { RollBackButton } from '@/components/roll-back-button';
 import { Badge } from '@/components/ui/badge';
@@ -48,7 +49,7 @@ export default async function VersionsPage(props: { params: Promise<{ id: string
               <li key={deployment.id} className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3">
                 <Badge variant={variant} className="w-28 justify-center">{label}</Badge>
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium"><time dateTime={deployment.createdAt} title={new Date(deployment.createdAt).toLocaleString('en-GB')}>{formatAgo(deployment.createdAt)}</time>{several ? `, ${deployment.serviceName}` : ''}</p>
+                  <p className="font-medium">{formatAgo(deployment.createdAt)}{several ? `, ${deployment.serviceName}` : ''} <LocalTime value={deployment.createdAt} className="ml-1.5 text-xs font-normal text-muted-foreground" /></p>
                   <p className="truncate text-xs text-muted-foreground">
                     {restored ? 'Restored from an earlier version' : deployment.commitSha ? `Commit ${deployment.commitSha.slice(0, 8)}` : project.sourceType === 'folder' ? 'From the project folder' : project.sourceType === 'image' ? 'From the Docker image' : 'Newest code of the branch'}
                     {deployment.status === 'failed' && deployment.errorMessage ? `. ${deployment.errorMessage.split('\n')[0]}` : ''}{duration ? ` (after ${duration})` : ''}

@@ -179,7 +179,7 @@ icacls "$env:LOCALAPPDATA\Vcloudrunner\vcloudrunner.env"
 
 ### 2. Folders
 
-1. Create `D:\Kod\Min räksmörgås & co` (or on C:) with an `index.html`. Add project, Choose folder.
+1. Create `D:\Kod\Min räksmörgås & co` (or on C:) with an `index.html`. Add application, Choose folder.
    **Expected:** the window comes to the front. Cancel leads back without an error.
 2. Choose it, deploy, open `http://min-raksmorgas-co.localhost`. **Expected:** the page appears in Chrome,
    Edge and Firefox.
@@ -238,8 +238,8 @@ $env:VCR_EMAIL = 'you@example.com'; $env:VCR_PASSWORD = 'your password'; npm ins
 
 ### 7. Removing
 
-1. "More actions", `uninstall`, press Enter at the question. Install again. **Expected:** everything is back.
-2. `uninstall` and type DELETE. **Expected:** nothing with these labels is left, and other Docker data is
+1. "More actions", Advanced, Remove Vcloudrunner, press Enter at the question. Install again. **Expected:** everything is back.
+2. The same, and type DELETE. **Expected:** nothing with these labels is left, and other Docker data is
    untouched:
 
 ```powershell

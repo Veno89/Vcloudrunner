@@ -42,6 +42,11 @@ export function deriveInternalToken(secret: string, purpose: string): string {
   return createHmac('sha256', secret).update(`vcloudrunner:${purpose}`).digest('hex');
 }
 
+/** What the browser of a visitor keeps after the right password. Another password makes it worthless. */
+export function deriveAccessToken(secret: string, projectId: string, passwordHash: string): string {
+  return deriveInternalToken(secret, `access:${projectId}:${passwordHash}`);
+}
+
 export function tokensMatch(expected: string, actual: string | undefined): boolean {
   if (!actual) {
     return false;

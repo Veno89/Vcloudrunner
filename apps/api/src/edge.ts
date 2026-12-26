@@ -13,6 +13,8 @@ import { pathToFileURL } from 'node:url';
 const PROXY_PORTS = [8000, 8080, 8443];
 /** One home-network application each. Nothing listens until an application is opened up. */
 const NETWORK_PORTS = Array.from({ length: 30 }, (_value, index) => 8100 + index);
+/** Database programs on this computer. Closed until a person opens it in the dashboard, and then for some hours. */
+const DATABASE_PORT = 5433;
 const RETRY_EVERY_MS = 250;
 /** For visitors that never close their side after the proxy has closed its own. */
 const CLOSE_AFTER_MS = 60_000;
@@ -22,22 +24,24 @@ export interface EdgeOptions {
   targetPort: number;
   /** How long a visitor waits while the proxy restarts, instead of seeing an error. */
   patienceMs: number;
+  /** Asked for every connection. Without it, everybody on this port is let through. */
+  isOpen?: () => Promise<boolean>;
 }
 
-export function createEdge({ host, targetPort, patienceMs }: EdgeOptions): Server {
+export function createEdge({ host, targetPort, patienceMs, isOpen }: EdgeOptions): Server {
   return createServer({ allowHalfOpen: true, pauseOnConnect: true, noDelay: true, keepAlive: true }, (visitor) => {
     const giveUpAt = Date.now() + patienceMs;
-    let target: Socket;
+    let target: Socket | undefined;
     let retry: NodeJS.Timeout | undefined;
 
     const attempt = () => {
       let connected = false;
-      target = connect({ host, port: targetPort, allowHalfOpen: true, noDelay: true, keepAlive: true });
-      target.once('connect', () => {
+      const next = target = connect({ host, port: targetPort, allowHalfOpen: true, noDelay: true, keepAlive: true });
+      next.once('connect', () => {
         connected = true;
-        visitor.pipe(target).pipe(visitor);
+        visitor.pipe(next).pipe(visitor);
       });
-      target.on('error', () => {
+      next.on('error', () => {
         if (!connected && !visitor.destroyed && Date.now() < giveUpAt) {
           retry = setTimeout(attempt, RETRY_EVERY_MS);
         } else {
@@ -45,15 +49,19 @@ export function createEdge({ host, targetPort, patienceMs }: EdgeOptions): Serve
         }
       });
       // The rest of the answer may still be on its way to a slow visitor, so nothing is cut off here.
-      target.on('end', () => visitor.setTimeout(CLOSE_AFTER_MS, () => visitor.destroy()));
+      next.on('end', () => visitor.setTimeout(CLOSE_AFTER_MS, () => visitor.destroy()));
     };
 
     visitor.on('error', () => visitor.destroy());
     visitor.on('close', () => {
       clearTimeout(retry);
-      target.destroy();
+      target?.destroy();
     });
-    attempt();
+    if (!isOpen) {
+      attempt();
+      return;
+    }
+    isOpen().then((open) => { if (open && !visitor.destroyed) attempt(); else visitor.destroy(); }, () => visitor.destroy());
   });
 }
 
@@ -64,6 +72,10 @@ export function portOf(server: Server) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const servers = [...PROXY_PORTS, ...NETWORK_PORTS].map((port) =>
     createEdge({ host: 'caddy', targetPort: port, patienceMs: PROXY_PORTS.includes(port) ? 15_000 : 0 }).listen(port, '0.0.0.0'));
+  servers.push(createEdge({
+    host: 'apps-postgres', targetPort: 5432, patienceMs: 0,
+    isOpen: async () => (await (await fetch('http://api:4000/edge/v1/database', { signal: AbortSignal.timeout(5_000) })).json() as { open?: boolean }).open === true
+  }).listen(DATABASE_PORT, '0.0.0.0'));
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.on(signal, () => {
       for (const server of servers) server.close();

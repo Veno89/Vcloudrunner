@@ -1,4 +1,8 @@
+import { request, type IncomingMessage } from 'node:http';
+import type { Readable } from 'node:stream';
+
 import type { BackupTaskInput, BackupTaskState, RuntimeOverview, StorageUsage } from '@vcloudrunner/shared-types';
+import type { ProjectAnalysis } from '@vcloudrunner/project-analyzer';
 import { deriveInternalToken, sealJson } from '@vcloudrunner/shared-types/sealed';
 
 import { env } from '../config/env.js';
@@ -15,6 +19,18 @@ export interface RuntimeLogLine {
   message: string;
 }
 
+export interface DatabaseAddress {
+  databaseName: string;
+  server: 'apps' | 'platform';
+}
+
+export interface StoredFile {
+  name: string;
+  type: 'file' | 'folder' | 'other';
+  bytes: number;
+  modifiedAt: string;
+}
+
 export interface WorkerRuntime {
   getOverview(): Promise<RuntimeOverview>;
   start(deploymentId: string): Promise<void>;
@@ -23,6 +39,12 @@ export interface WorkerRuntime {
   readLogs(deploymentId: string, options: { tail: number; since?: number }): Promise<RuntimeLogLine[]>;
   syncRoutes(): Promise<void>;
   readGitHead(input: { repositoryUrl: string; branch: string; accessToken?: string }): Promise<string | null>;
+  analyzeRepository(input: { repositoryUrl: string; branch: string; accessToken?: string }): Promise<ProjectAnalysis>;
+  readDatabase(database: DatabaseAddress): Promise<Readable>;
+  fillDatabase(database: DatabaseAddress & { username: string }, content: Readable): Promise<void>;
+  listFiles(volumeName: string, path: string): Promise<{ entries: StoredFile[]; more: boolean }>;
+  readFile(volumeName: string, path: string): Promise<{ content: Readable; sizeBytes: number }>;
+  writeFile(volumeName: string, input: { path: string; name: string; sizeBytes: number; content: Readable }): Promise<void>;
   startBackupTask(input: BackupTaskInput): Promise<string>;
   getBackupTask(taskId: string): Promise<BackupTaskState>;
   getStorageUsage(): Promise<StorageUsage>;
@@ -63,6 +85,53 @@ export class WorkerRuntimeClient implements WorkerRuntime {
     return body;
   }
 
+  /** For contents of any size, which may take longer than `fetch` waits for an answer. */
+  private stream(method: 'GET' | 'PUT', path: string, content?: { body: Readable; sizeBytes?: number }): Promise<IncomingMessage> {
+    return new Promise((resolve, reject) => {
+      const call = request(`${this.baseUrl}${path}`, {
+        method,
+        headers: {
+          'x-internal-token': deriveInternalToken(env.ENCRYPTION_KEY, 'worker-internal-api'),
+          ...(content?.sizeBytes === undefined ? {} : { 'content-length': content.sizeBytes })
+        }
+      }, (answer) => {
+        if (answer.statusCode === 200) {
+          resolve(answer);
+          return;
+        }
+        const parts: Buffer[] = [];
+        answer.on('data', (part: Buffer) => parts.push(part)).on('end', () => {
+          const body = (() => { try { return JSON.parse(Buffer.concat(parts).toString()) as { code?: string; message?: string }; } catch { return {}; } })();
+          reject(new RuntimeActionRejectedError(body.code ?? 'RUNTIME_ERROR', body.message ?? 'The action could not be completed.', answer.statusCode === 404 || answer.statusCode === 409 ? answer.statusCode : 502));
+        });
+      });
+      call.on('error', () => reject(new RuntimeUnavailableError()));
+      if (content) content.body.on('error', (error) => call.destroy(error)).pipe(call);
+      else call.end();
+    });
+  }
+
+  readDatabase(database: DatabaseAddress): Promise<Readable> {
+    return this.stream('GET', `/runtime/database?${new URLSearchParams({ name: database.databaseName, server: database.server })}`);
+  }
+
+  async fillDatabase({ databaseName, server, username }: DatabaseAddress & { username: string }, content: Readable) {
+    (await this.stream('PUT', `/runtime/database?${new URLSearchParams({ name: databaseName, server, user: username })}`, { body: content })).resume();
+  }
+
+  listFiles(volumeName: string, path: string) {
+    return this.request<{ entries: StoredFile[]; more: boolean }>('GET', `/runtime/files/${volumeName}?${new URLSearchParams({ path })}`, 60_000);
+  }
+
+  async readFile(volumeName: string, path: string) {
+    const content = await this.stream('GET', `/runtime/files/${volumeName}/content?${new URLSearchParams({ path })}`);
+    return { content, sizeBytes: Number(content.headers['content-length'] ?? 0) };
+  }
+
+  async writeFile(volumeName: string, input: { path: string; name: string; sizeBytes: number; content: Readable }) {
+    (await this.stream('PUT', `/runtime/files/${volumeName}/content?${new URLSearchParams({ path: input.path, name: input.name })}`, { body: input.content, sizeBytes: input.sizeBytes })).resume();
+  }
+
   getOverview() {
     return this.request<RuntimeOverview>('GET', '/runtime/overview');
   }
@@ -88,6 +157,10 @@ export class WorkerRuntimeClient implements WorkerRuntime {
   async readGitHead(input: { repositoryUrl: string; branch: string; accessToken?: string }) {
     const { commit } = await this.request<{ commit: string | null }>('POST', '/runtime/git-head', 40_000, sealJson(env.ENCRYPTION_KEY, input));
     return commit;
+  }
+
+  analyzeRepository(input: { repositoryUrl: string; branch: string; accessToken?: string }) {
+    return this.request<ProjectAnalysis>('POST', '/runtime/analysis', 100_000, sealJson(env.ENCRYPTION_KEY, input));
   }
 
   async startBackupTask(input: BackupTaskInput) {

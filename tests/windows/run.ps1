@@ -100,6 +100,44 @@ Test-Case 'a port that another program uses is not free' {
     if ((Get-Command Test-VcrPortFree).Definition -match 'TcpListener|\.Listen\(') { throw 'the check must not listen' }
 }
 
+Test-Case 'the ports for other devices move as a block when one of them is taken' {
+    $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $starts = $script:VcrNetworkPortStarts
+    try {
+        Assert-Equal (Find-VcrTakenPort "$($port - 1)-$($port + 1)") $port 'the taken port'
+        $script:VcrNetworkPortStarts = @(($port - 5), 28100)
+        Assert-Equal (Find-VcrFreeNetworkPorts) '28100-28129' 'the free block'
+    }
+    finally { $listener.Stop(); $script:VcrNetworkPortStarts = $starts }
+}
+
+Test-Case 'every entry of the menu leads to an action, before and after the installation' {
+    $source = [IO.File]::ReadAllText((Join-Path $root 'windows/Vcloudrunner.ps1'))
+    $tree = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$null)
+    . ([scriptblock]::Create($tree.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-VcrMenu' }, $true).Extent.Text))
+    $actions = @($tree.ParamBlock.Parameters[0].Attributes | Where-Object { $_.TypeName.Name -eq 'ValidateSet' } | ForEach-Object { $_.PositionalArguments } | ForEach-Object { $_.Value })
+    function Test-VcrTrustedHttps { return $false }
+    function Test-VcrAutostart { return $true }
+    function Read-VcrWayBack { return $script:way }
+    $script:way = $null
+    try {
+        [IO.File]::Delete((Get-VcrConfigPath))
+        Assert-Equal (@(Get-VcrMenu $false | ForEach-Object { $_[1] }) -join ' ') 'install check uninstall' 'before the installation'
+        Write-VcrFile (Get-VcrConfigPath) "VCR_NETWORK_BIND=0.0.0.0`n"
+        Assert-Equal (@(Get-VcrMenu $false | ForEach-Object { $_[1] }) -join ' ') 'start stop restart update repair network-off internet-on autostart-off' 'the menu'
+        Assert-Equal (@(Get-VcrMenu $true | ForEach-Object { $_[1] }) -join ' ') 'open check diagnostics password https-on uninstall' 'the advanced menu'
+        $script:way = @{}
+        foreach ($entry in @(Get-VcrMenu $false) + @(Get-VcrMenu $true)) {
+            Assert-Equal $entry.Count 2 'a text and an action'
+            if ($entry[1] -notin $actions) { throw "there is no action $($entry[1])" }
+        }
+        Assert-Equal (@(Get-VcrMenu $true | ForEach-Object { $_[1] }) -contains 'back') $true 'the way back'
+    }
+    finally { [IO.File]::Delete((Get-VcrConfigPath)) }
+}
+
 Test-Case 'Windows and WSL are recognised' {
     Assert-Equal (Test-VcrWindowsVersion).Id 'windows' 'the check'
     if ((Test-VcrWsl).Detail -match "`0") { throw 'the version of WSL is not readable' }
@@ -750,9 +788,18 @@ Test-Case 'phones get the address of the router network, not the one of a VPN' {
     Assert-Equal (Test-Network 23 @('10.0.0.1')) $false 'a dial-up VPN'
 }
 
+Test-Case 'a platform that is gone is reported once, and not because the computer slept' {
+    $outage = New-Object Vcloudrunner.Outage
+    $said = @(1..60 | Where-Object { $outage.IsWorthSaying(15000) })
+    Assert-Equal ($said -join ',') '20' 'after five minutes, once'
+    $outage.End()
+    Assert-Equal (@(1..19 | Where-Object { $outage.IsWorthSaying(15000) }).Count) 0 'after it was back'
+}
+
 Test-Case 'the computer is described' {
     $details = [Vcloudrunner.HostInformation]::ToJson() | ConvertFrom-Json
     Assert-Equal $details.host.computerName $env:COMPUTERNAME 'the name'
+    Assert-Equal $details.host.programVersion $null 'the version of an installation that has none'
     if ($details.host.memoryTotalBytes -lt 1GB -or $details.host.diskTotalBytes -lt 1GB) { throw 'memory or disk is missing' }
 }
 

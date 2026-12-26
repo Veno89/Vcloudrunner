@@ -6,7 +6,7 @@ export type DeploymentSource =
   | { type: 'git'; repositoryUrl: string; branch: string; commitSha?: string }
   | { type: 'image'; image: string }
   /** An image this platform already built, used by rollback. Nothing is rebuilt. */
-  | { type: 'built-image'; imageTag: string; fromDeploymentId: string };
+  | { type: 'built-image'; imageTag: string; fromDeploymentId: string; /** The same version with other settings, so for example a new database has to be prepared. */ prepare?: boolean };
 
 /** Who can open an application. */
 export type ProjectVisibility = 'local' | 'network' | 'public';
@@ -161,6 +161,10 @@ export interface HostMetrics {
   diskTotalBytes: number;
   diskFreeBytes: number;
   lanAddresses: string[];
+  /** The version of Vcloudrunner in the program folder. Empty when it is not known. */
+  programVersion?: string | null;
+  /** A version that the person went back from. */
+  skippedVersion?: string | null;
 }
 
 export const DOCKER_LABELS = {
@@ -171,3 +175,17 @@ export const DOCKER_LABELS = {
   service: 'vcloudrunner.service',
   deploymentId: 'vcloudrunner.deployment-id'
 } as const;
+
+/** Settings that become part of a finished website, by the rules of the usual frameworks. */
+export const PUBLIC_SETTING = /^(NEXT_PUBLIC_|VITE_|REACT_APP_|PUBLIC_|NUXT_PUBLIC_)/;
+
+/** What it takes until the running version uses everything that was changed in the dashboard. */
+export type WaitingChanges = 'none' | 'restart' | 'rebuild';
+
+/** Where the page is that asks for the password in front of an application. No application uses this address. */
+export const ACCESS_PAGE_PATH = '/.vcloudrunner/sign-in';
+
+/** Applications of the same computer share their cookies, so each one has its own name. */
+export function accessCookieName(projectId: string) {
+  return `vcloudrunner_access_${projectId.slice(0, 8)}`;
+}

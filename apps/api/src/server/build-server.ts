@@ -13,12 +13,15 @@ import { DeploymentsService } from '../modules/deployments/deployments.service.j
 import { createApiTokensRoutes } from '../modules/api-tokens/api-tokens.routes.js';
 import { ApiTokensService } from '../modules/api-tokens/api-tokens.service.js';
 import { authContextPlugin } from '../plugins/auth-context.js';
+import { createDataRoutes, createEdgeRoutes } from '../modules/data/data.routes.js';
+import { DataService } from '../modules/data/data.service.js';
 import { createEnvironmentRoutes } from '../modules/environment/environment.routes.js';
 import { EnvironmentService } from '../modules/environment/environment.service.js';
 import { createLogsRoutes } from '../modules/logs/logs.routes.js';
 import { LogsService } from '../modules/logs/logs.service.js';
 import { createProjectsRoutes } from '../modules/projects/projects.routes.js';
 import { ProjectsService } from '../modules/projects/projects.service.js';
+import { createAccessRoutes } from '../modules/access/access.routes.js';
 import { createAuthRoutes } from '../modules/auth/auth.routes.js';
 import { AuthService } from '../modules/auth/auth.service.js';
 import { createProjectDatabasesRoutes } from '../modules/project-databases/project-databases.routes.js';
@@ -31,10 +34,12 @@ import { createBackupHelperRoutes, createBackupsRoutes } from '../modules/backup
 import { createAssistantHelperRoutes, createAssistantRoutes } from '../modules/assistant/assistant.routes.js';
 import { AssistantService } from '../modules/assistant/assistant.service.js';
 import { createAutomationRoutes } from '../modules/automation/automation.routes.js';
+import { AnswerCheckService } from '../modules/automation/answer-check.service.js';
 import { AutomationService } from '../modules/automation/automation.service.js';
 import { NotificationsService } from '../modules/automation/notifications.service.js';
 import { BackupsService } from '../modules/backups/backups.service.js';
 import { createPlatformRoutes } from '../modules/platform/platform.routes.js';
+import { UpdateCheckService } from '../modules/platform/update-check.service.js';
 import { OverviewServiceReader } from '../modules/overview/overview.service.js';
 import { WorkerRuntimeClient } from '../services/worker-runtime.client.js';
 import { errorSerializers } from './log-errors.js';
@@ -113,7 +118,11 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
       await deploymentsService.deployAllServices({ projectId, sourceSnapshotId: snapshotId, noCache, correlationId: `folder-${snapshotId}` });
     }
   });
-  const overview = new OverviewServiceReader(dbClient, runtime, agent);
+  const notifications = new NotificationsService(dbClient, agent, runtime, app.log);
+  const answerCheck = new AnswerCheckService(dbClient, runtime, app.log, (answering) => notifications.tick(answering));
+  const updateCheck = new UpdateCheckService(app.log);
+  const overview = new OverviewServiceReader(dbClient, runtime, agent, (projectId) => deploymentsService.describeWaitingChanges(projectId),
+    (projectId) => answerCheck.isAnswering(projectId), (host) => updateCheck.findNewer(host));
   const launchService = new ProjectLaunchService(
     dbClient,
     projectsService,
@@ -121,15 +130,17 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
     projectDatabasesService,
     deploymentsService,
     folderImports,
-    runtime
+    runtime,
+    (projectId, input) => automation.create(projectId, input),
+    (installationId) => githubAppService.getInstallationForProject(installationId)
   );
 
   const backups = new BackupsService(dbClient, {
     runtime, agent, projectsService, environmentService, databasesService: projectDatabasesService, deploymentsService, launchService, logger: app.log
   });
 
+  const data = new DataService(dbClient, { runtime, backups, databasesService: projectDatabasesService, projectsService, deploymentsService, logger: app.log });
   const automation = new AutomationService(dbClient, { deploymentsService, environmentService, runtime, githubTokens: githubAppService, logger: app.log });
-  const notifications = new NotificationsService(dbClient, agent, runtime, app.log);
   const assistant = new AssistantService({
     agent, overview, projectsService, environmentService, databasesService: projectDatabasesService, logsService, deploymentsService, automation, backups, logger: app.log
   });
@@ -190,15 +201,20 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
     await backups.recoverInterrupted().catch((error: unknown) => {
       app.log.warn({ error }, 'interrupted backups could not be closed');
     });
+    await data.removeLeftovers();
     backups.start();
     automation.start();
-    notifications.start();
+    answerCheck.start();
+    if (env.UPDATE_CHECK) updateCheck.start();
   });
+
+  app.addHook('preClose', async () => agent.stop());
 
   app.addHook('onClose', async () => {
     backups.stop();
     automation.stop();
-    notifications.stop();
+    answerCheck.stop();
+    updateCheck.stop();
     await deploymentQueue.close().catch(() => undefined);
   });
 
@@ -218,6 +234,9 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
     routeApp.register(createAutomationRoutes({ automation, projectsService }), { prefix: '/v1' });
     routeApp.register(createBackupsRoutes({ db: dbClient, backups }), { prefix: '/v1' });
     routeApp.register(createAssistantRoutes({ db: dbClient, assistant }), { prefix: '/v1' });
+    routeApp.register(createDataRoutes({ db: dbClient, data, projectsService }), { prefix: '/v1' });
+    routeApp.register(createEdgeRoutes({ data }), { prefix: '/edge/v1' });
+    routeApp.register(createAccessRoutes({ db: dbClient }), { prefix: '/access/v1' });
     routeApp.register(createHostAgentRoutes({ agent, folderImports }), { prefix: '/agent/v1' });
     routeApp.register(createBackupHelperRoutes({ agent, backups }), { prefix: '/agent/v1' });
     routeApp.register(createAssistantHelperRoutes({ agent, assistant }), { prefix: '/agent/v1' });

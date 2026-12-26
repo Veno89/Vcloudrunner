@@ -1,19 +1,25 @@
-import Link from 'next/link';
+import Link from '@/components/link';
 import { FolderOpen, GitBranch, Package } from 'lucide-react';
 
+import { controlProject } from '@/app/hosting-actions';
+import { ActionButton } from '@/components/action-button';
 import { CopyButton } from '@/components/copy-button';
 import { DeploymentProgress } from '@/components/deployment-progress';
 import { FailurePanel } from '@/components/failure-panel';
 import { KeepLast } from '@/components/keep-last';
+import { Notice } from '@/components/notice';
 import { ResourceHistory } from '@/components/resource-history';
+import { ServiceMenu } from '@/components/service-menu';
 import { StatusIndicator } from '@/components/status-indicator';
-import { getServiceStatus, hasFailedUpdate, isInProgress } from '@/lib/app-state';
+import { Button } from '@/components/ui/button';
+import { getProjectStatus, getServiceStatus, hasFailedUpdate, isInProgress } from '@/lib/app-state';
 import { formatAgo, formatBytes, formatPercent } from '@/lib/format';
 import type { HostedProject, HostedService } from '@/lib/hosting';
 import { hostingApi } from '@/lib/hosting-api';
 import type { ResourceSample } from '@/lib/resource-series';
 import { fetchLatestDeploymentLogs } from '@/lib/logs-data';
 import { loadProject } from '@/lib/project-data';
+import { cn } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,6 +46,17 @@ export default async function ProjectOverviewPage(props: { params: Promise<{ id:
   return (
     <KeepLast quiet>
       <div className="space-y-7">
+        {getProjectStatus(project).key === 'silent' ? (
+          <Notice
+            level="error" title="The page of this application does not open"
+            actions={(
+              <>
+                <ActionButton action={controlProject.bind(null, project.id, 'restart', undefined)} size="sm" success={`${project.name} was restarted`}>Restart</ActionButton>
+                <Button asChild size="sm" variant="outline"><Link href={`/projects/${project.id}/logs`}>Open logs</Link></Button>
+              </>
+            )}
+          >It is running, but did not answer three times in a row. If a restart does not help, its logs often show the reason.</Notice>
+        ) : null}
         {inProgress.map((service) => (
           <section key={service.name} className="grid gap-6 rounded-lg border bg-card px-5 py-4 sm:grid-cols-[auto_minmax(0,1fr)]">
             <div className="space-y-3">
@@ -60,7 +77,7 @@ export default async function ProjectOverviewPage(props: { params: Promise<{ id:
         <section aria-labelledby="services" className="space-y-2.5">
           <h2 id="services" className="text-sm font-semibold">{project.services.length > 1 ? 'Services' : 'Application'}</h2>
           <ul className="divide-y rounded-lg border bg-card">
-            {project.services.map((service) => <ServiceRow key={service.name} service={service} single={project.services.length === 1} />)}
+            {project.services.map((service) => <ServiceRow key={service.name} projectId={project.id} service={service} single={project.services.length === 1} />)}
           </ul>
         </section>
 
@@ -80,12 +97,12 @@ export default async function ProjectOverviewPage(props: { params: Promise<{ id:
   );
 }
 
-function ServiceRow({ service, single }: { service: HostedService; single: boolean }) {
+function ServiceRow({ projectId, service, single }: { projectId: string; service: HostedService; single: boolean }) {
   const { runtime } = service;
   const share = runtime?.memoryBytes && runtime.memoryLimitBytes ? Math.min(1, runtime.memoryBytes / runtime.memoryLimitBytes) : null;
 
   return (
-    <li className="grid items-center gap-x-6 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_8.5rem_minmax(0,1.6fr)]">
+    <li className={cn('grid items-center gap-x-6 gap-y-2 px-4 py-3', single ? 'sm:grid-cols-[minmax(0,1fr)_8.5rem_minmax(0,1.6fr)]' : 'sm:grid-cols-[minmax(0,1fr)_8.5rem_minmax(0,1.6fr)_4rem]')}>
       <div className="min-w-0">
         <p className="truncate font-medium">{single ? service.framework ?? 'Application' : service.name}</p>
         <p className="text-xs text-muted-foreground">{service.kind === 'worker' ? 'Background worker' : service.exposure === 'internal' ? 'Only reachable by this project' : 'Web'}{!single && service.framework ? `, ${service.framework}` : ''}</p>
@@ -104,6 +121,8 @@ function ServiceRow({ service, single }: { service: HostedService; single: boole
         <span className="text-muted-foreground">Deployed <span className="text-foreground">{formatAgo(service.current?.createdAt)}</span></span>
         {runtime && runtime.restartCount > 0 ? <span className="text-warning">Restarted {runtime.restartCount} {runtime.restartCount === 1 ? 'time' : 'times'}</span> : null}
       </div>
+      {/* The buttons on top of the page do the same for an application with a single part. */}
+      {!single && service.current ? <div className="justify-self-start sm:justify-self-end"><ServiceMenu projectId={projectId} service={service.name} running={service.current.status === 'running'} disabled={isInProgress(service)} /></div> : null}
     </li>
   );
 }

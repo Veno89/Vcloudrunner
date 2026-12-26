@@ -8,12 +8,13 @@ import type { AccessState, ProjectVisibility } from '@vcloudrunner/shared-types'
 import { setProjectVisibility } from '@/app/hosting-actions';
 import { CopyButton } from '@/components/copy-button';
 import { Notice } from '@/components/notice';
+import { QrCode } from '@/components/qr-code';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 const LEVELS: Array<{ id: ProjectVisibility; label: string; description: string; icon: typeof Laptop }> = [
   { id: 'local', label: 'This computer only', description: 'Nobody else can open the application.', icon: Laptop },
-  { id: 'network', label: 'Home network', description: 'Phones and computers connected to the same router can open it. No password protects it, unless the application has its own sign-in.', icon: House },
+  { id: 'network', label: 'Home network', description: 'Phones and computers connected to the same router can open it. Without a password, unless you set one below or the application has its own sign-in.', icon: House },
   { id: 'public', label: 'Internet', description: 'Everyone can open it through your own domain and a Cloudflare tunnel.', icon: Globe2 }
 ];
 
@@ -24,9 +25,10 @@ interface VisibilityFormProps {
   networkAddresses: string[];
   hostKnown: boolean;
   access: AccessState | null;
+  hasPassword: boolean;
 }
 
-export function VisibilityForm({ projectId, projectName, visibility, networkAddresses, hostKnown, access }: VisibilityFormProps) {
+export function VisibilityForm({ projectId, projectName, visibility, networkAddresses, hostKnown, access, hasPassword }: VisibilityFormProps) {
   const [selected, setSelected] = useState(visibility);
   const [pending, startTransition] = useTransition();
 
@@ -60,13 +62,18 @@ export function VisibilityForm({ projectId, projectName, visibility, networkAddr
               <li>In Windows Settings, your Wi-Fi has to be set to &quot;Private network&quot;.</li>
             </ol>
           )}
-          {visibility === 'network' && networkAddresses.length > 0 ? networkAddresses.map((address) => <p key={address} className="mt-2 flex items-center gap-1 text-foreground">{address}<CopyButton value={address} /></p>) : null}
+          {visibility === 'network' && networkAddresses.length > 0 ? (
+            <div className="mt-3 flex flex-wrap items-center gap-4">
+              <QrCode value={networkAddresses[0]!} label={`Code for ${networkAddresses[0]}`} />
+              <div className="text-foreground">{networkAddresses.map((address) => <p key={address} className="flex items-center gap-1">{address}<CopyButton value={address} /></p>)}<p className="text-muted-foreground">Point the camera of your phone at the code to open it.</p></div>
+            </div>
+          ) : null}
           {visibility === 'network' && !hostKnown ? <p className="mt-2">The address appears here once the folder helper reports the network of this computer.</p> : null}
         </Notice>
       ) : null}
       {selected === 'public' ? (
         <Notice level="warning" title="Everyone on the internet will be able to open it">
-          <p>Everything the application shows without a sign-in becomes public, so check that it has a sign-in where it needs one. The dashboard, your databases and your other applications are never published. The steps are below.</p>
+          <p>{hasPassword ? 'Visitors have to enter your password first.' : 'Everything the application shows without a sign-in becomes public. If it has no sign-in of its own, set a password below first.'} The dashboard, your databases and your other applications are never published. The steps are below.</p>
         </Notice>
       ) : null}
 

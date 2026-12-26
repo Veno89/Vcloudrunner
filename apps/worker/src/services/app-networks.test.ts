@@ -68,3 +68,18 @@ test('a network can be removed although the proxy is attached again at that mome
   refusals = 100;
   await assert.rejects(service.remove('p1'), /active endpoints/);
 });
+
+test('a check of many projects asks Docker only once', async () => {
+  const members = ['caddy', 'apps-postgres'];
+  let lists = 0;
+  let searches = 0;
+  const calls: string[] = [];
+  const service = new AppNetworks({
+    listNetworks: async () => { lists += 1; return ['p1', 'p2', 'p3'].map((id) => ({ id, name: projectNetworkName(id), subnets: [], containerIds: id === 'p3' ? ['caddy'] : members })); },
+    findContainerByLabels: async (labels: Record<string, string>) => { searches += 1; return labels['com.docker.compose.service']!; },
+    connectToNetwork: async (network: string, container: string) => { calls.push(`${network} ${container}`); }
+  } as never);
+  const state = await service.readState();
+  for (const id of ['p1', 'p2', 'p3']) await service.ensure(id, state);
+  assert.deepEqual({ lists, searches, calls }, { lists: 1, searches: 2, calls: [`${projectNetworkName('p3')} apps-postgres`] });
+});

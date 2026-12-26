@@ -45,6 +45,7 @@ export interface StartContainerInput {
   files?: Array<{ path: string; content: string }>;
   /** True for images this platform generated: they never need root or extra privileges. */
   hardened: boolean;
+  command?: string[];
   healthCheck?: HealthCheckConfig;
   restartPolicy?: RestartPolicyName;
 }

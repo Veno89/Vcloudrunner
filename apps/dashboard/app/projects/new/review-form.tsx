@@ -1,10 +1,10 @@
 'use client';
 
 import { useMemo, useState, useTransition } from 'react';
-import Link from 'next/link';
+import Link from '@/components/link';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, Loader2, Rocket } from 'lucide-react';
-import type { ServiceCandidate } from '@vcloudrunner/project-analyzer';
+import type { ProjectAnalysis, ServiceCandidate } from '@vcloudrunner/project-analyzer';
 
 import { launchProject } from '@/app/hosting-actions';
 import { Notice } from '@/components/notice';
@@ -12,6 +12,7 @@ import { BuildFields, ResourceFields, StorageFields, TextField, type EditableSer
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { checkCapacity, type CapacitySource } from '@/lib/capacity';
+import { readCron } from '@/lib/cron';
 import { formatBytes } from '@/lib/format';
 import type { FolderImport } from '@/lib/hosting';
 import {
@@ -26,6 +27,7 @@ import {
   type PlannedSetting,
   type SettingChoice
 } from '@/lib/launch-plan';
+import { describeSchedule } from '@/lib/schedules';
 import { cn } from '@/lib/utils';
 
 const CHOICE_LABELS: Record<SettingChoice, string> = {
@@ -38,15 +40,25 @@ const CHOICE_LABELS: Record<SettingChoice, string> = {
   skip: 'Leave out'
 };
 
+/** What was looked at. From a repository there are no private files and no .env. */
+export type ReviewSource =
+  | { type: 'folder'; copy: FolderImport }
+  | { type: 'git'; repositoryUrl: string; branch: string; githubInstallationId?: number; analysis: ProjectAnalysis };
+
 interface ReviewFormProps {
-  source: FolderImport;
+  source: ReviewSource;
   capacity: CapacitySource;
   onBack: () => void;
 }
 
 export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
   const router = useRouter();
-  const analysis = source.analysis!;
+  const copy = source.type === 'folder' ? source.copy : null;
+  const analysis = source.type === 'folder' ? source.copy.analysis! : source.analysis;
+  const report = copy?.report;
+  const place = copy ? 'folder' : 'repository';
+  const tasks = useMemo(() => analysis.schedules.flatMap((job) => { const when = job.path ? readCron(job.schedule) : null; return when ? [{ ...when, name: job.name.slice(0, 64), path: job.path! }] : []; }), [analysis]);
+  const [createTasks, setCreateTasks] = useState(tasks.length > 0);
   // Happens when the folder around the project was chosen, which is easy to do in the folder window.
   const onlyInSubfolder = analysis.candidates.length === 1 && analysis.candidates[0]!.root !== '.' ? analysis.candidates[0]!.root : null;
   const presets = useMemo(() => resourcePresets(capacity.system?.docker.memoryBytes ?? null), [capacity]);
@@ -58,7 +70,7 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
   })));
   const [createDatabase, setCreateDatabase] = useState(Boolean(analysis.database?.required));
   const [createRedis, setCreateRedis] = useState(Boolean(analysis.redis?.required));
-  const [settings, setSettings] = useState<PlannedSetting[]>(() => planSettings(source));
+  const [settings, setSettings] = useState<PlannedSetting[]>(() => planSettings({ analysis, folderSettings: copy?.folderSettings ?? [] }));
   const [error, setError] = useState<string | null>(null);
   const [showMissing, setShowMissing] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -70,6 +82,9 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
   const needsRedis = analysis.redis !== null && chosen.some((candidate) => candidate.build.kind !== 'static');
   const servers = { createDatabase: databaseOn, createRedis: needsRedis && createRedis };
   const relevantSettings = chosen.every((candidate) => candidate.build.kind === 'static') ? settings.filter((setting) => setting.buildTime) : settings;
+  const hasWebPage = chosen.some((candidate) => candidate.kind === 'web');
+  // Tasks that are created do not need a warning any more.
+  const notices = analysis.notices.filter((notice) => notice.code !== 'schedules' || !createTasks || !hasWebPage || tasks.length < analysis.schedules.length);
   const missing = missingSettings(relevantSettings, servers);
   const required = relevantSettings.filter((setting) => setting.required && !comesFromServer(setting, servers));
   const taken = relevantSettings.filter((setting) => !setting.required && setting.choice !== 'skip');
@@ -106,13 +121,16 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
       }])));
       const result = await launchProject({
         name: name.trim(),
-        source: { type: 'folder', importId: source.id },
+        source: copy ? { type: 'folder', importId: copy.id }
+          : { type: 'git', repositoryUrl: (source as { repositoryUrl: string }).repositoryUrl, branch: (source as { branch: string }).branch, ...(source.type === 'git' && source.githubInstallationId ? { githubInstallationId: source.githubInstallationId } : {}) },
         services: definitions,
         settings: toLaunchSettings(relevantSettings, servers),
         databases: databaseOn && analysis.database
           ? [{ name: 'main', envKey: analysis.database.envKey, verifyTls: analysis.database.verifyTls, serviceNames: definitions.filter((service) => service.build?.kind !== 'static').map((service) => service.name) }]
           : [],
         ...(servers.createRedis && analysis.redis ? { redis: { envKey: analysis.redis.envKey } } : {}),
+        // The previous host used UTC, and the times stay what they were.
+        ...(createTasks && hasWebPage ? { schedules: tasks.map((task) => ({ ...task, method: 'GET' as const, secretSetting: relevantSettings.some((setting) => setting.key === 'CRON_SECRET') ? 'CRON_SECRET' : null, timeZone: 'UTC', enabled: true })) } : {}),
         localHttps: analysis.requiresHttps
       });
       if (result.ok) {
@@ -125,19 +143,19 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
 
   if (analysis.candidates.length === 0) {
     return (
-      <Notice level="warning" title="No supported application was found in this folder" actions={<Button type="button" variant="outline" size="sm" onClick={onBack}>Choose another folder</Button>}>
-        Vcloudrunner recognises websites with an index.html file, Node.js and Python projects, and folders with a Dockerfile. If the project is in a subfolder, choose that folder instead.
+      <Notice level="warning" title={`No supported application was found in this ${place}`} actions={<Button type="button" variant="outline" size="sm" onClick={onBack}>{copy ? 'Choose another folder' : 'Back'}</Button>}>
+        Vcloudrunner recognises websites with an index.html file, Node.js and Python projects, and folders with a Dockerfile.{copy ? ' If the project is in a subfolder, choose that folder instead.' : ''}
       </Notice>
     );
   }
 
   return (
     <form onSubmit={submit} className="space-y-8">
-      {source.existingProjects.length > 0 ? (
+      {copy && copy.existingProjects.length > 0 ? (
         <Notice
           level="warning"
-          title={`This folder already belongs to ${source.existingProjects.map((project) => project.name).join(' and ')}`}
-          actions={<Button asChild variant="outline" size="sm"><Link href={`/projects/${source.existingProjects[0]!.id}`}>Open {source.existingProjects[0]!.name}</Link></Button>}
+          title={`This folder already belongs to ${copy.existingProjects.map((project) => project.name).join(' and ')}`}
+          actions={<Button asChild variant="outline" size="sm"><Link href={`/projects/${copy.existingProjects[0]!.id}`}>Open {copy.existingProjects[0]!.name}</Link></Button>}
         >
           To publish changes, open that project and choose Update. Continue here only if you want a second, separate copy.
         </Notice>
@@ -146,17 +164,17 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
       <section className="space-y-4">
         <div className="max-w-sm"><TextField label="Name" value={name} onChange={setName} required /></div>
         <p className="text-sm text-muted-foreground">
-          {source.folderPath}: {source.fileCount.toLocaleString('en')} files, {formatBytes(source.sizeBytes)}.
-          {source.report && source.report.withheldFiles > 0 ? ` ${source.report.withheldFiles} private ${source.report.withheldFiles === 1 ? 'file was' : 'files were'} left out (${source.report.privateFiles.slice(0, 3).join(', ')}${source.report.privateFiles.length > 3 ? ' and others' : ''}).` : ''}
-          {source.report && source.report.unreadableFiles > 0 ? ` ${source.report.unreadableFiles} files could not be read, because another program uses them.` : ''}
+          {source.type === 'git' ? `${source.repositoryUrl}, branch ${source.branch}` : `${source.copy.folderPath}: ${source.copy.fileCount.toLocaleString('en')} files, ${formatBytes(source.copy.sizeBytes)}.`}
+          {report && report.withheldFiles > 0 ? ` ${report.withheldFiles} private ${report.withheldFiles === 1 ? 'file was' : 'files were'} left out (${report.privateFiles.slice(0, 3).join(', ')}${report.privateFiles.length > 3 ? ' and others' : ''}).` : ''}
+          {report && report.unreadableFiles > 0 ? ` ${report.unreadableFiles} files could not be read, because another program uses them.` : ''}
         </p>
       </section>
 
       <section aria-labelledby="applications" className="space-y-3">
         <div>
           <h2 id="applications" className="text-base font-semibold">{analysis.needsChoice && !onlyInSubfolder ? 'What should run here?' : 'What was found'}</h2>
-          {analysis.needsChoice && !onlyInSubfolder ? <p className="text-sm text-muted-foreground">This folder contains several things that can run. The suggestion is selected. Change it if you meant something else.</p> : null}
-          {onlyInSubfolder ? <p className="text-sm text-muted-foreground">It is in the subfolder &quot;{onlyInSubfolder}&quot;. If you meant another project, choose the folder of that project itself.</p> : null}
+          {analysis.needsChoice && !onlyInSubfolder ? <p className="text-sm text-muted-foreground">This {place} contains several things that can run. The suggestion is selected. Change it if you meant something else.</p> : null}
+          {onlyInSubfolder ? <p className="text-sm text-muted-foreground">It is in the subfolder &quot;{onlyInSubfolder}&quot;. {copy ? ' If you meant another project, choose the folder of that project itself.' : ''}</p> : null}
         </div>
         <ul className="divide-y rounded-lg border bg-card">
           {analysis.candidates.map((candidate) => {
@@ -239,14 +257,27 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
         </section>
       ) : null}
 
+      {tasks.length > 0 && hasWebPage ? (
+        <section aria-labelledby="tasks" className="space-y-3">
+          <h2 id="tasks" className="text-base font-semibold">Scheduled tasks</h2>
+          <label className="flex items-start gap-3 rounded-lg border bg-card px-4 py-3">
+            <input type="checkbox" className="mt-1 h-4 w-4 accent-[hsl(var(--primary))]" checked={createTasks} onChange={(event) => setCreateTasks(event.target.checked)} />
+            <span>
+              <span className="block font-medium">Create the {tasks.length === 1 ? 'scheduled task' : `${tasks.length} scheduled tasks`} from the previous host</span>
+              <span className="block text-sm text-muted-foreground">{tasks.map((task) => `${task.path}, ${describeSchedule(task).toLowerCase()}${task.time ? ' (UTC)' : ''}`).join('. ')}. You can change them later under Settings.</span>
+            </span>
+          </label>
+        </section>
+      ) : null}
+
       {warnings.length > 0 ? (
         <section aria-label="Room on this computer" className="space-y-2">
           {warnings.map((warning) => <Notice key={warning.id} level={warning.level} title={warning.title}>{warning.detail}</Notice>)}
         </section>
       ) : null}
-      {analysis.notices.length > 0 ? (
+      {notices.length > 0 ? (
         <section aria-label="Good to know" className="space-y-2">
-          {analysis.notices.map((notice) => <Notice key={notice.code} level={notice.level} title={notice.title}>{notice.detail}</Notice>)}
+          {notices.map((notice) => <Notice key={notice.code} level={notice.level} title={notice.title}>{notice.detail}</Notice>)}
         </section>
       ) : null}
 
@@ -254,7 +285,7 @@ export function ReviewForm({ source, capacity, onBack }: ReviewFormProps) {
         <Button type="submit" size="lg" disabled={pending || selected.length === 0 || name.trim() === ''}>
           {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Rocket className="h-4 w-4" />}{pending ? 'Preparing' : 'Deploy'}
         </Button>
-        <Button type="button" variant="ghost" size="lg" disabled={pending} onClick={onBack}>Choose another folder</Button>
+        <Button type="button" variant="ghost" size="lg" disabled={pending} onClick={onBack}>{copy ? 'Choose another folder' : 'Back'}</Button>
         {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
       </div>
     </form>

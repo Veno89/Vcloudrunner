@@ -219,6 +219,8 @@ export const projects = pgTable('projects', {
   visibility: varchar('visibility', { length: 16 }).$type<ProjectVisibility>().notNull().default('local'),
   networkPort: integer('network_port'),
   localHttps: boolean('local_https').notNull().default(false),
+  /** Other devices have to enter a password before the application sees them. */
+  accessPasswordHash: text('access_password_hash'),
   /** Deploys new commits of the branch by itself. */
   autoDeploy: boolean('auto_deploy').notNull().default(false),
   autoDeployCommit: varchar('auto_deploy_commit', { length: 64 }),
@@ -652,3 +654,10 @@ export const projectDatabaseRestoreRequests = pgTable('project_database_restore_
   projectDatabaseRestoreRequestsBackupArtifactIdx: index('project_database_restore_requests_backup_artifact_idx')
     .on(table.backupArtifactId)
 }));
+
+/** The last messages of a version that was replaced. Docker forgets them together with the container. */
+export const savedLogs = pgTable('saved_logs', {
+  deploymentId: uuid('deployment_id').primaryKey().references(() => deployments.id, { onDelete: 'cascade' }),
+  content: text('content').notNull(),
+  savedAt: timestamp('saved_at', { withTimezone: true }).defaultNow().notNull()
+});

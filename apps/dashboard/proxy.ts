@@ -2,8 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 const PUBLIC_PATHS = [
   '/sign-in',
-  '/register',
-  '/api'
+  '/register'
 ];
 
 const SESSION_COOKIE_NAME = 'vcloudrunner_dashboard_session';
@@ -35,7 +34,8 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
+  // The API routes check the session themselves. Next.js would also cut off large files that pass through here.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.).*)'
+    '/((?!api/|_next/static|_next/image|favicon.ico|.*\\.).*)'
   ]
 };

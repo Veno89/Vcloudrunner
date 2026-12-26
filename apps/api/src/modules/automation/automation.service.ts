@@ -1,6 +1,3 @@
-import { request } from 'node:http';
-
-import { deriveInternalToken } from '@vcloudrunner/shared-types/sealed';
 import { and, asc, desc, eq, lte } from 'drizzle-orm';
 
 import { env } from '../../config/env.js';
@@ -11,10 +8,10 @@ import type { WorkerRuntime } from '../../services/worker-runtime.client.js';
 import { nextRun } from '../backups/backup-schedule.js';
 import type { DeploymentsService } from '../deployments/deployments.service.js';
 import type { EnvironmentService } from '../environment/environment.service.js';
+import { sendToApplication } from './application-request.js';
 
 const SCHEDULE_TICK_MS = 20_000;
 const GIT_TICK_MS = 2 * 60_000;
-const REQUEST_TIMEOUT_MS = 5 * 60_000;
 
 export interface ScheduledRequestInput {
   name: string;
@@ -36,28 +33,6 @@ export function nextRequestAt(input: Pick<ScheduledRequestInput, 'intervalMinute
   if (!input.enabled) return null;
   if (input.intervalMinutes) return new Date(now + input.intervalMinutes * 60_000);
   return input.frequency && input.time ? new Date(nextRun({ frequency: input.frequency, weekday: input.weekday, time: input.time, timeZone: input.timeZone }, now)) : null;
-}
-
-/** Sends a request to an application through a listener of the proxy that only this service may use. */
-function sendToApplication(input: { host: string; path: string; method: string; bearer: string | null }): Promise<{ status: number; text: string }> {
-  return new Promise((resolve, reject) => {
-    const outgoing = request(env.APPS_INTERNAL_URL, {
-      method: input.method, path: input.path, timeout: REQUEST_TIMEOUT_MS,
-      headers: {
-        host: input.host, 'user-agent': 'vcloudrunner-schedule', 'x-vcloudrunner-internal': deriveInternalToken(env.ENCRYPTION_KEY, 'application-request'),
-        ...(input.bearer ? { authorization: `Bearer ${input.bearer}` } : {}), ...(input.method === 'POST' ? { 'content-length': '0' } : {})
-      }
-    }, (response) => {
-      let text = '';
-      response.setEncoding('utf8');
-      response.on('data', (chunk: string) => { if (text.length < 500) text += chunk; });
-      response.on('end', () => resolve({ status: response.statusCode ?? 0, text: text.slice(0, 500) }));
-      response.on('error', reject);
-    });
-    outgoing.on('timeout', () => outgoing.destroy(new Error('No answer within 5 minutes')));
-    outgoing.on('error', reject);
-    outgoing.end();
-  });
 }
 
 interface AutomationDependencies {
@@ -185,6 +160,21 @@ export class AutomationService {
     // Starts from the current commit, so switching it on does not deploy anything by itself.
     const commit = enabled ? await this.readHead(project) : null;
     await this.db.update(projects).set({ autoDeploy: enabled, autoDeployCommit: commit, autoDeployError: null, autoDeployCheckedAt: enabled ? new Date(this.now()) : null }).where(eq(projects.id, projectId));
+  }
+
+  /** Where the next version comes from. The running one is not touched. */
+  async changeSource(projectId: string, input: { repositoryUrl: string; branch: string } | { image: string }) {
+    const project = await this.db.query.projects.findFirst({ where: eq(projects.id, projectId) });
+    if (!project) throw new ProjectNotFoundError();
+    if (project.sourceType !== ('image' in input ? 'image' : 'git')) throw new AutomationNotPossibleError('This project gets its files from another kind of source.');
+    // A typing mistake is easier to correct now than after a failed update.
+    if ('image' in input) {
+      await this.db.update(projects).set({ sourceImage: input.image, updatedAt: new Date(this.now()) }).where(eq(projects.id, projectId));
+    } else {
+      const next = { gitRepositoryUrl: input.repositoryUrl, defaultBranch: input.branch };
+      await this.readHead({ ...project, ...next });
+      await this.db.update(projects).set({ ...next, updatedAt: new Date(this.now()) }).where(eq(projects.id, projectId));
+    }
   }
 
   private async readHead(project: typeof projects.$inferSelect) {

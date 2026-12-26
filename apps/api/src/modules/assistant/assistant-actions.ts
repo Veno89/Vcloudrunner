@@ -180,7 +180,7 @@ const BUILD_LABELS = {
   healthCheckPath: 'Health check path', systemPackages: 'System packages'
 } as const satisfies Partial<Record<keyof ServiceBuildConfig, string>>;
 
-const NEW_SERVICE: Omit<ProjectServiceDefinition, 'name' | 'exposure'> = { kind: 'web', sourceRoot: '.', runtime: { containerPort: 3000, memoryMb: 512, cpuMillicores: 500 } };
+const NEW_SERVICE: Omit<ProjectServiceDefinition, 'name' | 'exposure'> = { kind: 'web', sourceRoot: '.', runtime: { containerPort: 3000, memoryMb: 512, cpuMillicores: 1000 } };
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 /** What takes the place of a secret in everything that is sent to Claude. */
 const HIDDEN = '••••••';
@@ -269,7 +269,7 @@ function draftAction(action: ActionInput, context: ActionContext): Draft {
   switch (action.type) {
     case 'clean-up-storage':
       return {
-        title: 'Free disk space', details: ['Removes old versions, build caches and copies that nothing uses any more.'],
+        title: 'Free disk space', details: ['Removes old versions and copies that nothing uses any more. Docker keeps its build cache: Settings, Disk space shows how to empty it.'],
         run: async (call) => {
           const removed = await call<{ versions: number }>('POST', '/platform/storage/cleanup');
           return `${removed.versions} old versions were removed.`;

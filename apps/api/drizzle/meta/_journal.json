@@ -267,6 +267,13 @@
       "when": 1777478400000,
       "tag": "0037_automation",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798322431902,
+      "tag": "0038_access_and_logs",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import Link from '@/components/link';
 import { notFound } from 'next/navigation';
 import { ChevronLeft } from 'lucide-react';
 
@@ -8,6 +8,7 @@ import { ActionButton } from '@/components/action-button';
 import { AutoRefresh } from '@/components/auto-refresh';
 import { DeleteBackup, RestoreProject, UnlockBackup } from '@/components/backup-forms';
 import { KeepLast } from '@/components/keep-last';
+import { LocalTime } from '@/components/local-time';
 import { Notice } from '@/components/notice';
 import { PageHeader } from '@/components/page-header';
 import { PageLayout } from '@/components/page-layout';
@@ -42,7 +43,7 @@ export default async function BackupPage(props: { params: Promise<{ id: string }
         <div className="space-y-8">
           <div className="space-y-4">
             <Link href="/backups" className="inline-flex items-center gap-1 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ChevronLeft className="h-4 w-4" />Backups</Link>
-            <PageHeader title={backup.status === 'ready' ? `Backup from ${formatAgo(backup.madeAt)}` : 'Backup'} description={backup.status === 'ready' ? `${new Date(backup.madeAt).toISOString().slice(0, 16).replace('T', ' ')} UTC, ${formatBytes(backup.sizeBytes)}` : undefined} />
+            <PageHeader title={backup.status === 'ready' ? `Backup from ${formatAgo(backup.madeAt)}` : 'Backup'} description={backup.status === 'ready' ? <><LocalTime value={backup.madeAt} />, {formatBytes(backup.sizeBytes)}</> : undefined} />
           </div>
 
           {backup.step ? <Notice title="In progress">{backup.step}</Notice> : null}

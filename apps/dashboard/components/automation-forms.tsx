@@ -67,7 +67,7 @@ function ScheduleRow({ projectId, schedule, onEdit }: { projectId: string; sched
       <Icon className={`h-4 w-4 shrink-0 ${!schedule.enabled || !schedule.lastRunAt ? 'text-muted-foreground' : schedule.lastError ? 'text-danger' : 'text-success'}`} aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <p className="font-medium">{schedule.name}</p>
-        <p className="break-all text-sm text-muted-foreground">{schedule.enabled ? describeSchedule(schedule) : 'Switched off'}, <span className="font-mono text-[0.8125rem]">{schedule.path}</span></p>
+        <p className="break-all text-sm text-muted-foreground">{schedule.enabled ? `${describeSchedule(schedule)}${schedule.time && !schedule.intervalMinutes && schedule.timeZone === 'UTC' ? ' UTC' : ''}` : 'Switched off'}, <span className="font-mono text-[0.8125rem]">{schedule.path}</span></p>
         <p className={`text-sm ${schedule.lastError ? 'text-danger' : 'text-muted-foreground'}`}>{schedule.lastRunAt ? `${schedule.lastError ?? 'Worked'}, ${formatAgo(schedule.lastRunAt)}` : 'Has not run yet'}</p>
       </div>
       <div className="flex gap-1">

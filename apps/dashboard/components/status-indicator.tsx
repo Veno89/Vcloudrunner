@@ -13,6 +13,7 @@ const ICONS: Record<AppStatusKey, LucideIcon> = {
   'not-deployed': CircleDashed,
   failed: XCircle,
   unhealthy: TriangleAlert,
+  silent: CircleSlash,
   offline: CircleSlash,
   unknown: HelpCircle
 };

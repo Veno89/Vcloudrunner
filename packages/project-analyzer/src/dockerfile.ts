@@ -14,6 +14,10 @@ export interface GenerateDockerfileInput {
   sourceRoot: string;
   port: number;
   volumes?: readonly ServiceVolume[];
+  /** Files that decide which packages are installed, see `findInstallFiles`. They are copied first. */
+  installFiles?: readonly string[] | null;
+  /** Name of the place where a framework keeps results for the next build of the same service. */
+  buildCache?: { id: string; startEmpty: boolean };
 }
 
 /** Writes a script without any quoting issues, whatever the command contains. */
@@ -60,12 +64,51 @@ const CACHE_MOUNTS = [
   '--mount=type=cache,id=vcloudrunner-npm,target=/home/node/.npm,uid=1000,gid=1000'
 ].join(' ');
 
+/** One COPY for each folder, because Docker would otherwise put all files into the same one. */
+function copyInstallFiles(paths: readonly string[], owner: string): string[] {
+  const folders = new Map<string, string[]>();
+  for (const path of paths) {
+    const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '.';
+    folders.set(folder, [...(folders.get(folder) ?? []), path]);
+  }
+  return [...folders].map(([folder, names]) => `COPY --chown=${owner} ${JSON.stringify([...names, folder === '.' ? './' : `./${folder}/`])}`);
+}
+
+/** Copies the project and installs its packages, in the order that lets Docker reuse the most. */
+function copyAndInstall(input: GenerateDockerfileInput, owner: string, mounts: string): string[] {
+  const { build, installFiles } = input;
+  const copyProject = `COPY --chown=${owner} . .`;
+  if (!build.installCommand) {
+    return [copyProject];
+  }
+  const install = [script(`${SCRIPTS}/install.sh`, commandScript(APP, build.installCommand, false)), `RUN ${mounts} ${SCRIPTS}/install.sh`];
+  return installFiles?.length ? [...copyInstallFiles(installFiles, owner), ...install, copyProject] : [copyProject, ...install];
+}
+
+/**
+ * Only the compiled parts. Next.js also keeps answers of other servers in this folder, and those must be
+ * fresh in every build. What is mounted here does not become part of the stored version.
+ */
+function nextCacheMounts(input: GenerateDockerfileInput, directory: string) {
+  if (input.build.framework !== 'Next.js' || !input.buildCache) {
+    return null;
+  }
+  const { id, startEmpty } = input.buildCache;
+  const folders = ['webpack', 'turbopack'].map((name) => ({ name, path: `${directory}/.next/cache/${name}` }));
+  return {
+    prepare: `RUN mkdir -p ${folders.map((folder) => `"${folder.path}"`).join(' ')}`,
+    mounts: folders.map((folder) => `--mount=type=cache,id=${id}-${folder.name},target=${folder.path},uid=1000,gid=1000,sharing=locked`).join(' '),
+    empty: startEmpty ? folders.map((folder) => `find "${folder.path}" -mindepth 1 -delete`) : []
+  };
+}
+
 const SECRET_MOUNT = '--mount=type=secret,id=vcloudrunner_env,uid=1000,required=false';
 
 function nodeSteps(input: GenerateDockerfileInput): string[] {
   const { build, sourceRoot } = input;
   const directory = serviceDirectory(sourceRoot, build.useProjectRoot === true);
   const setup = packageManagerSetup(build);
+  const next = nextCacheMounts(input, directory);
 
   return [
     `FROM node:${build.runtimeVersion ?? DEFAULT_NODE_VERSION}-slim AS app`,
@@ -77,19 +120,14 @@ function nodeSteps(input: GenerateDockerfileInput): string[] {
     'ENV NEXT_TELEMETRY_DISABLED=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false',
     'USER node',
     `WORKDIR ${APP}`,
-    'COPY --chown=node:node . .',
-    ...(build.installCommand
-      ? [
-          script(`${SCRIPTS}/install.sh`, commandScript(APP, build.installCommand, false)),
-          `RUN ${CACHE_MOUNTS} ${SCRIPTS}/install.sh`
-        ]
-      : []),
+    ...copyAndInstall(input, 'node:node', CACHE_MOUNTS),
     ...(build.buildCommand
       ? [
-          script(`${SCRIPTS}/build.sh`, commandScript(directory, build.buildCommand, true)),
+          ...(next ? [next.prepare] : []),
+          script(`${SCRIPTS}/build.sh`, commandScript(directory, [...(next?.empty ?? []), build.buildCommand].join('\n'), true)),
           // Changing a setting must rebuild the app, but secrets are not part of the layer cache key.
           'ARG VCLOUDRUNNER_ENV_REVISION=none',
-          `RUN ${CACHE_MOUNTS} ${SECRET_MOUNT} VCLOUDRUNNER_ENV_REVISION=$VCLOUDRUNNER_ENV_REVISION ${SCRIPTS}/build.sh`
+          `RUN ${CACHE_MOUNTS}${next ? ` ${next.mounts}` : ''} ${SECRET_MOUNT} VCLOUDRUNNER_ENV_REVISION=$VCLOUDRUNNER_ENV_REVISION ${SCRIPTS}/build.sh`
         ]
       : [])
   ];
@@ -177,13 +215,7 @@ function pythonSteps(input: GenerateDockerfileInput): string[] {
     'ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PATH="/home/app/.local/bin:$PATH"',
     'USER app',
     `WORKDIR ${APP}`,
-    'COPY --chown=app:app . .',
-    ...(build.installCommand
-      ? [
-          script(`${SCRIPTS}/install.sh`, commandScript(APP, build.installCommand, false)),
-          `RUN --mount=type=cache,id=vcloudrunner-pip,target=/home/app/.cache/pip,uid=1000,gid=1000 ${SCRIPTS}/install.sh`
-        ]
-      : []),
+    ...copyAndInstall(input, 'app:app', '--mount=type=cache,id=vcloudrunner-pip,target=/home/app/.cache/pip,uid=1000,gid=1000'),
     ...startSteps(input, 'app:app')
   ];
 }

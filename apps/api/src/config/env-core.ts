@@ -85,6 +85,10 @@ export const EnvSchema = z.object({
   APPS_INTERNAL_URL: z.string().url().default('http://caddy:8082'),
   APPS_PUBLIC_PORT: envInteger(z.number().int().min(1).max(65535), 80),
   APPS_PUBLIC_HTTPS_PORT: envInteger(z.number().int().min(1).max(65535), 443),
+  /** Where database programs on this computer connect, while that is switched on. */
+  APPS_DATABASE_PORT: envInteger(z.number().int().min(1).max(65535), 5433),
+  /** The same ports as other devices see them, for example 8200-8229. */
+  APPS_NETWORK_PORTS: z.string().regex(/^\d{2,5}-\d{2,5}$/).default('8100-8129'),
   APP_NETWORK_PORT_START: envInteger(z.number().int().min(1).max(65535), 8100),
   APP_NETWORK_PORT_END: envInteger(z.number().int().min(1).max(65535), 8129),
   WORKER_INTERNAL_URL: z.string().url().default('http://localhost:4100'),
@@ -92,13 +96,15 @@ export const EnvSchema = z.object({
   SNAPSHOT_DIR: z.string().default('.tmp/snapshots'),
   BACKUP_DIR: z.string().default('.tmp/backups'),
   ALLOW_REGISTRATION: envBoolean(false),
+  /** Asks GitHub once a day for a newer version of Vcloudrunner. */
+  UPDATE_CHECK: envBoolean(true),
   MANAGED_POSTGRES_ADMIN_URL: z.string().default(''),
   MANAGED_POSTGRES_RUNTIME_HOST: z.string().default(''),
   MANAGED_POSTGRES_RUNTIME_PORT: envInteger(z.number().int().min(1).max(65535), 5432),
   MANAGED_POSTGRES_RUNTIME_SSL_MODE: z.enum(['disable', 'prefer', 'require']).default('disable'),
   DEPLOYMENT_DEFAULT_CONTAINER_PORT: envInteger(z.number().int().min(1).max(65535), 3000),
   DEPLOYMENT_DEFAULT_MEMORY_MB: envInteger(z.number().int().min(64), 512),
-  DEPLOYMENT_DEFAULT_CPU_MILLICORES: envInteger(z.number().int().min(100), 500),
+  DEPLOYMENT_DEFAULT_CPU_MILLICORES: envInteger(z.number().int().min(100), 1000),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   DB_POOL_MAX: envInteger(z.number().int().min(1), 20),
   DB_POOL_IDLE_TIMEOUT_MS: envInteger(z.number().int().min(1000), 30000),

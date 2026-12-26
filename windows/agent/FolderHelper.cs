@@ -66,23 +66,57 @@ namespace Vcloudrunner
             using (new FileStream(Path.Combine(home, "agent.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
             {
                 int failures = 0;
+                Outage outage = new Outage();
                 while (true)
                 {
                     try
                     {
                         Dictionary<string, string> task = Poll();
                         failures = 0;
-                        if (task != null) Handle(task);
+                        outage.End();
+                        if (task != null) using (new System.Threading.Timer(delegate { SayAlive(); }, null, AliveInterval, AliveInterval)) Handle(task);
                     }
                     catch (Exception error)
                     {
                         // The platform restarts from time to time. Wait a little longer each time.
                         failures++;
                         if (failures == 3 || failures % 200 == 0) Log("platform not reachable: " + error.Message);
-                        Thread.Sleep(Math.Min(15000, 1000 * failures));
+                        int pause = Math.Min(15000, 1000 * failures);
+                        Thread.Sleep(pause);
+                        if (outage.IsWorthSaying(pause))
+                            Notifications.Show("Vcloudrunner is not running", "Your applications cannot be opened at the moment. Double-click Vcloudrunner on the desktop to start it.");
                     }
                 }
             }
+        }
+
+        // A window that waits for the person, or a large copy, must not look like a helper that is gone.
+        const int AliveInterval = 10000;
+
+        static void SayAlive()
+        {
+            try { Send("POST", "/alive", HostInformation.ToJson(), 5000); }
+            catch (Exception) { } // The next message tells.
+        }
+
+        // The version in the program folder, and the one that the person went back from.
+        internal static string DescribeVersion()
+        {
+            return ",\"programVersion\":" + Json(ReadVersion("program.txt")) + ",\"skippedVersion\":" + Json(ReadVersion("skipped-update.txt"));
+        }
+
+        static string ReadVersion(string name)
+        {
+            try
+            {
+                using (StreamReader reader = new StreamReader(Path.Combine(home ?? "", name)))
+                {
+                    string line = (reader.ReadLine() ?? "").Trim();
+                    return Regex.IsMatch(line, "^[0-9a-f]{40}$") ? line : null;
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
 
         // ---- Talking to the platform ----
@@ -297,6 +331,26 @@ namespace Vcloudrunner
             if (home == null) return; // Not running, only tested.
             try { File.AppendAllText(Path.Combine(home, "agent.log"), DateTime.Now.ToString("s") + " " + message + Environment.NewLine); }
             catch (IOException) { }
+        }
+    }
+
+    // Counts only the time that this program itself waited. A computer that slept for a night has not been
+    // without the platform for a night.
+    public class Outage
+    {
+        const int Limit = 5 * 60 * 1000;
+        int waited;
+        bool said;
+
+        public void End() { waited = 0; said = false; }
+
+        // True once for each outage.
+        public bool IsWorthSaying(int milliseconds)
+        {
+            waited += milliseconds;
+            if (said || waited < Limit) return false;
+            said = true;
+            return true;
         }
     }
 
@@ -1573,7 +1627,7 @@ namespace Vcloudrunner
                     + ",\"operatingSystem\":" + FolderHelper.Json("Windows " + (Environment.OSVersion.Version.Build >= 22000 ? "11" : "10"))
                     + ",\"cpuPercent\":" + cpu + ",\"memoryTotalBytes\":" + memory.Total + ",\"memoryFreeBytes\":" + memory.Free
                     + ",\"diskTotalBytes\":" + drive.TotalSize + ",\"diskFreeBytes\":" + drive.AvailableFreeSpace
-                    + ",\"lanAddresses\":[" + string.Join(",", LanAddresses().ToArray()) + "]}}";
+                    + ",\"lanAddresses\":[" + string.Join(",", LanAddresses().ToArray()) + "]" + FolderHelper.DescribeVersion() + "}}";
             }
             catch (Exception) { return "{}"; }
         }

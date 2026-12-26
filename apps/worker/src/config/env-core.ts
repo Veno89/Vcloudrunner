@@ -53,7 +53,7 @@ export const WorkerEnvSchema = z.object({
   RECONCILE_INTERVAL_MS: envInteger(z.number().int().min(5000), 30000),
   DEPLOYMENT_DEFAULT_CONTAINER_PORT: envInteger(z.number().int().min(1).max(65535), 3000),
   DEPLOYMENT_DEFAULT_MEMORY_MB: envInteger(z.number().int().min(64), 512),
-  DEPLOYMENT_DEFAULT_CPU_MILLICORES: envInteger(z.number().int().min(100), 500),
+  DEPLOYMENT_DEFAULT_CPU_MILLICORES: envInteger(z.number().int().min(100), 1000),
   DEPLOYMENT_EXECUTION_TIMEOUT_MS: envInteger(z.number().int().min(60000), 1200000),
   DEPLOYMENT_STUCK_RECOVERY_INTERVAL_MS: envInteger(z.number().int().min(60000), 300000),
   DEPLOYMENT_STUCK_QUEUED_MAX_AGE_MINUTES: envInteger(z.number().int().min(1), 30),

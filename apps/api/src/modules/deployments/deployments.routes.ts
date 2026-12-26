@@ -47,7 +47,8 @@ const controlBodySchema = z.object({
 const runtimeLogsQuerySchema = z.object({
   serviceName: z.string().min(1).max(32).optional(),
   tail: z.coerce.number().int().min(1).max(2000).default(300),
-  since: z.coerce.number().int().min(0).optional()
+  since: z.coerce.number().int().min(0).optional(),
+  previous: z.enum(['true', 'false']).transform((value) => value === 'true').optional()
 });
 
 const redeployBodySchema = z.object({ noCache: z.boolean().optional() });
@@ -117,6 +118,15 @@ export const createDeploymentsRoutes = (
     await ensureProjectAccess(projectsService, { projectId, actor });
     const deployments = await deploymentsService.listDeployments(projectId);
     return { data: deployments };
+  });
+
+  app.post('/projects/:projectId/apply', async (request, reply) => {
+    const actor = requireActor(request);
+    const { projectId } = projectIdParamsSchema.parse(request.params);
+
+    requireScope(actor, 'deployments:write');
+    await ensureProjectAccess(projectsService, { projectId, actor });
+    return reply.code(201).send({ data: await deploymentsService.applyWaitingChanges({ projectId, correlationId: request.id }) });
   });
 
   app.post('/projects/:projectId/deployments/:deploymentId/cancel', async (request, reply) => {

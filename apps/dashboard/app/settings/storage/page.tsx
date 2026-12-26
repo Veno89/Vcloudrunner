@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import Link from '@/components/link';
 import type { StorageUsage } from '@vcloudrunner/shared-types';
 
 import { CleanUpButton, RemoveFilesButton } from '@/components/clean-up-button';

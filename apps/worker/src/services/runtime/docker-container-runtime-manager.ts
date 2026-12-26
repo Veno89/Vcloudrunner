@@ -17,13 +17,14 @@ import type {
 
 const MANAGED_FILTER = `${DOCKER_LABELS.managed}=true`;
 const DEFAULT_STOP_TIMEOUT_SECONDS = 15;
+const START_CHECK_SECONDS = 2;
 
 function hasStatus(error: unknown, ...statusCodes: number[]) {
   const statusCode = (error as { statusCode?: unknown } | null)?.statusCode;
   return typeof statusCode === 'number' && statusCodes.includes(statusCode);
 }
 
-function decodeMultiplexed(buffer: Buffer): string {
+export function decodeMultiplexed(buffer: Buffer): string {
   const parts: Buffer[] = [];
   let offset = 0;
 
@@ -183,6 +184,7 @@ export class DockerContainerRuntimeManager implements ContainerRuntimeManager {
     const container = await this.docker.createContainer({
       name: input.name,
       Image: input.imageTag,
+      ...(input.command ? { Cmd: input.command } : {}),
       Env: Object.entries(input.env).map(([key, value]) => `${key}=${value}`),
       Labels: input.labels,
       ExposedPorts: { [`${input.containerPort}/tcp`]: {} },
@@ -196,8 +198,10 @@ export class DockerContainerRuntimeManager implements ContainerRuntimeManager {
               Interval: input.healthCheck.intervalSeconds * 1_000_000_000,
               Timeout: input.healthCheck.timeoutSeconds * 1_000_000_000,
               Retries: input.healthCheck.retries,
-              StartPeriod: input.healthCheck.startPeriodSeconds * 1_000_000_000
-            }
+              StartPeriod: input.healthCheck.startPeriodSeconds * 1_000_000_000,
+              // Otherwise the first check, and with it the end of a deployment, would wait for a whole interval.
+              StartInterval: Math.min(START_CHECK_SECONDS, input.healthCheck.intervalSeconds) * 1_000_000_000
+            } as Docker.HealthConfig
           }
         : {}),
       HostConfig: {

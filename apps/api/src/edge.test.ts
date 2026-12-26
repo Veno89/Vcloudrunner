@@ -73,3 +73,28 @@ test('a port that no application uses is closed at once, and a lost connection e
   edge.close();
   target.close();
 });
+
+test('a guarded port lets nobody through while it is closed or nobody answers', async () => {
+  const target = createServer((socket) => socket.end('hello')).listen(0, '127.0.0.1');
+  await once(target, 'listening');
+  let answer: () => Promise<boolean> = async () => true;
+  const edge = createEdge({ host: '127.0.0.1', targetPort: portOf(target), patienceMs: 0, isOpen: () => answer() }).listen(0, '127.0.0.1');
+  await once(edge, 'listening');
+  const visit = async () => {
+    const socket = connect(portOf(edge), '127.0.0.1');
+    let text = '';
+    socket.on('data', (part) => { text += part; }).on('error', () => undefined);
+    await once(socket, 'close');
+    return text;
+  };
+  try {
+    assert.equal(await visit(), 'hello');
+    answer = async () => false;
+    assert.equal(await visit(), '');
+    answer = async () => { throw new Error('the platform is starting'); };
+    assert.equal(await visit(), '');
+  } finally {
+    edge.close();
+    target.close();
+  }
+});

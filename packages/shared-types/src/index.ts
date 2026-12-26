@@ -58,10 +58,18 @@ export function createRedisService(): ProjectServiceDefinition {
       containerPort: REDIS_PORT,
       memoryMb: 256,
       cpuMillicores: 500,
-      healthCheck: { command: 'redis-cli ping | grep -q PONG', intervalSeconds: 10, timeoutSeconds: 3, retries: 3, startPeriodSeconds: 5 }
+      healthCheck: { command: 'redis-cli ping | grep -q PONG', intervalSeconds: 60, timeoutSeconds: 3, retries: 3, startPeriodSeconds: 30 }
     },
     volumes: [{ name: 'data', mountPath: '/data' }]
   };
+}
+
+/** At most a minute of changes is lost in a power cut. Without this it can be an hour. */
+export const REDIS_COMMAND = ['redis-server', '--save', '60', '1'];
+
+/** The server that the platform adds to a project, and not one that a project brings itself. */
+export function isOwnRedis(service: { name: string; image?: string; volumes?: readonly ServiceVolume[] }) {
+  return service.name === REDIS_SERVICE_NAME && /^redis:/.test(service.image ?? '') && (service.volumes ?? []).some((volume) => volume.mountPath === '/data');
 }
 
 export interface ProjectServiceTarget {
@@ -230,6 +238,8 @@ export interface DeploymentJobPayload {
   publicRouteHosts?: string[];
   build?: ServiceBuildConfig;
   volumes?: ServiceVolume[];
+  /** Instead of what the image would start by itself. */
+  command?: string[];
   /** Ignore the layer cache for this build. */
   noCache?: boolean;
   /** Encrypted DeploymentJobSecrets. Decrypted values never enter the queue. */
