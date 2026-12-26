@@ -136,31 +136,21 @@ export class ProjectDomainRemovalNotAllowedError extends DomainError {
   }
 }
 
-export class ProjectDomainDeactivationFailedError extends DomainError {
-  constructor(host: string) {
-    super(
-      'PROJECT_DOMAIN_DEACTIVATION_FAILED',
-      `The live route for ${host} could not be detached right now`,
-      503
-    );
-  }
-}
-
 export class ProjectDatabaseAlreadyExistsError extends DomainError {
   constructor() {
     super('PROJECT_DATABASE_ALREADY_EXISTS', 'Project database name is already in use', 409);
   }
 }
 
-export class ProjectDatabaseNotFoundError extends DomainError {
-  constructor() {
-    super('PROJECT_DATABASE_NOT_FOUND', 'Project database not found', 404);
+export class ProjectDatabaseNotCreatedError extends DomainError {
+  constructor(detail: string) {
+    super('PROJECT_DATABASE_NOT_CREATED', `The database could not be created, so nothing was started. ${detail}`.trim(), 503);
   }
 }
 
-export class ProjectDatabaseProvisioningUnavailableError extends DomainError {
-  constructor(message = 'Managed Postgres provisioning is not configured yet') {
-    super('PROJECT_DATABASE_PROVISIONING_UNAVAILABLE', message, 503);
+export class ProjectDatabaseNotFoundError extends DomainError {
+  constructor() {
+    super('PROJECT_DATABASE_NOT_FOUND', 'Project database not found', 404);
   }
 }
 
@@ -194,151 +184,9 @@ export class ProjectDatabaseCredentialRotationFailedError extends DomainError {
   }
 }
 
-export class ProjectDatabaseRecoveryCheckNotAllowedError extends DomainError {
-  constructor() {
-    super(
-      'PROJECT_DATABASE_RECOVERY_CHECK_NOT_ALLOWED',
-      'Recovery checks can only be recorded after an external backup plan has been documented for this managed database',
-      409
-    );
-  }
-}
-
-export class ProjectDatabaseBackupArtifactNotAllowedError extends DomainError {
-  constructor() {
-    super(
-      'PROJECT_DATABASE_BACKUP_ARTIFACT_NOT_ALLOWED',
-      'Backup artifacts can only be recorded after an external backup plan has been documented for this managed database',
-      409
-    );
-  }
-}
-
-export class ProjectDatabaseBackupArtifactNotFoundError extends DomainError {
-  constructor() {
-    super('PROJECT_DATABASE_BACKUP_ARTIFACT_NOT_FOUND', 'Project database backup artifact not found', 404);
-  }
-}
-
-export class ProjectDatabaseBackupArtifactUnavailableError extends DomainError {
-  constructor() {
-    super(
-      'PROJECT_DATABASE_BACKUP_ARTIFACT_UNAVAILABLE',
-      'That backup artifact is no longer marked as restorable for this managed database',
-      409
-    );
-  }
-}
-
-export class ProjectDatabaseRestoreRequestNotAllowedError extends DomainError {
-  constructor() {
-    super(
-      'PROJECT_DATABASE_RESTORE_REQUEST_NOT_ALLOWED',
-      'Restore requests can only be created after an external backup plan has been documented for this managed database',
-      409
-    );
-  }
-}
-
-export class ProjectDatabaseRestoreRequestNotFoundError extends DomainError {
-  constructor() {
-    super('PROJECT_DATABASE_RESTORE_REQUEST_NOT_FOUND', 'Project database restore request not found', 404);
-  }
-}
-
-export class ProjectDatabaseRestoreRequestApprovalNotAllowedError extends DomainError {
-  constructor() {
-    super(
-      'PROJECT_DATABASE_RESTORE_REQUEST_APPROVAL_NOT_ALLOWED',
-      'That restore request must be approved before execution state can be advanced',
-      409
-    );
-  }
-}
-
 export class UserEmailTakenError extends DomainError {
   constructor() {
     super('USER_EMAIL_TAKEN', 'Email is already in use by another user', 409);
-  }
-}
-
-export class ProjectMemberAlreadyExistsError extends DomainError {
-  constructor() {
-    super('PROJECT_MEMBER_ALREADY_EXISTS', 'User is already a project member', 409);
-  }
-}
-
-export class ProjectInvitationAlreadyExistsError extends DomainError {
-  constructor() {
-    super('PROJECT_INVITATION_ALREADY_EXISTS', 'Project invitation already exists for that email', 409);
-  }
-}
-
-export class ProjectInvitationNotFoundError extends DomainError {
-  constructor() {
-    super('PROJECT_INVITATION_NOT_FOUND', 'Project invitation not found', 404);
-  }
-}
-
-export class ProjectInvitationNotPendingError extends DomainError {
-  constructor() {
-    super('PROJECT_INVITATION_NOT_PENDING', 'Project invitation is no longer pending', 409);
-  }
-}
-
-export class ProjectInvitationEmailMismatchError extends DomainError {
-  constructor() {
-    super(
-      'PROJECT_INVITATION_EMAIL_MISMATCH',
-      'Project invitation was sent to a different email address',
-      403
-    );
-  }
-}
-
-export class UserProfileRequiredError extends DomainError {
-  constructor() {
-    super(
-      'USER_PROFILE_REQUIRED',
-      'Complete account setup before claiming this project invitation',
-      409
-    );
-  }
-}
-
-export class ProjectMemberUserNotFoundError extends DomainError {
-  constructor() {
-    super(
-      'PROJECT_MEMBER_USER_NOT_FOUND',
-      'No persisted user was found for the provided email address',
-      404
-    );
-  }
-}
-
-export class ProjectMemberNotFoundError extends DomainError {
-  constructor() {
-    super('PROJECT_MEMBER_NOT_FOUND', 'Project member not found', 404);
-  }
-}
-
-export class ProjectOwnerMembershipImmutableError extends DomainError {
-  constructor() {
-    super(
-      'PROJECT_OWNER_MEMBERSHIP_IMMUTABLE',
-      'Project owner membership cannot be changed or removed',
-      409
-    );
-  }
-}
-
-export class ForbiddenProjectOwnershipTransferError extends DomainError {
-  constructor() {
-    super(
-      'FORBIDDEN_PROJECT_OWNERSHIP_TRANSFER',
-      'Only the current project owner or a platform admin can transfer project ownership',
-      403
-    );
   }
 }
 
@@ -354,16 +202,6 @@ export class EmailAlreadyRegisteredError extends DomainError {
   }
 }
 
-export class ForbiddenProjectDeletionError extends DomainError {
-  constructor() {
-    super(
-      'FORBIDDEN_PROJECT_DELETION',
-      'Only the current project owner or a platform admin can delete a project',
-      403
-    );
-  }
-}
-
 export class ProjectDeletionNotAllowedError extends DomainError {
   constructor(serviceNames: string[] = []) {
     const uniqueServiceNames = Array.from(new Set(
@@ -375,16 +213,6 @@ export class ProjectDeletionNotAllowedError extends DomainError {
         ? `The project cannot be deleted while a deployment is in progress for ${uniqueServiceNames.join(', ')}`
         : 'The project cannot be deleted while a deployment is in progress',
       409
-    );
-  }
-}
-
-export class ForbiddenProjectMembershipManagementError extends DomainError {
-  constructor() {
-    super(
-      'FORBIDDEN_PROJECT_MEMBERSHIP_MANAGEMENT',
-      'Project membership management requires owner, admin, or project-admin access',
-      403
     );
   }
 }

@@ -4,6 +4,7 @@ import { FolderOpen, GitBranch, Package } from 'lucide-react';
 import { CopyButton } from '@/components/copy-button';
 import { DeploymentProgress } from '@/components/deployment-progress';
 import { FailurePanel } from '@/components/failure-panel';
+import { KeepLast } from '@/components/keep-last';
 import { ResourceHistory } from '@/components/resource-history';
 import { StatusIndicator } from '@/components/status-indicator';
 import { getServiceStatus, hasFailedUpdate, isInProgress } from '@/lib/app-state';
@@ -27,7 +28,7 @@ export default async function ProjectOverviewPage(props: { params: Promise<{ id:
   const params = await props.params;
   const { project } = await loadProject(params.id);
   if (!project) {
-    return null;
+    return <KeepLast quiet problem={{ title: 'The project could not be loaded' }} />;
   }
 
   const failures = await Promise.all(project.services
@@ -37,43 +38,45 @@ export default async function ProjectOverviewPage(props: { params: Promise<{ id:
   const history = await hostingApi<ResourceSample[]>('GET', `/projects/${project.id}/resource-history?hours=24`).catch(() => null);
 
   return (
-    <div className="space-y-7">
-      {inProgress.map((service) => (
-        <section key={service.name} className="grid gap-6 rounded-lg border bg-card px-5 py-4 sm:grid-cols-[auto_minmax(0,1fr)]">
-          <div className="space-y-3">
-            <h2 className="font-semibold">{service.current ? 'Updating' : 'Deploying'}{project.services.length > 1 ? ` ${service.name}` : ''}</h2>
-            <DeploymentProgress deployment={service.latest!} />
-          </div>
-          <div className="self-end text-sm text-muted-foreground sm:text-right">
-            {service.current?.status === 'running' ? <p>The current version keeps running until the new one is ready.</p> : null}
-            <Link href={`/deployments/${service.latest!.id}`} className="text-primary hover:underline">Show build output</Link>
-          </div>
+    <KeepLast quiet>
+      <div className="space-y-7">
+        {inProgress.map((service) => (
+          <section key={service.name} className="grid gap-6 rounded-lg border bg-card px-5 py-4 sm:grid-cols-[auto_minmax(0,1fr)]">
+            <div className="space-y-3">
+              <h2 className="font-semibold">{service.current ? 'Updating' : 'Deploying'}{project.services.length > 1 ? ` ${service.name}` : ''}</h2>
+              <DeploymentProgress deployment={service.latest!} />
+            </div>
+            <div className="self-end text-sm text-muted-foreground sm:text-right">
+              {service.current?.status === 'running' ? <p>The current version keeps running until the new one is ready.</p> : null}
+              <Link href={`/deployments/${service.latest!.id}`} className="text-primary hover:underline">Show build output</Link>
+            </div>
+          </section>
+        ))}
+
+        {failures.map(({ service, output }) => (
+          <FailurePanel key={service.name} project={project} deployment={service.latest!} output={output} previousVersionRuns={service.current?.status === 'running'} />
+        ))}
+
+        <section aria-labelledby="services" className="space-y-2.5">
+          <h2 id="services" className="text-sm font-semibold">{project.services.length > 1 ? 'Services' : 'Application'}</h2>
+          <ul className="divide-y rounded-lg border bg-card">
+            {project.services.map((service) => <ServiceRow key={service.name} service={service} single={project.services.length === 1} />)}
+          </ul>
         </section>
-      ))}
 
-      {failures.map(({ service, output }) => (
-        <FailurePanel key={service.name} project={project} deployment={service.latest!} output={output} previousVersionRuns={service.current?.status === 'running'} />
-      ))}
+        {history && project.services.some((service) => service.current) ? (
+          <section aria-labelledby="usage" className="space-y-2.5">
+            <h2 id="usage" className="text-sm font-semibold">Last 24 hours</h2>
+            <ResourceHistory samples={history} />
+          </section>
+        ) : null}
 
-      <section aria-labelledby="services" className="space-y-2.5">
-        <h2 id="services" className="text-sm font-semibold">{project.services.length > 1 ? 'Services' : 'Application'}</h2>
-        <ul className="divide-y rounded-lg border bg-card">
-          {project.services.map((service) => <ServiceRow key={service.name} service={service} single={project.services.length === 1} />)}
-        </ul>
-      </section>
-
-      {history && project.services.some((service) => service.current) ? (
-        <section aria-labelledby="usage" className="space-y-2.5">
-          <h2 id="usage" className="text-sm font-semibold">Last 24 hours</h2>
-          <ResourceHistory samples={history} />
-        </section>
-      ) : null}
-
-      <div className="grid gap-7 md:grid-cols-2">
-        <Addresses project={project} />
-        <Source project={project} />
+        <div className="grid gap-7 md:grid-cols-2">
+          <Addresses project={project} />
+          <Source project={project} />
+        </div>
       </div>
-    </div>
+    </KeepLast>
   );
 }
 

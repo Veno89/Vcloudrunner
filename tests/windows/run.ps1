@@ -17,6 +17,11 @@ function Assert-Equal($Actual, $Expected, [string]$What) {
     if ("$Actual" -cne "$Expected") { throw "$What`: expected '$Expected', got '$Actual'" }
 }
 
+function Set-MarkedInput {
+    # As on a computer whose console uses UTF-8. .NET then puts a mark in front of what other programs get.
+    [Console]::InputEncoding = New-Object Text.UTF8Encoding($true)
+}
+
 function Test-Case([string]$Name, [scriptblock]$Body) {
     try { & $Body; Write-Host "ok    $Name" }
     catch {
@@ -51,13 +56,15 @@ Test-Case 'arguments arrive unchanged at another program' {
 }
 
 Test-Case 'a new password arrives unchanged, on the input and not in the arguments' {
+    Set-MarkedInput
     $password = 'r' + [char]0xE4 + 'ksm' + [char]0xF6 + 'rg' + [char]0xE5 + 's "&" $1 \'
     $secret = New-Object Security.SecureString
     $password.ToCharArray() | ForEach-Object { $secret.AppendChar($_) }
     Assert-Equal (ConvertFrom-VcrSecret $secret) $password 'the typed password'
 
     $script = Join-Path $work 'input.ps1'
-    [IO.File]::WriteAllText($script, '[Console]::Out.Write([Console]::In.ReadToEnd())')
+    # The bytes themselves: reading them as text would hide a mark in front of them.
+    [IO.File]::WriteAllText($script, '$bytes = New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($bytes); [Console]::Out.Write([Text.Encoding]::GetEncoding(28591).GetString($bytes.ToArray()))')
     $received = (Invoke-VcrTool 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script) 60 (ConvertTo-VcrPasswordInput 'me@example.com' $password)).Output
     $content = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($received)) | ConvertFrom-Json
     Assert-Equal $content.password $password 'the received password'
@@ -163,7 +170,7 @@ $program = @{ 'Vcloudrunner.cmd' = 'cmd 1'; 'windows/Vcloudrunner.ps1' = '# 1'; 
 function New-ProgramFolder([hashtable]$Files) {
     $script:VcrRoot = Join-Path $work "program-$([Guid]::NewGuid().ToString('N'))"
     foreach ($name in $Files.Keys) { $path = Join-Path $script:VcrRoot $name; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)); [IO.File]::WriteAllText($path, $Files[$name]) }
-    foreach ($path in @((Get-VcrProgramRecordPath), (Join-Path (Get-VcrHome) 'backups'))) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
+    foreach ($path in @((Get-VcrProgramRecordPath), (Get-VcrWayBackPath), (Get-VcrEarlierRecordPath), (Get-VcrSkippedPath), (Join-Path (Get-VcrHome) 'backups'))) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
 }
 function Get-ProgramFiles {
     $start = (Get-Item -LiteralPath $script:VcrRoot).FullName.Length + 1
@@ -171,6 +178,7 @@ function Get-ProgramFiles {
 }
 function Get-Update { return @(Receive-VcrUpdate 6>$null)[-1] }
 function Merge-Files([hashtable]$Changes, [string[]]$Without = @()) { $files = $program.Clone(); foreach ($name in $Changes.Keys) { $files[$name] = $Changes[$name] }; foreach ($name in $Without) { $files.Remove($name) }; return $files }
+function Get-LauncherProblem([scriptblock]$Body) { try { & $Body 6>$null; return 'none' } catch { return $_.Exception.GetBaseException().Message } }
 $realRoot = $script:VcrRoot
 
 Test-Case 'a new version replaces the earlier one, and the earlier files and private ones are kept' {
@@ -234,6 +242,57 @@ Test-Case 'an update that is interrupted halfway is taken back' {
     Assert-Equal (Get-ProgramFiles) $before 'the program folder'
     Assert-Equal (Read-VcrProgramRecord).Id $before1 'the recorded version'
     Assert-Equal (Get-Update) 'installed' 'the next try'
+}
+
+Test-Case 'the version before the last update can be brought back, and the one that was left is skipped' {
+    # A stand-in for Docker that only knows the images of the platform.
+    $script:images = @{}
+    $script:started = @()
+    function Set-Images([string]$Version) { foreach ($name in @('api', 'worker', 'dashboard')) { $script:images["vcloudrunner-platform/${name}:latest"] = "$name-$Version" } }
+    function Invoke-VcrTool([string]$File, [string[]]$Arguments, [int]$TimeoutSeconds) {
+        $answer = [pscustomobject]@{ ExitCode = 0; Output = '' }
+        if ($Arguments[1] -eq 'inspect') { $answer.Output = [string]$script:images[$Arguments[-1]]; if (-not $answer.Output) { $answer.ExitCode = 1 } }
+        elseif ($Arguments[1] -eq 'tag') { $script:images[$Arguments[3]] = $Arguments[2] }
+        elseif ($Arguments[1] -eq 'rm') { if ($script:images.Values -contains $Arguments[2]) { throw 'an image that is used was removed' }; $script:removed += $Arguments[2] }
+        else { throw "unexpected: $Arguments" }
+        return $answer
+    }
+    function Start-VcrDockerDesktop { }
+    function Stop-VcrAgent { }
+    function Confirm-Vcr { return $true }
+    function Start-VcrOtherVersion([string]$Action) { $script:started += $Action }
+    $script:removed = @()
+
+    New-ProgramFolder (Merge-Files @{ 'docs/my notes.md' = 'private' })
+    Set-NewVersion 'e1' $program
+    [void](Get-Update)
+    $before = Get-ProgramFiles
+    $first = $script:newId
+    if ((Get-LauncherProblem { Undo-VcrUpdate }) -notmatch 'no earlier version') { throw 'a way back is offered without an update' }
+
+    Set-Images '1'
+    Set-NewVersion 'e2' (Merge-Files @{ 'docs/guide.md' = 'guide 2'; 'apps/new/part.ts' = 'new' } @('apps/old.ts'))
+    Assert-Equal (Get-Update) 'installed' 'the update'
+    Save-VcrImages
+    Set-Images '2'
+    # A second try after a build that failed must not take the new images for the earlier ones.
+    Save-VcrImages
+    Assert-Equal $script:images['vcloudrunner-platform/api:previous'] 'api-1' 'the image that is kept'
+
+    [IO.File]::WriteAllText((Join-Path $script:VcrRoot 'docs/guide.md'), 'my change')
+    if ((Get-LauncherProblem { Undo-VcrUpdate }) -notmatch 'changed on this computer: docs/guide\.md') { throw 'a changed file is not named' }
+    [IO.File]::WriteAllText((Join-Path $script:VcrRoot 'docs/guide.md'), 'guide 2')
+
+    Undo-VcrUpdate 6>$null
+    Assert-Equal (Get-ProgramFiles) $before 'the program folder'
+    Assert-Equal (Read-VcrProgramRecord).Id $first 'the recorded version'
+    Assert-Equal $script:images['vcloudrunner-platform/worker:latest'] 'worker-1' 'the image that runs'
+    Assert-Equal ($script:started -join ' ') 'start' 'the start without building'
+    Assert-Equal (($script:removed | Sort-Object) -join ' ') 'api-2 dashboard-2 worker-2' 'the images that were removed'
+    Assert-Equal (Get-Update) 'current' 'the version that was left'
+    Assert-Equal (Get-ProgramFiles) $before 'the program folder after looking for updates'
+    Set-NewVersion 'e3' (Merge-Files @{ 'docs/guide.md' = 'guide 3' })
+    Assert-Equal (Get-Update) 'installed' 'the version after it'
 }
 
 Test-Case 'the start file survives being replaced while it runs' {
@@ -612,6 +671,7 @@ if ($git) {
     }
 
     Test-Case 'a file in use does not leave a mixture of two versions behind' {
+        Set-MarkedInput
         New-Repositories
         Publish-Files @{ 'a.txt' = 'two'; 'b.txt' = 'two'; 'c.txt' = 'two'; 'new/d.txt' = 'two' }
         [IO.File]::WriteAllText("$mine\web\page.txt", 'mine')
@@ -641,6 +701,13 @@ if ($git) {
 
     Test-Case 'a folder cannot start programs with its Git settings' {
         New-Repositories
+        # Checking signatures starts the program that the folder names. So they are not checked here.
+        [IO.File]::WriteAllText("$work\check.sh", "#!/bin/sh`ntouch '$("$work\program-was-here".Replace('\', '/'))'`n")
+        [void](Invoke-Git $mine @('config', 'gpg.program', "$work\check.sh".Replace('\', '/')))
+        [void](Invoke-Git $mine @('config', 'merge.verifySignatures', 'true'))
+        Publish-Files @{ 'a.txt' = 'signed' }
+        Assert-Equal (Update-Mine) '1 with 1' 'a folder that wants signatures checked'
+        if (Test-Path -LiteralPath "$work\program-was-here") { throw 'the program for signatures was started' }
         [void](Invoke-Git $mine @('config', 'filter.lfs.smudge', 'git-lfs smudge -- %f'))
         Assert-Equal (Update-Mine) '0 with 0' 'the usual setting for large files'
         foreach ($setting in @('core.sshCommand', 'credential.helper', 'credential.https://example.com.helper', 'filter.lfs.smudge', 'filter.x.process', 'core.worktree')) {
@@ -687,6 +754,52 @@ Test-Case 'the computer is described' {
     $details = [Vcloudrunner.HostInformation]::ToJson() | ConvertFrom-Json
     Assert-Equal $details.host.computerName $env:COMPUTERNAME 'the name'
     if ($details.host.memoryTotalBytes -lt 1GB -or $details.host.diskTotalBytes -lt 1GB) { throw 'memory or disk is missing' }
+}
+
+Test-Case 'uninstalling removes everything without the settings file, and says so when something is left' {
+    # A stand-in for Docker. Nothing here may reach the real one, or the shortcuts of this account.
+    function Start-VcrDockerDesktop { }
+    function Stop-VcrAgent { }
+    function Confirm-Vcr { return $true }
+    function Read-Host { return $script:typed }
+    function Invoke-VcrTool([string]$File, [string[]]$Arguments, [int]$TimeoutSeconds) {
+        if ($File -ne 'docker') { throw "unexpected program: $File" }
+        $script:commands += ($Arguments | Select-Object -First 2) -join ' '
+        $answer = [pscustomobject]@{ ExitCode = 0; Output = '' }
+        $what = $(if ($Arguments[0] -eq 'ps') { 'container' } else { $Arguments[0] })
+        if ($Arguments[0] -eq 'ps' -or $Arguments[1] -eq 'ls') {
+            $owner = $(if ("$Arguments" -match 'compose\.project=vcloudrunner') { 'platform' } elseif ("$Arguments" -match 'vcloudrunner\.managed=true') { 'app' } else { 'image' })
+            $answer.Output = (@($script:things | Where-Object { $_.StartsWith("$what $owner ") } | ForEach-Object { $_.Split(' ')[2] }) -join "`n") + "`n"
+        }
+        elseif ($Arguments[0] -eq 'rm' -or $Arguments[1] -eq 'rm') {
+            $kind = $(if ($Arguments[0] -eq 'rm') { 'container' } else { $Arguments[0] })
+            $script:things = @($script:things | Where-Object { -not ($_.StartsWith("$kind ") -and $_.Split(' ')[2] -in $Arguments -and $_.Split(' ')[2] -ne $script:stuck) })
+        }
+        elseif ($Arguments[0] -ne 'stop') { throw "unexpected: $Arguments" }
+        return $answer
+    }
+    $all = @('container platform worker', 'container platform postgres', 'container app shop', 'network platform net', 'network app shop-net', 'volume platform postgres_data', 'volume app shop-files', 'image app shop-1', 'container other mine', 'volume other mine')
+    $wasWindows = $script:VcrIsWindows
+    $script:VcrIsWindows = $false
+    $script:VcrNonInteractive = $false
+    try {
+        # The settings file is missing. Docker Compose cannot even start then.
+        [IO.File]::Delete((Get-VcrConfigPath))
+        $script:things = $all; $script:commands = @(); $script:stuck = ''; $script:typed = ''
+        Uninstall-Vcr 6>$null
+        Assert-Equal ($script:things -join ', ') 'volume platform postgres_data, volume app shop-files, image app shop-1, container other mine, volume other mine' 'what stays without DELETE'
+
+        Write-VcrFile (Get-VcrConfigPath) "A=1`n"
+        $script:things = $all; $script:stuck = 'postgres_data'; $script:typed = 'DELETE'
+        if ((Get-LauncherProblem { Uninstall-Vcr }) -notmatch 'Not everything could be removed: postgres_data') { throw 'data that is left is not named' }
+        Assert-Equal ([IO.File]::Exists((Get-VcrConfigPath))) $true 'the settings while data is left'
+
+        $script:stuck = ''
+        Uninstall-Vcr 6>$null
+        Assert-Equal ($script:things -join ', ') 'container other mine, volume other mine' 'what stays after DELETE'
+        Assert-Equal ([IO.File]::Exists((Get-VcrConfigPath))) $false 'the settings afterwards'
+    }
+    finally { $script:VcrIsWindows = $wasWindows }
 }
 
 [IO.Directory]::Delete("\\?\$work", $true)

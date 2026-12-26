@@ -6,6 +6,39 @@ Reverse-chronological summary of all major additions and changes.
 
 ## 2026-12-26
 
+### Fixed
+- **Start** no longer fails for applications that need a few seconds. The regular check stopped them meanwhile.
+- When the computer stops right after a deployment, the finished work is not done again. That removed the running
+  application for the time of a whole build.
+- A page stays when Vcloudrunner does not answer for a moment, with everything that was typed into it. It became
+  "Page not found" or an error, most often during a build.
+- A service that was removed or renamed in the configuration stops with the next update. **Stop** reaches it before.
+- Importing a `.env` file keeps every value: comments behind a value, `export`, spaces and keys with several lines.
+- Adding a project stops with a reason when its database cannot be created. When the first deployment cannot start,
+  no half project stays, and the folder does not have to be chosen again.
+- A problem with the database server no longer keeps websites from starting.
+- A deployment that waits longer than 30 minutes for others is not marked as failed any more.
+- The logs say why something failed. They said `{}`, or repeated the values of a failed query.
+- Uninstalling works without the settings file, and names what could not be removed instead of claiming success.
+- A project folder can no longer start a program through its Git settings for signatures.
+- Getting new commits works on computers whose console uses UTF-8. When a file was in use, not all files could be set
+  back there. This was also why the versions of this morning did not pass their tests on GitHub.
+
+### Clean-up
+- Everything of the earlier product for teams is gone: members and invitations, domain and certificate reports,
+  database "runbooks" and approvals, alert monitor, metrics, uploads of logs to other clouds. More than 30,000 lines,
+  tests included, and 274 packages. The tables in the database are kept.
+- **Account** and **API tokens** are new. Changing the password no longer reports a failure although it worked, and
+  creating a token no longer breaks the page.
+- "Already exists" is said when a project, domain, database or email address does. It was "unexpected error".
+- After changing which service uses a database, the answer names the new service, not the one before.
+- Type `back` in the launcher to return to the version before the last update. Data stays.
+- Images of earlier versions of Vcloudrunner are removed after an update.
+- Uninstalling with DELETE also removes volumes that only earlier versions used.
+- GitHub builds and starts the whole platform for every version and runs the end-to-end tests. Migrations and
+  database errors are tested on a real PostgreSQL.
+- One page for [development](development.md) instead of three outdated ones. Old documents are in `archive`.
+
 ### Projects from a folder
 - **Update** gets new commits from the online repository into the folder first, if it belongs to one. Work in the
   folder is never overwritten. If it fails, the page says why and offers to use the folder as it is.

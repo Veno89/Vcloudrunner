@@ -1,6 +1,6 @@
-import type { ApiProjectDatabase } from '@/lib/api';
+import type { ProjectDatabase } from './hosting';
 
-export function describeDatabase(database: Pick<ApiProjectDatabase, 'status' | 'healthStatus' | 'statusDetail' | 'healthStatusDetail'>): { label: string; tone: 'good' | 'busy' | 'bad' | 'warning'; detail: string } {
+export function describeDatabase(database: Pick<ProjectDatabase, 'status' | 'healthStatus' | 'statusDetail' | 'healthStatusDetail'>): { label: string; tone: 'good' | 'busy' | 'bad' | 'warning'; detail: string } {
   if (database.status === 'provisioning') {
     return { label: 'Being created', tone: 'busy', detail: 'The database is being created.' };
   }

@@ -4,7 +4,7 @@ import { useTransition, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import type { ActionResult } from '@/app/hosting-actions';
+import type { ActionResult } from '@/lib/action-result';
 import { Button, type ButtonProps } from '@/components/ui/button';
 
 /** A button that runs a server action, shows that it works, and says how it ended. */

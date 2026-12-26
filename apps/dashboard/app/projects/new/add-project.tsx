@@ -9,7 +9,7 @@ import { GitHubRepoPicker } from '@/components/github-repo-picker';
 import { Notice } from '@/components/notice';
 import { TextField } from '@/components/service-fields';
 import { Button } from '@/components/ui/button';
-import type { GitHubInstallation } from '@/lib/api/github';
+import type { GitHubConnection } from '@/lib/github';
 import type { CapacitySource } from '@/lib/capacity';
 import type { FolderImport, LaunchRequest } from '@/lib/hosting';
 import { describeImport } from '@/lib/folder-import-text';
@@ -24,11 +24,6 @@ const SOURCES: Array<{ id: Source; label: string; description: string; icon: typ
   { id: 'git', label: 'Git repository', description: 'From GitHub or another Git server.', icon: GitBranch },
   { id: 'image', label: 'Docker image', description: 'A program somebody already packaged.', icon: Box }
 ];
-
-export interface GitHubConnection {
-  installations: GitHubInstallation[];
-  installUrl: string | null;
-}
 
 export function AddProject({ folderHelperConnected, capacity, github }: { folderHelperConnected: boolean; capacity: CapacitySource; github: GitHubConnection | null }) {
   const [source, setSource] = useState<Source>('folder');

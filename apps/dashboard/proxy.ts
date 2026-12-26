@@ -3,7 +3,6 @@ import { NextResponse, type NextRequest } from 'next/server';
 const PUBLIC_PATHS = [
   '/sign-in',
   '/register',
-  '/invitations',
   '/api'
 ];
 
@@ -21,9 +20,8 @@ export function proxy(request: NextRequest) {
   }
 
   const sessionToken = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const demoUserId = process.env.NEXT_PUBLIC_DEMO_USER_ID?.trim();
 
-  if (sessionToken || demoUserId) {
+  if (sessionToken) {
     return NextResponse.next();
   }
 

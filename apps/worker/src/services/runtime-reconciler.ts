@@ -5,6 +5,7 @@ import type { ContainerRuntimeManager, ManagedContainerSummary } from './runtime
 
 interface ReconcilerState {
   listDeploymentContainers(): Promise<DeploymentContainerRow[]>;
+  findDeploymentContainer(deploymentId: string): Promise<DeploymentContainerRow | null>;
   listActiveDeploymentIds(): Promise<string[]>;
   listBusyServices(): Promise<Array<{ projectId: string; serviceName: string }>>;
   markFailed(deploymentId: string, message: string, code?: string): Promise<void>;
@@ -35,7 +36,9 @@ export class RuntimeReconciler {
     /** Containers that a backup holds still at this moment. */
     private readonly heldByBackup: ReadonlySet<string> = new Set(),
     /** Projects that are being deleted. Repairing them would bring back what was just removed. */
-    private readonly beingRemoved: ReadonlySet<string> = new Set()
+    private readonly beingRemoved: ReadonlySet<string> = new Set(),
+    /** Deployments that a person is starting at this moment. */
+    private readonly beingStarted: ReadonlySet<string> = new Set()
   ) {}
 
   async reconcile(): Promise<{ started: number; stopped: number; removed: number; lost: number }> {
@@ -68,14 +71,16 @@ export class RuntimeReconciler {
           continue;
         }
         this.logger.info('removing the container of a replaced version', { containerId: container.id, deploymentId: container.deploymentId });
-        await this.runtime.stopContainer(container.id);
-        await this.runtime.removeContainer(container.id);
-        result.removed += 1;
+        await this.attempt('could not remove a replaced version', { deploymentId: container.deploymentId }, async () => {
+          await this.runtime.stopContainer(container.id);
+          await this.runtime.removeContainer(container.id);
+          result.removed += 1;
+        });
       }
 
       for (const projectId of new Set(rows.filter((row) => row.status === 'running').map((row) => row.project_id))) {
         if (!this.beingRemoved.has(projectId)) {
-          await this.networks.ensure(projectId);
+          await this.attempt('could not repair the network of a project', { projectId }, () => this.networks.ensure(projectId));
         }
       }
     } finally {
@@ -86,12 +91,27 @@ export class RuntimeReconciler {
     return result;
   }
 
+  /** One project with a problem must not keep the others from being repaired. */
+  private async attempt(problem: string, details: Record<string, unknown>, run: () => Promise<unknown>) {
+    try {
+      await run();
+    } catch (error) {
+      this.logger.warn(problem, { ...details, message: getErrorMessage(error) });
+    }
+  }
+
+  /** The rows were read a while ago. In between, a person may have pressed Start or Stop. */
+  private async isStillWanted(row: DeploymentContainerRow) {
+    return !this.beingStarted.has(row.deployment_id)
+      && (await this.state.findDeploymentContainer(row.deployment_id))?.status === row.status;
+  }
+
   private async reconcileDeployment(
     row: DeploymentContainerRow,
     container: ManagedContainerSummary | undefined,
     result: { started: number; stopped: number; lost: number }
   ) {
-    try {
+    await this.attempt('could not reconcile an application', { deploymentId: row.deployment_id }, async () => {
       if (!container) {
         if (row.status === 'running') {
           await this.state.markFailed(
@@ -114,16 +134,14 @@ export class RuntimeReconciler {
       }
 
       const up = container.state === 'running' || container.state === 'restarting';
-      if (row.status === 'running' && !up) {
+      if (row.status === 'running' && !up && await this.isStillWanted(row)) {
         this.logger.info('starting an application that should be running', { deploymentId: row.deployment_id });
         await this.runtime.startExistingContainer(container.id);
         result.started += 1;
-      } else if (row.status === 'stopped' && up) {
+      } else if (row.status === 'stopped' && up && await this.isStillWanted(row)) {
         await this.runtime.stopContainer(container.id);
         result.stopped += 1;
       }
-    } catch (error) {
-      this.logger.warn('could not reconcile an application', { deploymentId: row.deployment_id, message: getErrorMessage(error) });
-    }
+    });
   }
 }

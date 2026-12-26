@@ -11,10 +11,13 @@ export interface QueryResult<T = Record<string, unknown>> {
   rows: T[];
 }
 
-export interface Queryable {
+interface QueryClient {
   query: (text: string, params?: unknown[]) => Promise<QueryResult>;
+}
+
+export interface Queryable extends QueryClient {
   /** Present on a pool. A transaction must stay on one connection. */
-  connect?: () => Promise<Queryable & { release: () => void }>;
+  connect?: () => Promise<QueryClient & { release: () => void }>;
 }
 
 export interface SuccessInput {
@@ -58,18 +61,6 @@ interface AppRouteRow {
   hosts: string[];
   container_id: string | null;
   internal_port: number | null;
-}
-
-interface ArchiveCandidateRow {
-  id: string;
-}
-
-export interface DeploymentLogRow {
-  id: string;
-  deployment_id: string;
-  level: string;
-  message: string;
-  timestamp: string;
 }
 
 export class DeploymentStateRepository {
@@ -134,6 +125,27 @@ export class DeploymentStateRepository {
         );
       }
     });
+  }
+
+  /**
+   * Retires services that were removed from the configuration, or renamed there. Their containers are
+   * removed by the next check, and their images by the daily cleaning.
+   */
+  async retireRemovedServices(projectId: string) {
+    const result = await this.pool.query(
+      `update deployments d
+       set status = case when d.status in ('running', 'stopped') then 'superseded'::deployment_status else d.status end,
+           runtime_url = null, image_tag = null, updated_at = now()
+       from projects p
+       where p.id = $1 and d.project_id = p.id
+         and d.status not in ('queued', 'building')
+         and (d.status in ('running', 'stopped') or d.image_tag is not null)
+         and jsonb_array_length(p.services) > 0
+         and not exists (select 1 from jsonb_array_elements(p.services) service where service->>'name' = d.service_name)
+       returning d.service_name`,
+      [projectId]
+    );
+    return [...new Set(result.rows.map((row) => String(row.service_name)))];
   }
 
   async markStage(deploymentId: string, stage: DeploymentStage) {
@@ -206,6 +218,11 @@ export class DeploymentStateRepository {
          )`,
       [deploymentId, env.DEPLOYMENT_LOG_MAX_ROWS_PER_DEPLOYMENT]
     );
+  }
+
+  /** Null when the deployment does not exist any more. */
+  async getStatus(deploymentId: string): Promise<string | null> {
+    return (await this.listColumn('select status as value from deployments where id = $1', [deploymentId]))[0] ?? null;
   }
 
   async isCancellationRequested(deploymentId: string) {
@@ -433,39 +450,7 @@ export class DeploymentStateRepository {
     return result.rows.length > 0;
   }
 
-  async listArchivableDeploymentIds() {
-    const result = await this.pool.query(
-      `select d.id
-       from deployments d
-       where d.finished_at is not null
-         and d.finished_at < now() - ($1::int * interval '1 day')
-         and exists (
-           select 1
-           from deployment_logs l
-           where l.deployment_id = d.id
-         )
-       order by d.finished_at asc
-       limit 25`,
-      [env.DEPLOYMENT_LOG_ARCHIVE_MIN_AGE_DAYS]
-    );
-
-    const rows = result.rows as unknown as ArchiveCandidateRow[];
-    return rows.map((row) => row.id);
-  }
-
-  async listDeploymentLogsByDeployment(deploymentId: string) {
-    const result = await this.pool.query(
-      `select id, deployment_id, level, message, timestamp
-       from deployment_logs
-       where deployment_id = $1
-       order by timestamp asc, id asc`,
-      [deploymentId]
-    );
-
-    return result.rows as unknown as DeploymentLogRow[];
-  }
-
-  private async transaction(run: (client: Queryable) => Promise<void>) {
+  private async transaction(run: (client: QueryClient) => Promise<void>) {
     const connection = await this.pool.connect?.();
     const client = connection ?? this.pool;
 

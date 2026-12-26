@@ -1,28 +1,14 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
 import type { DomainCheckResult, ProjectServiceDefinition, ProjectVisibility } from '@vcloudrunner/shared-types';
 
 import type { AssistantConversation } from '@/lib/assistant';
-import { HostingApiError, hostingApi } from '@/lib/hosting-api';
+import { runAction as run, type ActionResult } from '@/lib/action-result';
+import { hostingApi } from '@/lib/hosting-api';
 import type { ScheduledRequestInput } from '@/lib/schedules';
 import type { FolderImport, LaunchRequest } from '@/lib/hosting';
 
-export type ActionResult<T = undefined> = { ok: true; data: T } | { ok: false; code: string; message: string };
-
 const CONTROL_TIMEOUT_MS = 185_000;
-
-async function run<T>(work: () => Promise<T>): Promise<ActionResult<T>> {
-  try {
-    const data = await work();
-    revalidatePath('/', 'layout');
-    return { ok: true, data };
-  } catch (error) {
-    return error instanceof HostingApiError
-      ? { ok: false, code: error.code, message: error.message }
-      : { ok: false, code: 'UNEXPECTED', message: 'Something unexpected happened. Try again.' };
-  }
-}
 
 export async function controlProject(projectId: string, action: 'start' | 'stop' | 'restart', serviceName?: string) {
   return run(() => hostingApi<{ services: string[] }>('POST', `/projects/${projectId}/control`, { action, ...(serviceName ? { serviceName } : {}) }, CONTROL_TIMEOUT_MS));

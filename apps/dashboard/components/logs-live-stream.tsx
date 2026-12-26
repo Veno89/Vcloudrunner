@@ -8,7 +8,6 @@ import { Select } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { logLevelTextClassName } from '@/lib/helpers';
 
 interface LogItem {
   level: string;
@@ -91,6 +90,8 @@ const areLogsEqual = (left: LogItem[], right: LogItem[]) => {
 
   return left.every((log, index) => logSignature(log) === logSignature(right[index]));
 };
+
+const LEVEL_STYLES: Record<string, string> = { error: 'text-destructive', warn: 'text-foreground', debug: 'text-muted-foreground' };
 
 export function LogsLiveStream({
   projectId,
@@ -399,7 +400,7 @@ export function LogsLiveStream({
           filteredLogs.map((log) => (
             <p key={logSignature(log)} className="mb-1 whitespace-pre-wrap break-words">
               <span className="text-muted-foreground">[{log.timestamp}]</span>{' '}
-              <span className={logLevelTextClassName(log.level)}>{log.level.toUpperCase()}</span> {log.message}
+              <span className={LEVEL_STYLES[log.level] ?? 'text-primary'}>{log.level.toUpperCase()}</span> {log.message}
             </p>
           ))
         )}

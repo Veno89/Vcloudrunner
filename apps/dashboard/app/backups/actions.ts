@@ -1,19 +1,11 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
-
-import type { ActionResult } from '@/app/hosting-actions';
+import { runAction } from '@/lib/action-result';
 import type { BackupSettings } from '@/lib/backups';
-import { HostingApiError, hostingApi } from '@/lib/hosting-api';
+import { hostingApi } from '@/lib/hosting-api';
 
-async function run<T>(method: string, path: string, body?: unknown): Promise<ActionResult<T>> {
-  try {
-    const data = await hostingApi<T>(method, path, body, 30_000);
-    revalidatePath('/backups', 'layout');
-    return { ok: true, data };
-  } catch (error) {
-    return error instanceof HostingApiError ? { ok: false, code: error.code, message: error.message } : { ok: false, code: 'UNEXPECTED', message: 'Something unexpected happened. Try again.' };
-  }
+function run<T>(method: string, path: string, body?: unknown) {
+  return runAction(() => hostingApi<T>(method, path, body, 30_000), '/backups');
 }
 
 export async function createBackup(projectIds: string[] | null) {

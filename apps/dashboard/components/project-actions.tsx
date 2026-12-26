@@ -6,7 +6,8 @@ import { useRouter } from 'next/navigation';
 import { ExternalLink, FolderSync, Hammer, Loader2, Play, RefreshCw, RotateCw, ScrollText, Settings2, Square } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { controlProject, deployProject, type ActionResult } from '@/app/hosting-actions';
+import { controlProject, deployProject } from '@/app/hosting-actions';
+import type { ActionResult } from '@/lib/action-result';
 import { FolderProblem, UpdateResult, type FinishedUpdate } from '@/components/folder-update';
 import { ActionMenu, menuItemClass } from '@/components/menu';
 import { Button } from '@/components/ui/button';

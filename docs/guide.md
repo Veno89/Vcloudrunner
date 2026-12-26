@@ -250,12 +250,15 @@ The bar on the overview shows what uses your memory. Every application has a lim
 change it under **Configuration**. One that needs more is stopped and started again, so it cannot
 slow down everything else.
 
-Docker itself may use a part of the memory of the computer, usually half. To change that, create the
-file `.wslconfig` in your user folder:
+Docker itself may use half of the memory of the computer. That is the right amount for most computers. **With 8 GB
+of memory, leave it as it is:** more for Docker would take it away from Windows, and both become slow. With 16 GB or
+more, you can raise the limit. Create the file `.wslconfig` in your user folder:
 
 ```powershell
 notepad "$env:USERPROFILE\.wslconfig"
 ```
+
+Enter these two lines, and use at most two thirds of the memory of your computer, for example with 16 GB:
 
 ```ini
 [wsl2]
@@ -287,6 +290,11 @@ installed. Settings and data are stored elsewhere and are kept.
 Your applications keep running while the new version is prepared and are interrupted for about a minute
 when it starts.
 
+**If the new version causes trouble,** type `back` in the same window. The version before the last update starts
+again within a minute. Applications, databases, backups and settings stay as they are, also what you added since
+the update. The next **Update** skips the version you left and takes the one after it. The way back exists until the
+next update, and for the first time after the second update from December 2026 on.
+
 ## Removing Vcloudrunner
 
 "More actions", type `uninstall`. You are asked whether data should be deleted as well. Unless you
@@ -300,12 +308,13 @@ installed. Remove it under Settings > Apps if nothing else uses it.
 Vcloudrunner expects that an application can have a security hole, and limits what can happen then:
 
 - Every project has its own network. It reaches its own database, its own Redis and the internet, but
-  no other project, not the dashboard, not the platform's database and not the control of Docker.
+  no other project, not the platform's database and not the control of Docker. It can reach the sign-in page of
+  the dashboard, which asks for your password and limits attempts.
 - Applications run without administrator rights inside their container.
 - Secrets are stored encrypted, hidden in logs and left out of diagnostic information.
 - The dashboard only answers on this computer.
-- The assistant gets text and returns text. It has no access to files, commands or your applications, so
-  text in a log cannot make it do something.
+- The assistant only suggests. It runs no commands, works in a copy of your code, and nothing changes before you
+  confirm the step. So text in a log cannot make it do something.
 
 What this cannot do:
 

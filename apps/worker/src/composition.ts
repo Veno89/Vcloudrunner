@@ -1,23 +1,26 @@
+import { QUEUE_NAMES } from '@vcloudrunner/shared-types';
+import { Queue } from 'bullmq';
 import Docker from 'dockerode';
 
 import { env } from './config/env.js';
 import { logger } from './logger/logger.js';
+import { parseRedisConnectionOptions } from './queue/redis.js';
 import { AccessStateReader } from './services/access-state.js';
 import { AppNetworks } from './services/app-networks.js';
 import { BackupTasks } from './services/backup/backup-tasks.js';
 import { DatabaseCopies } from './services/backup/database-copies.js';
 import { FileCopies } from './services/backup/file-copies.js';
-import { createDeploymentEventSink } from './services/deployment-event-sink.factory.js';
+import { createDatabasePool } from './services/database-pool.js';
 import { DatabaseTls } from './services/database-tls.js';
 import { DeploymentRunner } from './services/deployment-runner.js';
-import { createDeploymentStateQueryable } from './services/deployment-state-queryable.factory.js';
-import { createDeploymentStateRepository } from './services/deployment-state.repository.factory.js';
-import { createDeploymentStateService } from './services/deployment-state.service.factory.js';
+import { DeploymentStateRepository } from './services/deployment-state.repository.js';
+import { DeploymentStateService } from './services/deployment-state.service.js';
 import { readBranchHead } from './services/git.js';
 import { CaddyIngressManager } from './services/ingress/caddy-ingress-manager.js';
 import { runProcess } from './services/process-runner.js';
 import { createInternalApi } from './services/internal-api.js';
 import { ReadinessProbe } from './services/readiness-probe.js';
+import { createRegularCheck } from './services/regular-check.js';
 import { RuntimeControl } from './services/runtime-control.js';
 import { RuntimeReconciler } from './services/runtime-reconciler.js';
 import { DockerContainerRuntimeManager } from './services/runtime/docker-container-runtime-manager.js';
@@ -27,15 +30,17 @@ import { StorageMaintenance } from './services/storage-maintenance.js';
 import { VersionRetention } from './services/version-retention.js';
 import { createDeploymentJobProcessor } from './workers/deployment-job-processor.js';
 
+const WAITING_OR_WORKING = new Set(['waiting', 'prioritized', 'delayed', 'active']);
 const PROXY_CHECK_MS = 2_500;
 const REMOVAL_GRACE_MS = 5 * 60_000;
 
 /** Creates every service of the worker once and connects them. */
 export function composeWorker() {
   const docker = new Docker({ socketPath: env.DOCKER_SOCKET_PATH });
-  const pool = createDeploymentStateQueryable();
-  const repository = createDeploymentStateRepository(pool);
-  const stateService = createDeploymentStateService({ pool });
+  const repository = new DeploymentStateRepository(createDatabasePool());
+  const queue = new Queue(QUEUE_NAMES.deployment, { connection: parseRedisConnectionOptions(env.REDIS_URL) });
+  queue.on('error', (error) => logger.warn('lost the connection to the queue', { message: error.message }));
+  const stateService = new DeploymentStateService(repository, async (deploymentId) => WAITING_OR_WORKING.has(await queue.getJobState(deploymentId)));
 
   const runtime = new DockerContainerRuntimeManager(docker);
   const networks = new AppNetworks(runtime, (projectId) => repository.usesPlatformDatabase(projectId));
@@ -54,6 +59,7 @@ export function composeWorker() {
   const reconciler = new RuntimeReconciler(
     {
       listDeploymentContainers: () => repository.listDeploymentContainers(),
+      findDeploymentContainer: (deploymentId) => repository.findDeploymentContainer(deploymentId),
       listActiveDeploymentIds: () => repository.listActiveDeploymentIds(),
       listBusyServices: () => repository.listBusyServices(),
       markFailed: (deploymentId, message, code) => stateService.markFailed(deploymentId, message, code)
@@ -63,22 +69,19 @@ export function composeWorker() {
     ingress,
     logger,
     fileCopies.paused,
-    beingRemoved
+    beingRemoved,
+    control.starting
   );
 
-  const reconcile = async () => {
-    const databaseServer = await networks.findDatabaseContainer();
-    if (databaseServer && await databaseTls.apply(databaseServer)) {
-      logger.info('the application database server has a new certificate');
-    }
-    const result = await reconciler.reconcile();
-    for (const housekeeping of [history.recordIfDue(), storage.cleanUpDaily()]) {
-      await housekeeping.catch((error: unknown) => {
-        logger.warn('housekeeping failed', { message: error instanceof Error ? error.message : String(error) });
-      });
-    }
-    return result;
-  };
+  const reconcile = createRegularCheck({
+    reconcile: () => reconciler.reconcile(),
+    renewDatabaseCertificate: async () => {
+      const databaseServer = await networks.findDatabaseContainer();
+      return databaseServer !== null && databaseTls.apply(databaseServer);
+    },
+    housekeeping: [() => history.recordIfDue(), () => storage.cleanUpDaily()],
+    logger
+  });
 
   /** Repairs the addresses soon after the proxy was restarted, instead of at the next full check. */
   const watchProxy = () => {
@@ -91,6 +94,7 @@ export function composeWorker() {
   };
 
   return {
+    closeQueue: () => queue.close(),
     stateService,
     reconcile,
     watchProxy,
@@ -99,8 +103,14 @@ export function composeWorker() {
       stateService,
       ingressManager: ingress,
       logger,
-      eventSink: createDeploymentEventSink(),
-      afterActivation: (job) => retention.removeExpiredVersions(job.projectId, job.serviceName ?? 'app')
+      afterActivation: async (job) => {
+        const removed = await repository.retireRemovedServices(job.projectId);
+        if (removed.length > 0) {
+          logger.info('services that the configuration no longer has are being removed', { projectId: job.projectId, services: removed });
+          await reconcile();
+        }
+        await retention.removeExpiredVersions(job.projectId, job.serviceName ?? 'app');
+      }
     }),
     internalApi: createInternalApi({
       control,

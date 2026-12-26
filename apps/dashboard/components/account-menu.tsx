@@ -2,10 +2,10 @@ import { LogOut } from 'lucide-react';
 
 import { signOutDashboardSessionAction as signOutAction } from '@/app/sign-in/actions';
 import { Button } from '@/components/ui/button';
-import { resolveViewerContext } from '@/lib/api';
+import { loadViewer } from '@/lib/account';
 
 export async function AccountMenu() {
-  const { viewer } = await resolveViewerContext().catch(() => ({ viewer: null }));
+  const viewer = await loadViewer();
   if (!viewer) {
     return null;
   }

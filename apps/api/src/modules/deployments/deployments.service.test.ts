@@ -43,7 +43,6 @@ function buildService(overrides?: {
   projectResult?: typeof project | null;
   domainsResult?: Array<{ host: string }>;
   createResult?: { id: string } | null;
-  createError?: unknown;
   envVarsResult?: Array<{ key: string; encryptedValue: string }>;
   envVarsError?: Error;
   managedDatabaseEnvResult?: Record<string, string>;
@@ -92,10 +91,6 @@ function buildService(overrides?: {
     } as never,
     deploymentsRepository: {
       createIfNoActiveDeployment: async (input: Record<string, unknown>) => {
-        if (overrides?.createError) {
-          throw overrides.createError;
-        }
-
         overrides?.onCreateDeployment?.(input);
 
         if (Object.prototype.hasOwnProperty.call(overrides ?? {}, 'createResult')) {
@@ -185,132 +180,6 @@ test('createDeployment throws DeploymentAlreadyActiveError when insert is skippe
       correlationId: 'corr-2'
     }),
     DeploymentAlreadyActiveError
-  );
-});
-
-test('createDeployment maps unique constraint violations to DeploymentAlreadyActiveError', async () => {
-  const service = buildService({
-    createError: { code: '23505', constraint: 'deployments_project_service_single_active_idx', table: 'deployments' }
-  });
-
-  await assert.rejects(
-    service.createDeployment({
-      projectId: project.id,
-      correlationId: 'corr-4'
-    }),
-    DeploymentAlreadyActiveError
-  );
-});
-
-test('createDeployment maps index violation without table metadata to DeploymentAlreadyActiveError', async () => {
-  const service = buildService({
-    createError: { code: '23505', constraint: 'deployments_project_service_single_active_idx' }
-  });
-
-  await assert.rejects(
-    service.createDeployment({
-      projectId: project.id,
-      correlationId: 'corr-4b'
-    }),
-    DeploymentAlreadyActiveError
-  );
-});
-
-test('createDeployment rethrows unrelated unique violations', async () => {
-  const service = buildService({
-    createError: { code: '23505', constraint: 'some_other_unique_idx', table: 'deployments' }
-  });
-
-  await assert.rejects(
-    service.createDeployment({
-      projectId: project.id,
-      correlationId: 'corr-5'
-    }),
-    (error: unknown) => {
-      const e = error as { code?: unknown; constraint?: unknown };
-      return e.code === '23505' && e.constraint === 'some_other_unique_idx';
-    }
-  );
-});
-
-test('createDeployment rethrows index violation for non-deployments table', async () => {
-  const service = buildService({
-    createError: { code: '23505', constraint: 'deployments_project_service_single_active_idx', table: 'projects' }
-  });
-
-  await assert.rejects(
-    service.createDeployment({
-      projectId: project.id,
-      correlationId: 'corr-5b'
-    }),
-    (error: unknown) => {
-      const e = error as { code?: unknown; constraint?: unknown; table?: unknown };
-      return e.code === '23505' && e.constraint === 'deployments_project_service_single_active_idx' && e.table === 'projects';
-    }
-  );
-});
-
-
-test('createDeployment maps project foreign-key violations to ProjectNotFoundError', async () => {
-  const service = buildService({
-    createError: { code: '23503', constraint: 'deployments_project_id_projects_id_fk', table: 'deployments' }
-  });
-
-  await assert.rejects(
-    service.createDeployment({
-      projectId: project.id,
-      correlationId: 'corr-5c'
-    }),
-    ProjectNotFoundError
-  );
-});
-
-
-test('createDeployment maps project FK violation without table metadata to ProjectNotFoundError', async () => {
-  const service = buildService({
-    createError: { code: '23503', constraint: 'deployments_project_id_projects_id_fk' }
-  });
-
-  await assert.rejects(
-    service.createDeployment({
-      projectId: project.id,
-      correlationId: 'corr-5d'
-    }),
-    ProjectNotFoundError
-  );
-});
-
-test('createDeployment rethrows unrelated foreign-key violations', async () => {
-  const service = buildService({
-    createError: { code: '23503', constraint: 'some_other_fk', table: 'deployments' }
-  });
-
-  await assert.rejects(
-    service.createDeployment({
-      projectId: project.id,
-      correlationId: 'corr-5e'
-    }),
-    (error: unknown) => {
-      const e = error as { code?: unknown; constraint?: unknown };
-      return e.code === '23503' && e.constraint === 'some_other_fk';
-    }
-  );
-});
-
-test('createDeployment rethrows project FK violation for non-deployments table', async () => {
-  const service = buildService({
-    createError: { code: '23503', constraint: 'deployments_project_id_projects_id_fk', table: 'projects' }
-  });
-
-  await assert.rejects(
-    service.createDeployment({
-      projectId: project.id,
-      correlationId: 'corr-5f'
-    }),
-    (error: unknown) => {
-      const e = error as { code?: unknown; constraint?: unknown; table?: unknown };
-      return e.code === '23503' && e.constraint === 'deployments_project_id_projects_id_fk' && e.table === 'projects';
-    }
   );
 });
 
@@ -1038,6 +907,7 @@ function createRollbackHarness(source: Record<string, unknown>, options: { curre
       deploymentsRepository: {
         findById: async () => source,
         findCurrentByService: async () => options.current ?? (options.currentId ? { id: options.currentId, status: 'running' } : undefined),
+        findByProject: async () => [],
         findLatestReadySnapshot: async () => (options.snapshotId ? { id: options.snapshotId } : undefined),
         createIfNoActiveDeployment: async () => createdDeployment,
         markFailed: async () => undefined
@@ -1114,6 +984,23 @@ test('starting a project skips services that already run', async () => {
   assert.deepEqual(await service.controlServices({ projectId: project.id, action: 'start' }), { services: [] });
   assert.deepEqual(await service.controlServices({ projectId: project.id, action: 'stop' }), { services: ['app'] });
   assert.deepEqual(controlled, ['stop dep-1']);
+});
+
+test('stopping a project also stops a service that the configuration no longer has', async () => {
+  const running = [{ id: 'dep-app', serviceName: 'app', status: 'running' }, { id: 'dep-old', serviceName: 'mails', status: 'running' }, { id: 'dep-older', serviceName: 'jobs', status: 'superseded' }];
+  const stopped: string[] = [];
+  const service = new DeploymentsService({} as never, {} as never, {
+    projectsRepository: { findById: async () => project } as never,
+    deploymentsRepository: {
+      findByProject: async () => running,
+      findCurrentByService: async (_projectId: string, name: string) => running.find((item) => item.serviceName === name && item.status === 'running')
+    } as never,
+    runtime: { stop: async (id: string) => { stopped.push(id); } } as never
+  });
+
+  assert.deepEqual(await service.controlServices({ projectId: project.id, action: 'stop' }), { services: ['app', 'mails'] });
+  assert.deepEqual(stopped, ['dep-app', 'dep-old']);
+  await assert.rejects(service.controlServices({ projectId: project.id, action: 'stop', serviceName: 'mails' }));
 });
 
 test('a project counts as up to date only with the same files, settings and services', async () => {

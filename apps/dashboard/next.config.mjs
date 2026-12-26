@@ -12,7 +12,9 @@ const nextConfig = {
     // Pages of earlier versions whose content moved to the overview or into each project.
     return [
       ...['/status', '/logs', '/deployments', '/environment'].map((source) => ({ source, destination: '/', permanent: false })),
-      { source: '/tokens', destination: '/settings/tokens', permanent: false }
+      { source: '/tokens', destination: '/settings/tokens', permanent: false },
+      { source: '/projects/:id/domains', destination: '/projects/:id/access', permanent: false },
+      { source: '/projects/:id/databases', destination: '/projects/:id/storage', permanent: false }
     ];
   },
   async headers() {

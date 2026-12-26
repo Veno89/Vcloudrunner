@@ -22,10 +22,9 @@ function createLogger() {
   };
 }
 
-test('handleReady starts the scheduler and degrades gracefully when heartbeat and reconciliation fail', async () => {
+test('handleReady starts the scheduler and keeps going when the first check of the applications fails', async () => {
   const logger = createLogger();
   let schedulerStarts = 0;
-  let publishCalls = 0;
   let reconcileCalls = 0;
 
   const lifecycle = createWorkerLifecycle({
@@ -34,13 +33,7 @@ test('handleReady starts the scheduler and degrades gracefully when heartbeat an
       start() {
         schedulerStarts += 1;
       },
-      async stop() {
-        return undefined;
-      },
-      async publishHeartbeat() {
-        publishCalls += 1;
-        throw new Error('redis unavailable');
-      }
+      stop() {}
     },
     async reconcile() {
       reconcileCalls += 1;
@@ -55,17 +48,14 @@ test('handleReady starts the scheduler and degrades gracefully when heartbeat an
   await Promise.resolve();
 
   assert.equal(schedulerStarts, 1);
-  assert.equal(publishCalls, 1);
   assert.equal(reconcileCalls, 1);
   assert.equal(logger.infos[0]?.message, 'deployment worker ready');
-  assert.equal(logger.warns[0]?.message, 'worker heartbeat publish failed');
-  assert.equal(logger.warns[1]?.message, 'applications could not be checked after start');
+  assert.equal(logger.warns[0]?.message, 'applications could not be checked after start');
 });
 
 test('handleReady ignores repeated ready events after startup work has already begun', async () => {
   const logger = createLogger();
   let schedulerStarts = 0;
-  let publishCalls = 0;
   let reconcileCalls = 0;
 
   const lifecycle = createWorkerLifecycle({
@@ -74,12 +64,7 @@ test('handleReady ignores repeated ready events after startup work has already b
       start() {
         schedulerStarts += 1;
       },
-      async stop() {
-        return undefined;
-      },
-      async publishHeartbeat() {
-        publishCalls += 1;
-      }
+      stop() {}
     },
     async reconcile() {
       reconcileCalls += 1;
@@ -95,7 +80,6 @@ test('handleReady ignores repeated ready events after startup work has already b
   await Promise.resolve();
 
   assert.equal(schedulerStarts, 1);
-  assert.equal(publishCalls, 1);
   assert.equal(reconcileCalls, 1);
   assert.equal(logger.infos.length, 2);
   assert.equal(logger.infos[0]?.message, 'deployment worker ready');
@@ -105,7 +89,6 @@ test('handleReady ignores repeated ready events after startup work has already b
 test('handleReady retries startup when scheduler start throws synchronously', async () => {
   const logger = createLogger();
   let schedulerStarts = 0;
-  let publishCalls = 0;
   let reconcileCalls = 0;
 
   const lifecycle = createWorkerLifecycle({
@@ -117,12 +100,7 @@ test('handleReady retries startup when scheduler start throws synchronously', as
           throw new Error('scheduler unavailable');
         }
       },
-      async stop() {
-        return undefined;
-      },
-      async publishHeartbeat() {
-        publishCalls += 1;
-      }
+      stop() {}
     },
     async reconcile() {
       reconcileCalls += 1;
@@ -138,7 +116,6 @@ test('handleReady retries startup when scheduler start throws synchronously', as
   await Promise.resolve();
 
   assert.equal(schedulerStarts, 2);
-  assert.equal(publishCalls, 2);
   assert.equal(reconcileCalls, 2);
   assert.equal(logger.errors[0]?.message, 'worker scheduler start failed');
   assert.equal(logger.infos.at(-1)?.message, 'applications checked after start');
@@ -149,21 +126,13 @@ test('shutdown shares one cleanup path across repeated signals', async () => {
   const exitCodes: number[] = [];
   let stopCalls = 0;
   let closeCalls = 0;
-  let releaseStop!: () => void;
-  const stopWait = new Promise<void>((resolve) => {
-    releaseStop = resolve;
-  });
 
   const lifecycle = createWorkerLifecycle({
     logger,
     scheduler: {
       start() {},
-      async stop() {
+      stop() {
         stopCalls += 1;
-        await stopWait;
-      },
-      async publishHeartbeat() {
-        return undefined;
       }
     },
     async reconcile() {
@@ -180,7 +149,6 @@ test('shutdown shares one cleanup path across repeated signals', async () => {
   const firstShutdown = lifecycle.shutdown('SIGTERM');
   const secondShutdown = lifecycle.shutdown('SIGINT');
 
-  releaseStop();
   await Promise.all([firstShutdown, secondShutdown]);
 
   assert.equal(stopCalls, 1);
@@ -199,11 +167,8 @@ test('shutdown still attempts worker close and exits with failure when scheduler
     logger,
     scheduler: {
       start() {},
-      async stop() {
+      stop() {
         throw new Error('stop failed');
-      },
-      async publishHeartbeat() {
-        return undefined;
       }
     },
     async reconcile() {

@@ -28,6 +28,8 @@ RUN npm run build -w @vcloudrunner/dashboard
 
 FROM build AS production-packages
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --no-audit --no-fund -w @vcloudrunner/api -w @vcloudrunner/worker \
+  # The database for tests. npm keeps it, because Drizzle could use it as well.
+  && rm -rf node_modules/@electric-sql \
   # Packages that need another version than the shared one are installed next to the app.
   && mkdir -p apps/api/node_modules apps/worker/node_modules
 

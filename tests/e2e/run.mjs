@@ -116,6 +116,15 @@ const tests = {
     assert.ok(overview.projects[0].services[0].runtime.memoryBytes > 1_000_000);
   },
 
+  async slow() {
+    // Longer than the regular check of all applications, which must not take it for one that should be stopped.
+    const entries = (await listFiles(project('node-api'))).map(([name, content]) => [name, name === 'server.js' ? `await new Promise((done) => setTimeout(done, 33_000));\n${content}` : content]);
+    const app = await deploy('node-api', { name: 'slow', entries });
+    await platform.api('POST', `/projects/${app.id}/control`, { action: 'stop' });
+    assert.deepEqual(await platform.api('POST', `/projects/${app.id}/control`, { action: 'start' }), { services: ['app'] });
+    assert.equal((await platform.open(app.slug)).status, 200);
+  },
+
   async websocket() {
     const app = await deploy('websocket-server');
     assert.equal(app.source.analysis.candidates[0].usesWebSockets, true);
@@ -165,6 +174,26 @@ const tests = {
     const list = await platform.waitForDeployment(app.id);
     assert.deepEqual(list.map((item) => item.status), ['running', 'running']);
     assert.deepEqual(JSON.parse((await platform.open(app.slug)).text), { fromApi: 'internal answer' });
+  },
+
+  async removed() {
+    const source = await platform.importFolder(project('multi-service'));
+    const app = await platform.launch(source, { name: 'e2e removed', settings: [{ key: 'API_ADDRESS', from: 'value', value: 'http://svc-e2e-removed-api:3000/' }] });
+    created.push(app.id);
+    assert.deepEqual((await platform.waitForDeployment(app.id)).map((item) => item.status), ['running', 'running']);
+    const { services } = await platform.api('GET', `/projects/${app.id}`);
+    const kept = services.filter((service) => service.exposure === 'public');
+    const running = () => execFileSync('docker', ['ps', '--filter', `label=vcloudrunner.project-id=${app.id}`, '--format', '{{.Label "vcloudrunner.service"}}'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
+    assert.deepEqual(running(), ['api', 'web']);
+
+    // A service that the configuration no longer has runs until the next update, and Stop reaches it.
+    await platform.api('PATCH', `/projects/${app.id}`, { services: kept });
+    assert.deepEqual((await platform.api('POST', `/projects/${app.id}/control`, { action: 'stop' })).services.sort(), ['api', 'web']);
+    assert.deepEqual(running(), []);
+    await update(app.id, 'multi-service', (_name, content) => content);
+    await eventually(async () => assert.deepEqual(running(), ['api']));
+    const all = execFileSync('docker', ['ps', '--all', '--quiet', '--filter', `label=vcloudrunner.project-id=${app.id}`], { encoding: 'utf8' }).trim().split('\n');
+    assert.equal(all.length, 1, 'the container of the removed service is gone');
   },
 
   async storage() {

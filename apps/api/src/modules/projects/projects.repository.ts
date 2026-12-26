@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import type { ProjectServiceDefinition, ProjectSourceType, ProjectVisibility } from '@vcloudrunner/shared-types';
 
 import type { DbClient } from '../../db/client.js';
 import {
@@ -7,70 +8,69 @@ import {
   deployments,
   domains,
   environmentVariables,
-  projectMembers,
   projects,
   sourceSnapshots
 } from '../../db/schema.js';
 
-import type {
-  CreateProjectInput,
-  ProjectActiveDeploymentRecord,
-  UpdateProjectInput
-} from './projects.repository.types.js';
+export interface CreateProjectInput {
+  userId: string;
+  name: string;
+  slug: string;
+  sourceType?: ProjectSourceType;
+  sourceFolderId?: string | null;
+  sourceFolderPath?: string | null;
+  sourceImage?: string | null;
+  localHttps?: boolean;
+  gitRepositoryUrl?: string | null;
+  defaultBranch?: string;
+  services?: ProjectServiceDefinition[];
+  githubInstallationId?: number;
+}
 
-// Re-export all types for backward compatibility
-export type {
-  ProjectDomainEventKind,
-  CreateProjectInput,
-  UpdateProjectInput,
-  ProjectMemberRecord,
-  ProjectInvitationRecord,
-  ProjectInvitationClaimRecord,
-  ProjectDomainRecord,
-  ProjectDomainEventRecord,
-  ProjectActiveDeploymentRecord,
-  CreateProjectDomainInput,
-  CreateProjectDomainEventInput,
-  UpdateProjectDomainDiagnosticsInput
-} from './projects.repository.types.js';
+export interface UpdateProjectInput {
+  name?: string;
+  gitRepositoryUrl?: string;
+  defaultBranch?: string;
+  services?: ProjectServiceDefinition[];
+  sourceFolderId?: string;
+  sourceFolderPath?: string;
+  sourceImage?: string;
+  visibility?: ProjectVisibility;
+  networkPort?: number | null;
+}
 
-// Re-export sub-repository classes for consumers that import from this barrel
-export { ProjectDomainsRepository } from './project-domains.repository.js';
-export { ProjectMembersRepository } from './project-members.repository.js';
+export interface ProjectActiveDeploymentRecord {
+  id: string;
+  projectId: string;
+  serviceName: string;
+  status: 'queued' | 'building' | 'running';
+}
 
 export class ProjectsRepository {
   constructor(private readonly db: DbClient) {}
 
   async create(input: CreateProjectInput) {
-    return this.db.transaction(async (tx) => {
-      const [record] = await tx.insert(projects).values({
-        userId: input.userId,
-        name: input.name,
-        slug: input.slug,
-        sourceType: input.sourceType ?? 'git',
-        sourceFolderId: input.sourceFolderId ?? null,
-        sourceFolderPath: input.sourceFolderPath ?? null,
-        sourceImage: input.sourceImage ?? null,
-        localHttps: input.localHttps ?? false,
-        gitRepositoryUrl: input.gitRepositoryUrl ?? null,
-        defaultBranch: input.defaultBranch ?? 'main',
-        ...(input.services ? { services: input.services } : {}),
-        ...(input.githubInstallationId ? { githubInstallationId: input.githubInstallationId } : {})
-      }).returning();
+    const [record] = await this.db.insert(projects).values({
+      userId: input.userId,
+      name: input.name,
+      slug: input.slug,
+      sourceType: input.sourceType ?? 'git',
+      sourceFolderId: input.sourceFolderId ?? null,
+      sourceFolderPath: input.sourceFolderPath ?? null,
+      sourceImage: input.sourceImage ?? null,
+      localHttps: input.localHttps ?? false,
+      gitRepositoryUrl: input.gitRepositoryUrl ?? null,
+      defaultBranch: input.defaultBranch ?? 'main',
+      ...(input.services ? { services: input.services } : {}),
+      ...(input.githubInstallationId ? { githubInstallationId: input.githubInstallationId } : {})
+    }).returning();
 
-      await tx.insert(projectMembers).values({
-        projectId: record.id,
-        userId: input.userId,
-        role: 'admin'
-      });
-
-      return record;
-    });
+    return record!;
   }
 
   async findAllByUser(userId: string) {
     return this.db
-      .selectDistinct({
+      .select({
         id: projects.id,
         userId: projects.userId,
         name: projects.name,
@@ -88,11 +88,7 @@ export class ProjectsRepository {
         updatedAt: projects.updatedAt
       })
       .from(projects)
-      .leftJoin(projectMembers, eq(projectMembers.projectId, projects.id))
-      .where(or(
-        eq(projects.userId, userId),
-        eq(projectMembers.userId, userId)
-      ))
+      .where(eq(projects.userId, userId))
       .orderBy(desc(projects.createdAt));
   }
 

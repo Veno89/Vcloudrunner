@@ -312,6 +312,8 @@ namespace Vcloudrunner
     // Other programs on this computer, used without a window.
     public static class Programs
     {
+        static readonly Encoding WithoutMark = new UTF8Encoding(false);
+
         // Null when it is in none of the folders.
         public static string Find(string name, IEnumerable<string> folders)
         {
@@ -328,12 +330,20 @@ namespace Vcloudrunner
             return null;
         }
 
+        // Where the console uses UTF-8, .NET would put an invisible mark in front of what a program gets to read.
+        static void AvoidMark()
+        {
+            try { if (Console.InputEncoding.GetPreamble().Length > 0) Console.InputEncoding = WithoutMark; }
+            catch (IOException) { } // There is no console, and then no mark either.
+        }
+
         public static ProcessStartInfo Describe(string program, string arguments, string folder)
         {
             ProcessStartInfo info = new ProcessStartInfo(program, arguments);
             info.WorkingDirectory = folder;
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
+            AvoidMark();
             info.RedirectStandardInput = true;
             info.RedirectStandardOutput = true;
             info.RedirectStandardError = true;
@@ -351,7 +361,7 @@ namespace Vcloudrunner
                 Task<string> errors = process.StandardError.ReadToEndAsync();
                 try
                 {
-                    byte[] bytes = new UTF8Encoding(false).GetBytes(input);
+                    byte[] bytes = WithoutMark.GetBytes(input);
                     process.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
                     process.StandardInput.Close();
                 }
@@ -407,9 +417,9 @@ namespace Vcloudrunner
     {
         const int QuickSeconds = 60;
         const int LongSeconds = 5 * 60;
-        // No hooks of the folder, nothing that goes on in the background, and unfinished work stays where it is.
+        // No hooks of the folder, no program that checks signatures, nothing that goes on in the background, and unfinished work stays where it is.
         const string Options = "-c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -c gc.auto=0 -c maintenance.auto=false"
-            + " -c merge.autoStash=false -c core.quotePath=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 --literal-pathspecs ";
+            + " -c merge.verifySignatures=false -c log.showSignature=false -c merge.autoStash=false -c core.quotePath=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 --literal-pathspecs ";
         // Settings that start a program or write to another place. A folder from somebody else could bring them along.
         static readonly Regex UnsafeSetting = new Regex(@"^(core\.(sshcommand|askpass|gitproxy|worktree|alternaterefscommand)|credential\.(.*\.)?helper|filter\..*\.(clean|smudge|process)|remote\..*\.(uploadpack|vcs)|merge\..*\.driver)$", RegexOptions.IgnoreCase);
         static readonly Regex LargeFileStorage = new Regex(@"^git-lfs (clean|smudge|filter-process)( --)?( %f)?$");

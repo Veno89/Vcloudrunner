@@ -1,5 +1,4 @@
 import type { Config } from 'tailwindcss';
-import tailwindAnimate from 'tailwindcss-animate';
 
 const config: Config = {
   darkMode: ['class'],
@@ -50,8 +49,7 @@ const config: Config = {
         sm: 'calc(var(--radius) - 4px)'
       }
     }
-  },
-  plugins: [tailwindAnimate]
+  }
 };
 
 export default config;

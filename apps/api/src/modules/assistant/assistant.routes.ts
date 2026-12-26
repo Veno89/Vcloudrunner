@@ -37,7 +37,7 @@ function describeProblem(answer: { code?: string; message?: string; details?: { 
 
 /** Sends a confirmed step through the ordinary routes, as the person who confirmed it. All their checks apply. */
 function createPlatformCall(app: FastifyInstance, request: FastifyRequest): PlatformCall {
-  const headers = Object.fromEntries(['authorization', 'x-user-id'].flatMap((name) => typeof request.headers[name] === 'string' ? [[name, request.headers[name]]] : []));
+  const headers = Object.fromEntries(['authorization'].flatMap((name) => typeof request.headers[name] === 'string' ? [[name, request.headers[name]]] : []));
   return async <T>(method: Parameters<PlatformCall>[0], path: string, body?: unknown) => {
     const response = await app.inject({ method, url: `${app.prefix}${path}`, headers, remoteAddress: request.ip, ...(body === undefined ? {} : { payload: body as object }) });
     if (response.statusCode === 204) return undefined as T;

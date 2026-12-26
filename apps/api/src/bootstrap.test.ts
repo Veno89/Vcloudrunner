@@ -20,11 +20,10 @@ function createLogger() {
   };
 }
 
-test('start cleans up the app and telemetry when listen fails', async () => {
+test('start cleans up the app when listen fails', async () => {
   const logger = createLogger();
   const exitCodes: number[] = [];
   let closeCalls = 0;
-  let shutdownCalls = 0;
 
   const lifecycle = createApiLifecycle({
     env: { HOST: '127.0.0.1', PORT: 4000 },
@@ -37,10 +36,6 @@ test('start cleans up the app and telemetry when listen fails', async () => {
         closeCalls += 1;
       }
     }),
-    initTelemetry: async () => undefined,
-    shutdownTelemetry: async () => {
-      shutdownCalls += 1;
-    },
     exit: (code) => {
       exitCodes.push(code);
     }
@@ -49,26 +44,20 @@ test('start cleans up the app and telemetry when listen fails', async () => {
   await lifecycle.start();
 
   assert.equal(closeCalls, 1);
-  assert.equal(shutdownCalls, 1);
   assert.deepEqual(exitCodes, [1]);
   assert.equal(logger.errors.length, 1);
   assert.equal(logger.errors[0][1], 'server failed to start');
 });
 
-test('start still shuts down telemetry when buildServer throws before returning an app', async () => {
+test('start ends with an error when the server cannot be built', async () => {
   const logger = createLogger();
   const exitCodes: number[] = [];
-  let shutdownCalls = 0;
 
   const lifecycle = createApiLifecycle({
     env: { HOST: '127.0.0.1', PORT: 4000 },
     buildServer: () => {
       throw new Error('build failed');
     },
-    initTelemetry: async () => undefined,
-    shutdownTelemetry: async () => {
-      shutdownCalls += 1;
-    },
     exit: (code) => {
       exitCodes.push(code);
     },
@@ -77,56 +66,13 @@ test('start still shuts down telemetry when buildServer throws before returning 
 
   await lifecycle.start();
 
-  assert.equal(shutdownCalls, 1);
   assert.deepEqual(exitCodes, [1]);
-});
-
-test('start still shuts down telemetry and exits when telemetry initialization fails', async () => {
-  const logger = createLogger();
-  const exitCodes: number[] = [];
-  let buildCalls = 0;
-  let shutdownCalls = 0;
-
-  const lifecycle = createApiLifecycle({
-    env: { HOST: '127.0.0.1', PORT: 4000 },
-    buildServer: () => {
-      buildCalls += 1;
-      return {
-        log: logger,
-        async listen() {
-          return undefined;
-        },
-        async close() {
-          return undefined;
-        }
-      };
-    },
-    initTelemetry: async () => {
-      throw new Error('telemetry init failed');
-    },
-    shutdownTelemetry: async () => {
-      shutdownCalls += 1;
-    },
-    exit: (code) => {
-      exitCodes.push(code);
-    },
-    logger
-  });
-
-  await lifecycle.start();
-
-  assert.equal(buildCalls, 0);
-  assert.equal(shutdownCalls, 1);
-  assert.deepEqual(exitCodes, [1]);
-  assert.equal(logger.errors.length, 1);
-  assert.equal(logger.errors[0][1], 'server failed to start');
 });
 
 test('shutdown shares one cleanup path across repeated signals', async () => {
   const logger = createLogger();
   const exitCodes: number[] = [];
   let closeCalls = 0;
-  let shutdownCalls = 0;
   let releaseClose!: () => void;
   const closeWait = new Promise<void>((resolve) => {
     releaseClose = resolve;
@@ -144,10 +90,6 @@ test('shutdown shares one cleanup path across repeated signals', async () => {
         await closeWait;
       }
     }),
-    initTelemetry: async () => undefined,
-    shutdownTelemetry: async () => {
-      shutdownCalls += 1;
-    },
     exit: (code) => {
       exitCodes.push(code);
     }
@@ -162,7 +104,6 @@ test('shutdown shares one cleanup path across repeated signals', async () => {
   await Promise.all([firstShutdown, secondShutdown]);
 
   assert.equal(closeCalls, 1);
-  assert.equal(shutdownCalls, 1);
   assert.deepEqual(exitCodes, [0]);
   assert.equal(logger.infos.length, 2);
   assert.equal(logger.infos[0][1], 'received shutdown signal, draining connections');

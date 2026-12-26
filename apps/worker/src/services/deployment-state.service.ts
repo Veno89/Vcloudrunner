@@ -2,34 +2,21 @@ import type { DeploymentStage } from '@vcloudrunner/shared-types';
 
 import { env } from '../config/env.js';
 import { logger } from '../logger/logger.js';
-import type { DeploymentLogArchiveBuilder } from './archive-build/deployment-log-archive-builder.js';
-import type { ArchiveUploadRequest } from './archive-upload/archive-upload-provider.js';
-import type { DeploymentLogArchiveUploader } from './archive-upload/deployment-log-archive-uploader.js';
-import type { DeploymentLogArchiveStore } from './archive-store/deployment-log-archive-store.js';
 import type { DeploymentStateRepository, SuccessInput } from './deployment-state.repository.js';
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-export interface DeploymentStateServiceDependencies {
-  repository: DeploymentStateRepository;
-  archiveUploader: DeploymentLogArchiveUploader;
-  archiveStore: DeploymentLogArchiveStore;
-  archiveBuilder: DeploymentLogArchiveBuilder;
-}
-
 export class DeploymentStateService {
-  private readonly repository: DeploymentStateRepository;
-  private readonly archiveUploader: DeploymentLogArchiveUploader;
-  private readonly archiveStore: DeploymentLogArchiveStore;
-  private readonly archiveBuilder: DeploymentLogArchiveBuilder;
+  constructor(
+    private readonly repository: DeploymentStateRepository,
+    /** Whether the work for a deployment still waits or is being done. */
+    private readonly isInQueue: (deploymentId: string) => Promise<boolean> = async () => false
+  ) {}
 
-  constructor(dependencies: DeploymentStateServiceDependencies) {
-    this.repository = dependencies.repository;
-    this.archiveUploader = dependencies.archiveUploader;
-    this.archiveStore = dependencies.archiveStore;
-    this.archiveBuilder = dependencies.archiveBuilder;
+  getStatus(deploymentId: string) {
+    return this.repository.getStatus(deploymentId);
   }
 
   async markBuilding(deploymentId: string) {
@@ -94,6 +81,10 @@ export class DeploymentStateService {
         : `DEPLOYMENT_STUCK_RECOVERY: building deployment exceeded ${env.DEPLOYMENT_STUCK_BUILDING_MAX_AGE_MINUTES} minutes`;
 
       try {
+        // It only waits for others, or the computer was asleep. Then it is not lost.
+        if (await this.isInQueue(row.id)) {
+          continue;
+        }
         await this.markFailed(row.id, reason, 'DEPLOYMENT_STUCK');
         recoveredCount += 1;
       } catch (error) {
@@ -106,129 +97,6 @@ export class DeploymentStateService {
     }
 
     return recoveredCount;
-  }
-
-  async archiveEligibleDeploymentLogs() {
-    const candidates = await this.repository.listArchivableDeploymentIds();
-    let archivedCount = 0;
-
-    await this.archiveStore.ensureArchiveDir();
-
-    for (const deploymentId of candidates) {
-      try {
-        const wasArchived = await this.archiveDeployment(deploymentId);
-        if (wasArchived) {
-          archivedCount += 1;
-        }
-      } catch (error) {
-        logger.warn('deployment log archive failed for one deployment', {
-          deploymentId,
-          message: getErrorMessage(error)
-        });
-      }
-    }
-
-    return archivedCount;
-  }
-
-  async uploadPendingArchives() {
-    const baseUrl = env.DEPLOYMENT_LOG_ARCHIVE_UPLOAD_BASE_URL.trim();
-    if (baseUrl.length === 0) {
-      return 0;
-    }
-
-    await this.archiveStore.ensureArchiveDir();
-    const candidates = await this.archiveStore.listUploadCandidates();
-
-    let uploadedCount = 0;
-
-    for (const candidate of candidates) {
-      try {
-        const payload = await this.archiveStore.readArchivePayload(candidate);
-        const uploadRequest = await this.createArchiveUploadRequest({
-          fileName: candidate.fileName,
-          baseUrl,
-          payload
-        });
-
-        await this.uploadArchiveWithRetry({ request: uploadRequest, payload });
-
-        await this.archiveStore.markUploaded(candidate, uploadRequest.targetUrl);
-
-        if (env.DEPLOYMENT_LOG_ARCHIVE_DELETE_LOCAL_AFTER_UPLOAD) {
-          try {
-            await this.archiveStore.deleteArchive(candidate);
-          } catch (error) {
-            logger.warn('deployment log archive local cleanup failed after upload', {
-              fileName: candidate.fileName,
-              archivePath: candidate.archivePath,
-              message: getErrorMessage(error)
-            });
-          }
-        }
-
-        uploadedCount += 1;
-      } catch (error) {
-        logger.warn('deployment log archive upload failed for one artifact', {
-          fileName: candidate.fileName,
-          archivePath: candidate.archivePath,
-          message: getErrorMessage(error)
-        });
-      }
-    }
-
-    return uploadedCount;
-  }
-
-  async cleanupArchivedArtifacts() {
-    await this.archiveStore.ensureArchiveDir();
-
-    const now = Date.now();
-    const archiveMaxAgeMs = env.DEPLOYMENT_LOG_ARCHIVE_LOCAL_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
-    const markerMaxAgeMs = env.DEPLOYMENT_LOG_ARCHIVE_MARKER_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
-    const candidates = await this.archiveStore.listCleanupCandidates({
-      nowMs: now,
-      archiveMaxAgeMs,
-      markerMaxAgeMs
-    });
-
-    let deletedCount = 0;
-
-    for (const candidate of candidates) {
-      try {
-        await this.archiveStore.deleteCleanupCandidate(candidate);
-        deletedCount += 1;
-      } catch (error) {
-        logger.warn('deployment log archive cleanup failed for one artifact', {
-          fileName: candidate.fileName,
-          filePath: candidate.filePath,
-          message: getErrorMessage(error)
-        });
-      }
-    }
-
-    return deletedCount;
-  }
-
-  async createArchiveUploadRequest(input: { fileName: string; baseUrl: string; payload: Buffer }): Promise<ArchiveUploadRequest> {
-    return this.archiveUploader.createUploadRequest(input);
-  }
-
-  private async uploadArchiveWithRetry(input: {
-    request: ArchiveUploadRequest;
-    payload: Buffer;
-  }) {
-    await this.archiveUploader.uploadWithRetry(input);
-  }
-
-  private async archiveDeployment(deploymentId: string) {
-    const rows = await this.repository.listDeploymentLogsByDeployment(deploymentId);
-    if (rows.length === 0) {
-      return false;
-    }
-
-    const compressed = this.archiveBuilder.buildArchive(rows);
-    return this.archiveStore.writeArchiveIfMissing(deploymentId, compressed);
   }
 
   private async enforceRetentionBestEffort(deploymentId: string) {

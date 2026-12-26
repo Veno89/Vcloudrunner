@@ -16,6 +16,7 @@ import { sealJson } from '@vcloudrunner/shared-types/sealed';
 
 import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/client.js';
+import { FOREIGN_KEY_VIOLATION, UNIQUE_VIOLATION, violatesConstraint } from '../../db/errors.js';
 import { DeploymentQueue } from '../../queue/deployment-queue.js';
 import {
   DeploymentAlreadyActiveError,
@@ -33,50 +34,10 @@ import { CryptoService } from '../../services/crypto.service.js';
 import { WorkerRuntimeClient, type WorkerRuntime } from '../../services/worker-runtime.client.js';
 import { EnvironmentRepository } from '../environment/environment.repository.js';
 import type { ProjectDatabasesService } from '../project-databases/project-databases.service.js';
-import { ProjectsRepository, ProjectDomainsRepository } from '../projects/projects.repository.js';
+import { ProjectDomainsRepository } from '../projects/project-domains.repository.js';
+import { ProjectsRepository } from '../projects/projects.repository.js';
 import { DeploymentsRepository, type CreateDeploymentInput } from './deployments.repository.js';
 import { createProjectServiceDiscoveryEnv } from './service-discovery-env.js';
-
-
-const SINGLE_ACTIVE_DEPLOYMENT_INDEX = 'deployments_project_service_single_active_idx';
-
-const DEPLOYMENTS_PROJECT_FK_CONSTRAINT = 'deployments_project_id_projects_id_fk';
-
-function isPostgresConstraintViolation(input: {
-  error: unknown;
-  code: '23503' | '23505';
-  constraint: string;
-  table?: string;
-}) {
-  if (!input.error || typeof input.error !== 'object') {
-    return false;
-  }
-
-  const maybeError = input.error as { code?: unknown; constraint?: unknown; table?: unknown };
-  return (
-    maybeError.code === input.code
-    && maybeError.constraint === input.constraint
-    && (input.table === undefined || maybeError.table === undefined || maybeError.table === input.table)
-  );
-}
-
-function isProjectForeignKeyViolation(error: unknown) {
-  return isPostgresConstraintViolation({
-    error,
-    code: '23503',
-    constraint: DEPLOYMENTS_PROJECT_FK_CONSTRAINT,
-    table: 'deployments'
-  });
-}
-
-function isSingleActiveDeploymentUniqueViolation(error: unknown) {
-  return isPostgresConstraintViolation({
-    error,
-    code: '23505',
-    constraint: SINGLE_ACTIVE_DEPLOYMENT_INDEX,
-    table: 'deployments'
-  });
-}
 
 /** Changes when a service that runs a finished image has to be started again. */
 function describeImageService(service: ProjectServiceDefinition) {
@@ -218,11 +179,11 @@ export class DeploymentsService {
         }
       });
     } catch (error) {
-      if (isSingleActiveDeploymentUniqueViolation(error)) {
+      if (violatesConstraint(error, UNIQUE_VIOLATION, 'deployments_project_service_single_active_idx')) {
         throw new DeploymentAlreadyActiveError(selectedService.name);
       }
 
-      if (isProjectForeignKeyViolation(error)) {
+      if (violatesConstraint(error, FOREIGN_KEY_VIOLATION, 'deployments_project_id_projects_id_fk')) {
         throw new ProjectNotFoundError();
       }
 
@@ -346,6 +307,11 @@ export class DeploymentsService {
       }
     }
     return true;
+  }
+
+  /** One version of any project. Its project says who may see it. */
+  findDeployment(deploymentId: string) {
+    return this.deploymentsRepository.findByIdOnly(deploymentId);
   }
 
   listDeployments(projectId: string) {
@@ -579,15 +545,20 @@ export class DeploymentsService {
       throw new ProjectNotFoundError();
     }
 
-    const services = normalizeProjectServices(project.services)
-      .filter((service) => !input.serviceName || service.name === input.serviceName);
+    const services = normalizeProjectServices(project.services).map((service) => service.name)
+      .filter((name) => !input.serviceName || name === input.serviceName);
     if (services.length === 0) {
       throw new InvalidProjectServiceError(input.serviceName ?? 'unknown');
+    }
+    if (input.action === 'stop' && !input.serviceName) {
+      // A service that was removed or renamed in the configuration runs until the next update.
+      const running = (await this.deploymentsRepository.findByProject(project.id)).filter((deployment) => deployment.status === 'running');
+      services.push(...running.map((deployment) => deployment.serviceName).filter((name) => !services.includes(name)));
     }
 
     const affected: string[] = [];
     for (const service of services) {
-      const current = await this.deploymentsRepository.findCurrentByService(project.id, service.name);
+      const current = await this.deploymentsRepository.findCurrentByService(project.id, service);
       if (!current || (input.action === 'stop' && current.status !== 'running') || (input.action === 'start' && current.status === 'running')) {
         continue;
       }
@@ -601,7 +572,7 @@ export class DeploymentsService {
         }
         await this.deployStoredVersion({ ...current, imageTag: current.imageTag }, { projectId: project.id, correlationId: `start-${current.id}` });
       }
-      affected.push(service.name);
+      affected.push(service);
     }
 
     return { services: affected };

@@ -54,6 +54,10 @@ export class RuntimeControl {
   private overview: { at: number; value: Promise<RuntimeOverview> } | null = null;
   private readonly samples = new Map<string, CpuSample>();
   private readonly historySamples = new Map<string, CpuSample>();
+  private readonly startingDeployments = new Set<string>();
+
+  /** Deployments that a person is starting right now. They are recorded as stopped until they answer. */
+  readonly starting: ReadonlySet<string> = this.startingDeployments;
 
   constructor(
     private readonly state: ControlState,
@@ -98,10 +102,15 @@ export class RuntimeControl {
       throw new RuntimeControlError('NOT_CURRENT_VERSION', 'Only the current version can be started. Use rollback for an older one.');
     }
 
-    await this.networks.ensure(row.project_id);
-    await this.runtime.startExistingContainer(details.id);
-    await this.confirmReady(row, details);
-    await this.state.markStatusRunning(deploymentId);
+    this.startingDeployments.add(deploymentId);
+    try {
+      await this.networks.ensure(row.project_id);
+      await this.runtime.startExistingContainer(details.id);
+      await this.confirmReady(row, details);
+      await this.state.markStatusRunning(deploymentId);
+    } finally {
+      this.startingDeployments.delete(deploymentId);
+    }
     this.overview = null;
     await this.ingress.syncRoutes();
   }

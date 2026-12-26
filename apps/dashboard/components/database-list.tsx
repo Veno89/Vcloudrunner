@@ -4,7 +4,8 @@ import { useState, useTransition } from 'react';
 import { CheckCircle2, Eye, KeyRound, Loader2, Plus, Trash2, TriangleAlert, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { createDatabaseAction, deleteDatabaseAction, linkDatabaseAction, revealDatabaseAction, rotateDatabaseAction, setDatabaseVerifyTls, type ActionResult } from '@/app/hosting-actions';
+import { createDatabaseAction, deleteDatabaseAction, linkDatabaseAction, revealDatabaseAction, rotateDatabaseAction, setDatabaseVerifyTls } from '@/app/hosting-actions';
+import type { ActionResult } from '@/lib/action-result';
 import { CopyButton } from '@/components/copy-button';
 import { ActionMenu, menuItemClass } from '@/components/menu';
 import { Notice } from '@/components/notice';

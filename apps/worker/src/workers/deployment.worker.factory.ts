@@ -1,7 +1,8 @@
 import { Worker, type WorkerOptions } from 'bullmq';
 import { QUEUE_NAMES, type DeploymentJobPayload } from '@vcloudrunner/shared-types';
 
-import { createRedisConnection } from '../queue/redis-connection.factory.js';
+import { env } from '../config/env.js';
+import { parseRedisConnectionOptions } from '../queue/redis.js';
 import { createDeploymentJobProcessor } from './deployment-job-processor.js';
 
 type DeploymentWorkerProcessor = ReturnType<typeof createDeploymentJobProcessor>;
@@ -34,7 +35,7 @@ export function createDeploymentWorker(options: CreateDeploymentWorkerOptions = 
   }
 
   return new WorkerClass(QUEUE_NAMES.deployment, processor, {
-    connection: connection ?? createRedisConnection(),
+    connection: connection ?? parseRedisConnectionOptions(env.REDIS_URL),
     concurrency,
     // How soon a deployment continues after the computer or this process stopped in the middle.
     stalledInterval: 10_000,

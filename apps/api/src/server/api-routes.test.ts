@@ -6,7 +6,7 @@ process.env.DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/vcloudru
 process.env.REDIS_URL = 'redis://localhost:6379';
 process.env.ENCRYPTION_KEY = '12345678901234567890123456789012';
 
-import { env } from '../config/env.js';
+import { createTokenDatabase, type TestToken } from '../test/sign-in.js';
 import { authContextPlugin, requireAuthContext } from '../plugins/auth-context.js';
 import { errorHandlerPlugin } from '../plugins/error-handler.js';
 import {
@@ -26,53 +26,18 @@ function buildTestApp() {
   return app;
 }
 
-type DbAuthRow = {
-  userId: string;
-  role: 'admin' | 'user';
-  scopes: unknown;
-};
-
 async function buildSiblingPluginTestApp(
   t: TestContext,
   routePlugin: FastifyPluginAsync,
-  options?: {
-    enableDevAuth?: boolean;
-    apiTokensJson?: string;
-    dbRows?: DbAuthRow[];
-  }
+  tokens: TestToken[] = []
 ) {
-  const originalEnableDevAuth = env.ENABLE_DEV_AUTH;
-  const originalApiTokensJson = env.API_TOKENS_JSON;
-  const rows = options?.dbRows ?? [];
-
-  env.ENABLE_DEV_AUTH = options?.enableDevAuth ?? false;
-  env.API_TOKENS_JSON = options?.apiTokensJson ?? '';
-
-  const mockDbClient = {
-    select: () => ({
-      from() {
-        return {
-          where() {
-            return {
-              limit: async () => rows
-            };
-          }
-        };
-      }
-    })
-  } as any;
-
-  t.mock.method(mockDbClient, 'select', mockDbClient.select);
-
   const app = Fastify({ logger: false });
   t.after(async () => {
-    env.ENABLE_DEV_AUTH = originalEnableDevAuth;
-    env.API_TOKENS_JSON = originalApiTokensJson;
     await app.close();
   });
 
   app.register(errorHandlerPlugin);
-  app.register(authContextPlugin, { dbClient: mockDbClient });
+  app.register(authContextPlugin, { dbClient: createTokenDatabase(tokens) });
   app.register(routePlugin);
 
   await app.ready();
@@ -210,20 +175,18 @@ test('unknown route returns 404 JSON', async () => {
 test('root auth plugin applies to sibling route plugins', async (t) => {
   const app = await buildSiblingPluginTestApp(t, async (routeApp: FastifyInstance) => {
     routeApp.get('/v1/protected', async (request) => requireAuthContext(request));
-  }, {
-    apiTokensJson: JSON.stringify([{
-      token: 'static-token-123',
-      userId: '00000000-0000-0000-0000-000000000010',
-      role: 'user',
-      scopes: ['projects:read']
-    }])
-  });
+  }, [{
+    token: 'stored-token-123',
+    userId: '00000000-0000-0000-0000-000000000010',
+    role: 'user',
+    scopes: ['projects:read']
+  }]);
 
   const res = await app.inject({
     method: 'GET',
     url: '/v1/protected',
     headers: {
-      authorization: 'Bearer static-token-123'
+      authorization: 'Bearer stored-token-123'
     }
   });
 
@@ -231,8 +194,7 @@ test('root auth plugin applies to sibling route plugins', async (t) => {
     assert.deepEqual(JSON.parse(res.body), {
       userId: '00000000-0000-0000-0000-000000000010',
       role: 'user',
-      scopes: ['projects:read'],
-      authSource: 'bootstrap-token'
+      scopes: ['projects:read']
     });
 });
 

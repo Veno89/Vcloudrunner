@@ -10,10 +10,10 @@ const TABS = [
   { path: '/versions', label: 'Versions' },
   { path: '/logs', label: 'Logs' },
   { path: '/environment', label: 'Settings' },
-  { path: '/storage', label: 'Storage and databases', also: ['/databases'] },
-  { path: '/access', label: 'Access', also: ['/domains'] },
+  { path: '/storage', label: 'Storage and databases' },
+  { path: '/access', label: 'Access' },
   { path: '/automation', label: 'Automation' },
-  { path: '/configuration', label: 'Configuration', also: ['/settings'] }
+  { path: '/configuration', label: 'Configuration' }
 ];
 
 export function ProjectTabs({ projectId }: { projectId: string }) {
@@ -23,8 +23,8 @@ export function ProjectTabs({ projectId }: { projectId: string }) {
   return (
     <nav aria-label="Project" className="-mx-4 overflow-x-auto border-b px-4 sm:mx-0 sm:px-0">
       <ul className="flex gap-1">
-        {TABS.map(({ path, label, also = [] }) => {
-          const active = path === '' ? pathname === base : [path, ...also].some((item) => pathname.startsWith(`${base}${item}`));
+        {TABS.map(({ path, label }) => {
+          const active = path === '' ? pathname === base : pathname.startsWith(`${base}${path}`);
           return (
             <li key={path}>
               <Link href={`${base}${path}`} aria-current={active ? 'page' : undefined} className={cn('block whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring', active ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>

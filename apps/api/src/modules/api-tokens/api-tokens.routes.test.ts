@@ -6,7 +6,7 @@ process.env.DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/vcloudru
 process.env.REDIS_URL = 'redis://localhost:6379';
 process.env.ENCRYPTION_KEY = '12345678901234567890123456789012';
 
-const { env } = await import('../../config/env.js');
+const { createTokenDatabase } = await import('../../test/sign-in.js');
 const { authContextPlugin } = await import('../../plugins/auth-context.js');
 const { errorHandlerPlugin } = await import('../../plugins/error-handler.js');
 const { createApiTokensRoutes } = await import('./api-tokens.routes.js');
@@ -51,20 +51,6 @@ const revokedToken = {
   updatedAt: '2026-03-18T17:00:00.000Z'
 };
 
-function buildSelectResult(rows: unknown[]) {
-  return {
-    from() {
-      return {
-        where() {
-          return {
-            limit: async () => rows
-          };
-        }
-      };
-    }
-  };
-}
-
 async function withApiTokensRoutesApp(
   t: TestContext,
   options: {
@@ -82,26 +68,13 @@ async function withApiTokensRoutesApp(
   },
   run: (app: FastifyInstance) => Promise<void>
 ) {
-  const originalEnableDevAuth = env.ENABLE_DEV_AUTH;
-  const originalApiTokensJson = env.API_TOKENS_JSON;
-
-  env.ENABLE_DEV_AUTH = false;
-  env.API_TOKENS_JSON = JSON.stringify([{
+  const mockDbClient = createTokenDatabase([{
     token: options.token,
     userId: options.actorUserId,
     role: options.role ?? 'user',
     scopes: options.scopes
   }]);
 
-  const mockDbClient = {
-    select: () => buildSelectResult([])
-  } as any;
-
-  t.mock.method(
-    mockDbClient,
-    'select',
-    () => buildSelectResult([])
-  );
   t.mock.method(
     ApiTokensService.prototype,
     'listForUser',
@@ -125,8 +98,6 @@ async function withApiTokensRoutesApp(
 
   const app = Fastify({ logger: false });
   t.after(async () => {
-    env.ENABLE_DEV_AUTH = originalEnableDevAuth;
-    env.API_TOKENS_JSON = originalApiTokensJson;
     await app.close();
   });
 

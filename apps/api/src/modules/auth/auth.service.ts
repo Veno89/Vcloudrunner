@@ -1,9 +1,10 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 
 import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/client.js';
-import { apiTokens, projectInvitations, projectMembers, projects, users } from '../../db/schema.js';
+import { UNIQUE_VIOLATION, violatesConstraint } from '../../db/errors.js';
+import { apiTokens, users } from '../../db/schema.js';
 import type { AuthContext } from '../../plugins/auth-context.js';
 import {
   EmailAlreadyRegisteredError,
@@ -19,18 +20,11 @@ export interface AuthViewer {
   userId: string;
   role: AuthContext['role'];
   scopes: AuthContext['scopes'];
-  authSource: AuthContext['authSource'];
-  authMode: 'token' | 'development';
   user: {
     id: string;
     name: string;
     email: string;
   } | null;
-  acceptedProjectInvitations?: Array<{
-    projectId: string;
-    projectName: string;
-    role: 'viewer' | 'editor' | 'admin';
-  }>;
 }
 
 export interface UpsertViewerProfileInput {
@@ -59,20 +53,9 @@ export interface AuthSessionResult {
   viewer: AuthViewer;
 }
 
-interface PostgresError {
-  code?: string;
-  constraint?: string;
-}
-
 const REGISTRATION_LOCK_ID = 7_032_027;
 const SESSION_TOKEN_EXPIRY_DAYS = 30;
 const SESSION_TOKEN_LABEL = 'Dashboard session';
-
-function getAuthMode(authSource: AuthContext['authSource']): AuthViewer['authMode'] {
-  return authSource === 'database-token' || authSource === 'bootstrap-token'
-    ? 'token'
-    : 'development';
-}
 
 function toViewerUser(
   user: {
@@ -94,22 +77,8 @@ function normalizeEmailAddress(email: string) {
   return email.trim().toLowerCase();
 }
 
-function buildViewer(
-  actor: AuthContext,
-  user: AuthViewer['user'],
-  acceptedProjectInvitations?: AuthViewer['acceptedProjectInvitations']
-): AuthViewer {
-  return {
-    userId: actor.userId,
-    role: actor.role,
-    scopes: actor.scopes,
-    authSource: actor.authSource,
-    authMode: getAuthMode(actor.authSource),
-    user,
-    ...(acceptedProjectInvitations && acceptedProjectInvitations.length > 0
-      ? { acceptedProjectInvitations }
-      : {})
-  };
+function buildViewer(actor: AuthContext, user: AuthViewer['user']): AuthViewer {
+  return { userId: actor.userId, role: actor.role, scopes: actor.scopes, user };
 }
 
 export class AuthService {
@@ -136,88 +105,16 @@ export class AuthService {
     input: UpsertViewerProfileInput
   ): Promise<AuthViewer> {
     try {
-      const normalizedEmail = normalizeEmailAddress(input.email);
+      const email = normalizeEmailAddress(input.email);
+      const [user] = await this.dbClient
+        .insert(users)
+        .values({ id: actor.userId, name: input.name, email })
+        .onConflictDoUpdate({ target: users.id, set: { name: input.name, email, updatedAt: new Date() } })
+        .returning();
 
-      return await this.dbClient.transaction(async (tx) => {
-        const [user] = await tx
-          .insert(users)
-          .values({
-            id: actor.userId,
-            name: input.name,
-            email: normalizedEmail
-          })
-          .onConflictDoUpdate({
-            target: users.id,
-            set: {
-              name: input.name,
-              email: normalizedEmail,
-              updatedAt: new Date()
-            }
-          })
-          .returning();
-
-        const pendingInvitations = await tx
-          .select({
-            id: projectInvitations.id,
-            projectId: projectInvitations.projectId,
-            role: projectInvitations.role,
-            invitedBy: projectInvitations.invitedBy,
-            projectName: projects.name
-          })
-          .from(projectInvitations)
-          .innerJoin(projects, eq(projects.id, projectInvitations.projectId))
-          .where(and(
-            eq(projectInvitations.email, normalizedEmail),
-            eq(projectInvitations.status, 'pending')
-          ));
-
-        const acceptedProjectInvitations: NonNullable<AuthViewer['acceptedProjectInvitations']> = [];
-
-        for (const invitation of pendingInvitations) {
-          const existingMembership = await tx
-            .select({ id: projectMembers.id })
-            .from(projectMembers)
-            .where(and(
-              eq(projectMembers.projectId, invitation.projectId),
-              eq(projectMembers.userId, actor.userId)
-            ))
-            .limit(1);
-
-          if (existingMembership.length === 0) {
-            await tx.insert(projectMembers).values({
-              projectId: invitation.projectId,
-              userId: actor.userId,
-              role: invitation.role,
-              invitedBy: invitation.invitedBy
-            });
-
-            acceptedProjectInvitations.push({
-              projectId: invitation.projectId,
-              projectName: invitation.projectName,
-              role: invitation.role
-            });
-          }
-
-          await tx
-            .update(projectInvitations)
-            .set({
-              status: 'accepted',
-              acceptedByUserId: actor.userId,
-              acceptedAt: new Date(),
-              updatedAt: new Date()
-            })
-            .where(eq(projectInvitations.id, invitation.id));
-        }
-
-        return buildViewer(
-          actor,
-          toViewerUser(user ?? null),
-          acceptedProjectInvitations
-        );
-      });
+      return buildViewer(actor, toViewerUser(user ?? null));
     } catch (error) {
-      const pgError = error as PostgresError;
-      if (pgError.code === '23505' && pgError.constraint === 'users_email_unique') {
+      if (violatesConstraint(error, UNIQUE_VIOLATION, 'users_email_unique')) {
         throw new UserEmailTakenError();
       }
 
@@ -244,15 +141,7 @@ export class AuthService {
         // Two sign-ups at the same moment must not both become the owner.
         await tx.execute(sql`select pg_advisory_xact_lock(${REGISTRATION_LOCK_ID})`);
         const existing = await tx.select({ id: users.id }).from(users).limit(1);
-        const invited = existing.length > 0 && !env.ALLOW_REGISTRATION
-          ? await tx
-            .select({ id: projectInvitations.id })
-            .from(projectInvitations)
-            .where(and(eq(projectInvitations.email, normalizedEmail), eq(projectInvitations.status, 'pending')))
-            .limit(1)
-          : [];
-
-        if (existing.length > 0 && !env.ALLOW_REGISTRATION && invited.length === 0) {
+        if (existing.length > 0 && !env.ALLOW_REGISTRATION) {
           throw new RegistrationClosedError();
         }
 
@@ -272,8 +161,7 @@ export class AuthService {
       const actor: AuthContext = {
         userId: user.id,
         role: 'user',
-        scopes: normalizeTokenScopes(undefined, 'user'),
-        authSource: 'database-token'
+        scopes: normalizeTokenScopes(undefined, 'user')
       };
 
       return {
@@ -281,8 +169,7 @@ export class AuthService {
         viewer: buildViewer(actor, toViewerUser(user))
       };
     } catch (error) {
-      const pgError = error as PostgresError;
-      if (pgError.code === '23505' && pgError.constraint === 'users_email_unique') {
+      if (violatesConstraint(error, UNIQUE_VIOLATION, 'users_email_unique')) {
         throw new EmailAlreadyRegisteredError();
       }
       throw error;
@@ -318,8 +205,7 @@ export class AuthService {
     const actor: AuthContext = {
       userId: user.id,
       role: 'user',
-      scopes: normalizeTokenScopes(undefined, 'user'),
-      authSource: 'database-token'
+      scopes: normalizeTokenScopes(undefined, 'user')
     };
 
     return {

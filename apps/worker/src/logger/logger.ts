@@ -20,12 +20,15 @@ function writeLog(level: LogLevel, message: string, metadata?: Record<string, un
     return;
   }
 
+  // Many callers pass the text of an error as `message`. It must not replace what was being done.
+  const { message: reason, ...details } = metadata ?? {};
   const record = {
     timestamp: new Date().toISOString(),
     level,
     service: 'worker',
     message,
-    ...(metadata ?? {})
+    ...(reason === undefined ? {} : { reason }),
+    ...details
   };
 
   const line = JSON.stringify(record);

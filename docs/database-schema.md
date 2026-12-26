@@ -1,6 +1,12 @@
-# Database Schema Overview
+# Database schema
 
-Schema source: `apps/api/src/db/schema.ts` (Drizzle ORM, PostgreSQL)
+The source is `apps/api/src/db/schema.ts` (Drizzle, PostgreSQL 16). This page explains it.
+
+**Not used any more:** `project_members`, `project_invitations`, `project_domain_events`, `project_database_events`,
+`project_database_operations`, `project_database_backup_artifacts`, `project_database_restore_requests`, the backup
+columns of `project_databases`, and all columns of `domains` about verification, ownership, TLS and certificates. They
+belong to functions that were removed in December 2026. The tables are still there, because deleting them cannot be
+undone. Nothing reads or writes them.
 
 ---
 
@@ -8,7 +14,7 @@ Schema source: `apps/api/src/db/schema.ts` (Drizzle ORM, PostgreSQL)
 
 | Enum | Values |
 |------|--------|
-| `deployment_status` | `queued`, `building`, `running`, `failed`, `stopped` |
+| `deployment_status` | `queued`, `building`, `running`, `failed`, `stopped`, `superseded` |
 | `project_member_role` | `viewer`, `editor`, `admin` |
 | `project_invitation_status` | `pending`, `accepted`, `cancelled` |
 | `project_database_engine` | `postgres` |
@@ -68,7 +74,7 @@ Indexes: `user_id`
 
 ### `projects`
 
-Git-backed deployable application projects. Each project may define multiple services via the JSONB `services` column.
+Projects from a folder, Git or an image. A project belongs to one account and can have several services (JSONB column `services`).
 
 | Column | Type | Constraints |
 |--------|------|-------------|
@@ -76,9 +82,16 @@ Git-backed deployable application projects. Each project may define multiple ser
 | `user_id` | uuid | NOT NULL, FK → users |
 | `name` | varchar(64) | NOT NULL |
 | `slug` | varchar(64) | NOT NULL, unique |
-| `git_repository_url` | text | NOT NULL |
+| `source_type` | varchar(16) | NOT NULL, `folder`, `git` or `image` |
+| `source_folder_id` / `source_folder_path` | varchar(64) / text | nullable |
+| `source_image` | text | nullable |
+| `git_repository_url` | text | nullable |
 | `default_branch` | varchar(255) | NOT NULL, default `'main'` |
 | `services` | jsonb (ProjectServiceDefinition[]) | NOT NULL, default single `web` service |
+| `visibility` | varchar(16) | NOT NULL, `local`, `network` or `public` |
+| `network_port` | integer | nullable, unique |
+| `local_https` | boolean | NOT NULL, default false |
+| `auto_deploy`, `auto_deploy_commit`, `auto_deploy_error`, `auto_deploy_checked_at` | | Updates from Git by itself |
 | `created_at` / `updated_at` | timestamptz | NOT NULL |
 
 Indexes: `user_id`
@@ -148,7 +161,7 @@ Indexes: `deployment_id`
 
 ### `domains`
 
-Custom hostname routing records with full domain ownership verification, TLS status, and deep certificate observability.
+Addresses of projects: the automatic one and own domains. Only the columns before **Verification** are used.
 
 | Column | Type | Constraints |
 |--------|------|-------------|
@@ -191,56 +204,6 @@ Custom hostname routing records with full domain ownership verification, TLS sta
 | `ownership_verified_at` / `tls_ready_at` | timestamptz | nullable |
 | `created_at` / `updated_at` | timestamptz | NOT NULL |
 
-### `project_domain_events`
-
-Audit log for domain status transitions (ownership, TLS, certificate changes).
-
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | uuid | PK |
-| `project_id` | uuid | NOT NULL, FK → projects (cascade) |
-| `domain_id` | uuid | NOT NULL, FK → domains (cascade) |
-| `kind` | project_domain_event_kind | NOT NULL |
-| `previous_status` | varchar(32) | nullable |
-| `next_status` | varchar(32) | NOT NULL |
-| `detail` | text | NOT NULL |
-| `created_at` | timestamptz | NOT NULL |
-
-Indexes: `(domain_id, created_at)`, `(project_id, created_at)`
-
-### `project_members`
-
-Team membership linking users to projects with role-based access.
-
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | uuid | PK |
-| `project_id` | uuid | NOT NULL, FK → projects (cascade) |
-| `user_id` | uuid | NOT NULL, FK → users (cascade) |
-| `role` | project_member_role | NOT NULL, default `'viewer'` |
-| `invited_by` | uuid | nullable, FK → users |
-| `created_at` / `updated_at` | timestamptz | NOT NULL |
-
-Indexes: unique `(project_id, user_id)`, `user_id`
-
-### `project_invitations`
-
-Pending/accepted/cancelled project invitations with claim tokens for email-based onboarding.
-
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | uuid | PK |
-| `project_id` | uuid | NOT NULL, FK → projects (cascade) |
-| `email` | varchar(320) | NOT NULL |
-| `claim_token` | varchar(64) | NOT NULL, unique |
-| `role` | project_member_role | NOT NULL, default `'viewer'` |
-| `status` | project_invitation_status | NOT NULL, default `'pending'` |
-| `invited_by` | uuid | nullable, FK → users |
-| `accepted_by_user_id` | uuid | nullable, FK → users |
-| `accepted_at` / `cancelled_at` | timestamptz | nullable |
-| `created_at` / `updated_at` | timestamptz | NOT NULL |
-
-Indexes: unique `claim_token`, unique `(project_id, email)` where status = `'pending'`, `(project_id, status, updated_at)`
 
 ### `project_databases`
 
@@ -288,84 +251,6 @@ Maps a managed database to the project services that consume it.
 
 Indexes: unique `(project_database_id, service_name)`, `service_name`
 
-### `project_database_events`
-
-Audit log for managed database lifecycle transitions.
-
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | uuid | PK |
-| `project_id` | uuid | NOT NULL, FK → projects (cascade) |
-| `database_id` | uuid | NOT NULL, FK → project_databases (cascade) |
-| `kind` | project_database_event_kind | NOT NULL |
-| `previous_status` / `next_status` | varchar(48) | next NOT NULL |
-| `detail` | text | NOT NULL |
-| `created_at` | timestamptz | NOT NULL |
-
-Indexes: `(database_id, created_at)`, `(project_id, created_at)`
-
-### `project_database_operations`
-
-Records of completed backup/restore operations.
-
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | uuid | PK |
-| `project_id` | uuid | NOT NULL, FK → projects (cascade) |
-| `database_id` | uuid | NOT NULL, FK → project_databases (cascade) |
-| `kind` | project_database_operation_kind | NOT NULL |
-| `status` | project_database_operation_status | NOT NULL |
-| `summary` | text | NOT NULL |
-| `detail` | text | NOT NULL, default `''` |
-| `recorded_at` | timestamptz | NOT NULL, default now |
-
-Indexes: `(database_id, recorded_at)`, `(project_id, recorded_at)`
-
-### `project_database_backup_artifacts`
-
-Tracked backup artifacts with storage, integrity, and retention metadata.
-
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | uuid | PK |
-| `project_id` | uuid | NOT NULL, FK → projects (cascade) |
-| `database_id` | uuid | NOT NULL, FK → project_databases (cascade) |
-| `label` | varchar(160) | NOT NULL |
-| `storage_provider` | project_database_backup_artifact_storage_provider | NOT NULL, default `'other'` |
-| `location` | text | NOT NULL |
-| `size_bytes` | bigint | nullable |
-| `produced_at` | timestamptz | NOT NULL |
-| `retention_expires_at` | timestamptz | nullable |
-| `integrity_status` | project_database_backup_artifact_integrity_status | NOT NULL, default `'unknown'` |
-| `lifecycle_status` | project_database_backup_artifact_lifecycle_status | NOT NULL, default `'active'` |
-| `verified_at` / `lifecycle_changed_at` | timestamptz | |
-| `detail` | text | NOT NULL, default `''` |
-| `created_at` / `updated_at` | timestamptz | NOT NULL |
-
-Indexes: `(database_id, produced_at)`, `(project_id, created_at)`
-
-### `project_database_restore_requests`
-
-Restore request workflow with approval gates.
-
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | uuid | PK |
-| `project_id` | uuid | NOT NULL, FK → projects (cascade) |
-| `database_id` | uuid | NOT NULL, FK → project_databases (cascade) |
-| `backup_artifact_id` | uuid | nullable, FK → project_database_backup_artifacts (set null on delete) |
-| `status` | project_database_restore_request_status | NOT NULL, default `'requested'` |
-| `approval_status` | project_database_restore_request_approval_status | NOT NULL, default `'pending'` |
-| `approval_detail` | text | NOT NULL, default `''` |
-| `approval_reviewed_at` | timestamptz | nullable |
-| `target` | varchar(160) | NOT NULL |
-| `summary` | text | NOT NULL |
-| `detail` | text | NOT NULL, default `''` |
-| `requested_at` | timestamptz | NOT NULL, default now |
-| `started_at` / `completed_at` | timestamptz | nullable |
-| `created_at` / `updated_at` | timestamptz | NOT NULL |
-
-Indexes: `(database_id, requested_at)`, `(project_id, created_at)`, `backup_artifact_id`
 
 ---
 
@@ -373,23 +258,13 @@ Indexes: `(database_id, requested_at)`, `(project_id, created_at)`, `backup_arti
 
 - User `1 → N` Projects (owner)
 - User `1 → N` ApiTokens
-- User `1 → N` ProjectMembers (via membership)
 - Project `1 → N` Deployments
 - Project `1 → N` EnvironmentVariables
 - Project `1 → N` Domains
-- Project `1 → N` ProjectMembers
-- Project `1 → N` ProjectInvitations
 - Project `1 → N` ProjectDatabases
-- Project `1 → N` ProjectDomainEvents
 - Deployment `1 → 1` Container
 - Deployment `1 → N` DeploymentLogs
-- Domain `1 → N` ProjectDomainEvents
 - ProjectDatabase `1 → N` ProjectDatabaseServiceLinks
-- ProjectDatabase `1 → N` ProjectDatabaseEvents
-- ProjectDatabase `1 → N` ProjectDatabaseOperations
-- ProjectDatabase `1 → N` ProjectDatabaseBackupArtifacts
-- ProjectDatabase `1 → N` ProjectDatabaseRestoreRequests
-- ProjectDatabaseBackupArtifact `1 → N` ProjectDatabaseRestoreRequests
 
 ---
 
@@ -419,7 +294,6 @@ New columns: `projects.source_type`, `source_folder_id`, `source_folder_path`, `
 - API token lookup uses SHA-256 hashed tokens (`token_hash`); the plain `token` column is nullable for backward compatibility.
 - Environment variable values are encrypted at rest (`encrypted_value`).
 - Managed database passwords are encrypted at rest (`encrypted_password`).
-- Domain tables include extensive certificate chain and path validity tracking for deep TLS observability.
 - Cascade deletes are used on project-scoped child tables (members, invitations, databases, domain events).
 
 ---

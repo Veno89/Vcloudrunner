@@ -14,7 +14,7 @@ import { and, eq, isNotNull, like, or } from 'drizzle-orm';
 import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/client.js';
 import { projects } from '../../db/schema.js';
-import { FolderImportNotReadyError, NoNetworkPortAvailableError, ProjectNotFoundError, RedisAlreadyExistsError } from '../../server/domain-errors.js';
+import { FolderImportNotReadyError, NoNetworkPortAvailableError, ProjectDatabaseNotCreatedError, ProjectNotFoundError, RedisAlreadyExistsError } from '../../server/domain-errors.js';
 import type { WorkerRuntime } from '../../services/worker-runtime.client.js';
 import type { DeploymentsService } from '../deployments/deployments.service.js';
 import type { EnvironmentService } from '../environment/environment.service.js';
@@ -80,7 +80,7 @@ export class ProjectLaunchService {
     private readonly projectsService: Pick<ProjectsService, 'createProject' | 'removeProject'>,
     private readonly environmentService: Pick<EnvironmentService, 'upsert' | 'list'>,
     private readonly databasesService: Pick<ProjectDatabasesService, 'createProjectDatabase'>,
-    private readonly deploymentsService: Pick<DeploymentsService, 'deployAllServices'>,
+    private readonly deploymentsService: Pick<DeploymentsService, 'deployAllServices' | 'listDeployments'>,
     private readonly folderImports: Pick<FolderImportsService, 'requireOwned' | 'readEnvironment' | 'attachToProject'>,
     private readonly runtime: Pick<WorkerRuntime, 'syncRoutes'>
   ) {}
@@ -113,6 +113,7 @@ export class ProjectLaunchService {
       ...(input.source.type === 'image' ? { sourceImage: input.source.image } : {})
     });
 
+    let deployments: Awaited<ReturnType<DeploymentsService['deployAllServices']>> = [];
     try {
       const folderValues = folder ? this.folderImports.readEnvironment(folder) : {};
       for (const setting of input.settings) {
@@ -128,22 +129,31 @@ export class ProjectLaunchService {
         await this.environmentService.upsert(project.id, input.redis.envKey, redisUrl(slug));
       }
       for (const database of input.databases) {
-        await this.databasesService.createProjectDatabase({ projectId: project.id, ...database });
+        const created = await this.databasesService.createProjectDatabase({ projectId: project.id, ...database });
+        if (created.status !== 'ready') {
+          // The application would only crash without it, and with a message about something else.
+          throw new ProjectDatabaseNotCreatedError(created.statusDetail);
+        }
       }
+      deployments = await this.deploymentsService.deployAllServices({
+        projectId: project.id,
+        correlationId: input.correlationId,
+        ...(folder ? { sourceSnapshotId: folder.id } : {})
+      });
     } catch (error) {
-      // A half-configured project would only confuse, so everything created here is removed again.
-      await this.projectsService.removeProject({ projectId: project.id, deleteData: true }).catch(() => undefined);
-      throw error;
+      // When a part of it is on its way already, the project page shows what works and what does not.
+      const started = await this.deploymentsService.listDeployments(project.id).catch(() => []);
+      if (!started.some((deployment) => deployment.status === 'queued' || deployment.status === 'building')) {
+        // A half-configured project would only confuse, so everything created here is removed again. The
+        // copy of the folder stays, so that a second try does not have to choose it again.
+        await this.projectsService.removeProject({ projectId: project.id, deleteData: true }).catch(() => undefined);
+        throw error;
+      }
     }
 
     if (folder) {
       await this.folderImports.attachToProject(folder.id, project.id);
     }
-    const deployments = await this.deploymentsService.deployAllServices({
-      projectId: project.id,
-      correlationId: input.correlationId,
-      ...(folder ? { sourceSnapshotId: folder.id } : {})
-    });
 
     return { project, deployments };
   }

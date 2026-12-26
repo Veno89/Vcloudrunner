@@ -46,3 +46,44 @@ jobs:
         # As Windows starts it, and not from PowerShell 7, which hands on modules of its own.
         shell: cmd
         run: npm run test:windows
+
+  platform:
+    # What the other jobs cannot see: the images, the migrations on the real database, Docker, and the way
+    # from a folder to a running application. "Update" in the launcher only installs what passed here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Start the platform
+        run: |
+          mkdir -p ~/.vcloudrunner
+          echo 'DEPLOYMENT_CONCURRENCY=3' > ~/.vcloudrunner/vcloudrunner.env
+          pwsh -File windows/Vcloudrunner.ps1 start -NoHelper -NonInteractive
+
+      - name: Run the end-to-end tests
+        run: npm run test:e2e
+
+      - name: Collect what happened
+        if: failure()
+        run: pwsh -File windows/Vcloudrunner.ps1 diagnostics -NonInteractive
+
+      - name: Keep it for the person who looks into it
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics
+          path: |
+            ~/.vcloudrunner/diagnostics-*.txt
+            ~/.vcloudrunner/last-*.log
+          retention-days: 7

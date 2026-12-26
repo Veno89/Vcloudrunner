@@ -5,10 +5,11 @@ import { ChevronLeft } from 'lucide-react';
 
 import { AutoRefresh } from '@/components/auto-refresh';
 import { CopyButton } from '@/components/copy-button';
-import { Notice } from '@/components/notice';
+import { KeepLast } from '@/components/keep-last';
 import { ProjectActions } from '@/components/project-actions';
 import { StatusIndicator } from '@/components/status-indicator';
 import { describeAppType, getProjectStatus, isInProgress, primaryAddress } from '@/lib/app-state';
+import type { HostedProject } from '@/lib/hosting';
 import { loadProject } from '@/lib/project-data';
 import { ProjectTabs } from './project-tabs';
 
@@ -31,12 +32,17 @@ export default async function ProjectLayout(props: ProjectLayoutProps) {
   } = props;
 
   const { project, error } = await loadProject(params.id);
-  if (!project) {
-    return <Notice level="error" title="The project could not be loaded">{error}</Notice>;
-  }
 
+  return (
+    <>
+      <KeepLast problem={project ? null : { title: 'The project could not be loaded', detail: error }}>{project ? <ProjectFrame project={project}>{children}</ProjectFrame> : null}</KeepLast>
+      <AutoRefresh seconds={!project ? 5 : project.services.some(isInProgress) ? 2 : 20} />
+    </>
+  );
+}
+
+function ProjectFrame({ project, children }: { project: HostedProject; children: ReactNode }) {
   const address = primaryAddress(project);
-  const busy = project.services.some(isInProgress);
 
   return (
     <div className="space-y-6">
@@ -58,7 +64,6 @@ export default async function ProjectLayout(props: ProjectLayoutProps) {
         <ProjectTabs projectId={project.id} />
       </div>
       {children}
-      <AutoRefresh seconds={busy ? 2 : 20} />
     </div>
   );
 }

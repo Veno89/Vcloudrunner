@@ -7,7 +7,7 @@ process.env.DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/vcloudru
 process.env.REDIS_URL = 'redis://localhost:6379';
 process.env.ENCRYPTION_KEY = '12345678901234567890123456789012';
 
-const { env } = await import('../../config/env.js');
+const { createTokenDatabase } = await import('../../test/sign-in.js');
 const { authContextPlugin } = await import('../../plugins/auth-context.js');
 const { errorHandlerPlugin } = await import('../../plugins/error-handler.js');
 const { createLogsRoutes } = await import('./logs.routes.js');
@@ -15,7 +15,6 @@ const { ProjectsService } = await import('../projects/projects.service.js');
 const { LogsService } = await import('./logs.service.js');
 
 const ownerUserId = '00000000-0000-0000-0000-000000000010';
-const memberUserId = '00000000-0000-0000-0000-000000000020';
 const outsiderUserId = '00000000-0000-0000-0000-000000000030';
 const projectId = '10000000-0000-0000-0000-000000000001';
 const deploymentId = '20000000-0000-0000-0000-000000000001';
@@ -38,49 +37,25 @@ const logEntry = {
   timestamp: new Date('2026-03-18T15:00:00.000Z')
 };
 
-function buildSelectResult(rows: unknown[]) {
-  return {
-    from() {
-      return {
-        where() {
-          return {
-            limit: async () => rows
-          };
-        }
-      };
-    }
-  };
-}
-
 async function withLogsRoutesApp(
   t: TestContext,
   options: {
     token: string;
     actorUserId: string;
     scopes: string[];
-    membershipRows: Array<{ role: string }>;
     listImplementation?: typeof LogsService.prototype.list;
     exportImplementation?: typeof LogsService.prototype.export;
   },
   run: (app: FastifyInstance) => Promise<void>
 ) {
-  const originalEnableDevAuth = env.ENABLE_DEV_AUTH;
-  const originalApiTokensJson = env.API_TOKENS_JSON;
-
-  env.ENABLE_DEV_AUTH = false;
-  env.API_TOKENS_JSON = JSON.stringify([{
+  const mockDbClient = createTokenDatabase([{
     token: options.token,
     userId: options.actorUserId,
     role: 'user',
     scopes: options.scopes
   }]);
 
-  const mockDbClient = {
-    select: () => buildSelectResult(options.membershipRows)
-  } as any;
-
   t.mock.method(ProjectsService.prototype, 'getProjectById', async () => project);
-  t.mock.method(mockDbClient, 'select', mockDbClient.select);
   t.mock.method(
     LogsService.prototype,
     'list',
@@ -94,8 +69,6 @@ async function withLogsRoutesApp(
 
   const app = Fastify({ logger: false });
   t.after(async () => {
-    env.ENABLE_DEV_AUTH = originalEnableDevAuth;
-    env.API_TOKENS_JSON = originalApiTokensJson;
     await app.close();
   });
 
@@ -110,12 +83,11 @@ async function withLogsRoutesApp(
   await run(app);
 }
 
-test('list deployment logs allows project members with logs:read scope', async (t) => {
+test('list deployment logs allows the owner with logs:read scope', async (t) => {
   await withLogsRoutesApp(t, {
     token: 'member-logs-read-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['logs:read'],
-    membershipRows: [{ role: 'viewer' }]
   }, async (app) => {
     const res = await app.inject({
       method: 'GET',
@@ -140,9 +112,8 @@ test('list deployment logs treats blank limit as the documented default', async 
 
   await withLogsRoutesApp(t, {
     token: 'member-logs-blank-limit-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['logs:read'],
-    membershipRows: [{ role: 'viewer' }],
     listImplementation: async (_projectId, _deploymentId, _after, limit) => {
       capturedLimit = limit;
       return [logEntry];
@@ -164,9 +135,8 @@ test('list deployment logs treats blank limit as the documented default', async 
 test('list deployment logs rejects non-integer limit values', async (t) => {
   await withLogsRoutesApp(t, {
     token: 'member-logs-invalid-limit-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['logs:read'],
-    membershipRows: [{ role: 'viewer' }]
   }, async (app) => {
     const res = await app.inject({
       method: 'GET',
@@ -181,12 +151,11 @@ test('list deployment logs rejects non-integer limit values', async (t) => {
   });
 });
 
-test('export deployment logs allows project members with logs:read scope', async (t) => {
+test('export deployment logs allows the owner with logs:read scope', async (t) => {
   await withLogsRoutesApp(t, {
     token: 'member-logs-export-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['logs:read'],
-    membershipRows: [{ role: 'viewer' }]
   }, async (app) => {
     const res = await app.inject({
       method: 'GET',
@@ -206,9 +175,8 @@ test('export deployment logs allows project members with logs:read scope', async
 test('list deployment logs rejects tokens missing logs:read scope', async (t) => {
   await withLogsRoutesApp(t, {
     token: 'member-logs-no-read-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['deployments:read'],
-    membershipRows: [{ role: 'viewer' }]
   }, async (app) => {
     const res = await app.inject({
       method: 'GET',
@@ -228,7 +196,6 @@ test('list deployment logs rejects non-members who are not the owner or admin', 
     token: 'outsider-logs-read-token-123',
     actorUserId: outsiderUserId,
     scopes: ['logs:read'],
-    membershipRows: []
   }, async (app) => {
     const res = await app.inject({
       method: 'GET',
@@ -246,9 +213,8 @@ test('list deployment logs rejects non-members who are not the owner or admin', 
 test('stream deployment logs rejects tokens missing logs:read scope', async (t) => {
   await withLogsRoutesApp(t, {
     token: 'member-logs-stream-no-read-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['deployments:read'],
-    membershipRows: [{ role: 'viewer' }]
   }, async (app) => {
     const res = await app.inject({
       method: 'GET',
@@ -268,7 +234,6 @@ test('stream deployment logs rejects non-members who are not the owner or admin'
     token: 'outsider-logs-stream-token-123',
     actorUserId: outsiderUserId,
     scopes: ['logs:read'],
-    membershipRows: []
   }, async (app) => {
     const res = await app.inject({
       method: 'GET',
@@ -296,9 +261,8 @@ test('stream emits an SSE error event and closes cleanly when polling fails afte
 
   await withLogsRoutesApp(t, {
     token: 'member-logs-stream-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['logs:read'],
-    membershipRows: [{ role: 'viewer' }],
     listImplementation: async () => {
       listCalls += 1;
 
@@ -350,9 +314,8 @@ test('stream skips overlapping poll ticks until the active log query settles', a
 
   await withLogsRoutesApp(t, {
     token: 'member-logs-stream-overlap-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['logs:read'],
-    membershipRows: [{ role: 'viewer' }],
     listImplementation: async () => {
       listCalls += 1;
 
@@ -398,9 +361,8 @@ test('stream deployment logs treats blank pollMs as the documented default', asy
 
   await withLogsRoutesApp(t, {
     token: 'member-logs-stream-blank-poll-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['logs:read'],
-    membershipRows: [{ role: 'viewer' }],
     listImplementation: async () => {
       listCalls += 1;
 
@@ -428,9 +390,8 @@ test('stream deployment logs treats blank pollMs as the documented default', asy
 test('stream deployment logs rejects non-integer pollMs values', async (t) => {
   await withLogsRoutesApp(t, {
     token: 'member-logs-stream-invalid-poll-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['logs:read'],
-    membershipRows: [{ role: 'viewer' }]
   }, async (app) => {
     const res = await app.inject({
       method: 'GET',

@@ -8,7 +8,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('menu', 'install', 'start', 'stop', 'restart', 'open', 'check', 'repair', 'diagnostics', 'update', 'autostart-on', 'autostart-off', 'network-on', 'network-off', 'internet-on', 'internet-off', 'https-on', 'https-off', 'password', 'uninstall', 'finish-update')]
+    [ValidateSet('menu', 'install', 'start', 'stop', 'restart', 'open', 'check', 'repair', 'diagnostics', 'update', 'autostart-on', 'autostart-off', 'network-on', 'network-off', 'internet-on', 'internet-off', 'https-on', 'https-off', 'password', 'back', 'uninstall', 'finish-update')]
     [string]$Action = 'menu',
     [switch]$NoBrowser,
     [switch]$NonInteractive,
@@ -116,6 +116,7 @@ function Invoke-VcrAction([string]$Name) {
         'repair' { Repair-Vcr; Install-VcrShortcuts }
         'diagnostics' { Save-VcrDiagnostics }
         'update' { Update-Vcr }
+        'back' { Undo-VcrUpdate }
         # Started by the version before, right after it put this one into the program folder.
         'finish-update' { Complete-VcrUpdate }
         'autostart-on' { Set-VcrAutostart $true }
@@ -166,9 +167,10 @@ function Show-VcrMenu {
         if (Test-VcrTrustedHttps) { Write-Host ' 12  No longer trust secure addresses (https://...localhost)' } else { Write-Host ' 12  Trust secure addresses (https://...localhost)' }
         Write-Host ' 13  Set a new password for the dashboard'
         Write-Host '  0  Close this window'
+        if (Read-VcrWayBack) { Write-Host '     (type "back" to return to the version before the last update)' -ForegroundColor DarkGray }
         Write-Host '     (type "uninstall" to remove Vcloudrunner)' -ForegroundColor DarkGray
         $choice = (Read-Host '  Your choice').Trim().ToLowerInvariant()
-        $actions = @{ '1' = 'start'; '2' = 'stop'; '3' = 'restart'; '4' = 'open'; '5' = 'check'; '6' = 'repair'; '7' = 'update'; '8' = 'diagnostics'; '13' = 'password'; 'uninstall' = 'uninstall' }
+        $actions = @{ '1' = 'start'; '2' = 'stop'; '3' = 'restart'; '4' = 'open'; '5' = 'check'; '6' = 'repair'; '7' = 'update'; '8' = 'diagnostics'; '13' = 'password'; 'back' = 'back'; 'uninstall' = 'uninstall' }
         if ($choice -eq '0' -or $choice -eq 'exit') { return }
         if ($choice -eq '9') { [void](Invoke-VcrSafely $(if (Test-VcrAutostart) { 'autostart-off' } else { 'autostart-on' })) }
         elseif ($choice -eq '12') { [void](Invoke-VcrSafely $(if (Test-VcrTrustedHttps) { 'https-off' } else { 'https-on' })) }
@@ -191,7 +193,7 @@ $succeeded = Invoke-VcrSafely $Action
 if (-not $succeeded -and $NonInteractive -and $Action -eq 'start') { Send-VcrStartProblem $script:VcrLastProblem.Message $script:VcrLastProblem.Place }
 if (-not $NonInteractive -and $script:VcrIsWindows -and $Action -ne 'finish-update') {
     if (-not $succeeded) { [void](Read-Host '  Press Enter to close') }
-    elseif ($Action -in @('check', 'stop', 'repair', 'update', 'diagnostics', 'uninstall', 'autostart-on')) { [void](Read-Host '  Press Enter to close') }
+    elseif ($Action -in @('check', 'stop', 'repair', 'update', 'back', 'diagnostics', 'uninstall', 'autostart-on')) { [void](Read-Host '  Press Enter to close') }
 }
 # 2 tells Vcloudrunner.cmd that the person has already seen the explanation.
 exit $(if ($succeeded) { 0 } else { 2 })

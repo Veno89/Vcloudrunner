@@ -1,9 +1,9 @@
-import Link from 'next/link';
 import { CircleCheck, CircleDashed } from 'lucide-react';
 import type { AccessState } from '@vcloudrunner/shared-types';
 
 import { CopyButton } from '@/components/copy-button';
 import { DomainManager } from '@/components/domain-manager';
+import { KeepLast } from '@/components/keep-last';
 import { LocalHttpsForm } from '@/components/local-https-form';
 import { VisibilityForm } from '@/components/visibility-form';
 import { hostingApi } from '@/lib/hosting-api';
@@ -20,30 +20,32 @@ const TUNNEL: Record<AccessState['tunnel'], { text: string; done: boolean }> = {
 export default async function AccessPage(props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
   const { project, overview } = await loadProject(params.id);
-  if (!project) {
-    return null;
+  const saved = project ? await hostingApi<Array<{ id: string; host: string }>>('GET', `/projects/${project.id}/domains`).catch(() => null) : null;
+  if (!project || !saved) {
+    return <KeepLast quiet problem={{ title: 'The addresses could not be loaded' }} />;
   }
   if (!project.addresses.local) {
-    return <p className="text-sm text-muted-foreground">This project has no web page, so it has no address. Its services are only reachable by each other.</p>;
+    return <KeepLast quiet><p className="text-sm text-muted-foreground">This project has no web page, so it has no address. Its services are only reachable by each other.</p></KeepLast>;
   }
 
   const access = overview?.system?.access ?? null;
   const localHost = new URL(project.addresses.local).hostname;
-  const domains = (await hostingApi<Array<{ id: string; host: string }>>('GET', `/projects/${project.id}/domains`).catch(() => [])).filter((domain) => domain.host !== localHost && !domain.host.endsWith('.localhost'));
+  const domains = saved.filter((domain) => domain.host !== localHost && !domain.host.endsWith('.localhost'));
 
   return (
-    <div className="max-w-2xl space-y-8">
-      <VisibilityForm key={project.visibility} projectId={project.id} projectName={project.name} visibility={project.visibility} networkAddresses={project.addresses.network} hostKnown={Boolean(overview?.host)} access={access} />
+    <KeepLast quiet>
+      <div className="max-w-2xl space-y-8">
+        <VisibilityForm key={project.visibility} projectId={project.id} projectName={project.name} visibility={project.visibility} networkAddresses={project.addresses.network} hostKnown={Boolean(overview?.host)} access={access} />
 
-      <section aria-labelledby="internet" className="space-y-3">
-        <h2 id="internet" className="text-sm font-semibold">Own domain on the internet</h2>
-        {project.visibility === 'public' ? <Steps tunnel={access?.tunnel ?? 'off'} /> : <p className="text-sm text-muted-foreground">Domains are used while the application is set to &quot;Internet&quot;. You can prepare them now.</p>}
-        <DomainManager projectId={project.id} domains={domains} />
-        {domains.length > 0 ? <Link href={`/projects/${project.id}/domains`} className="text-sm text-primary hover:underline">Technical details of the domains</Link> : null}
-      </section>
+        <section aria-labelledby="internet" className="space-y-3">
+          <h2 id="internet" className="text-sm font-semibold">Own domain on the internet</h2>
+          {project.visibility === 'public' ? <Steps tunnel={access?.tunnel ?? 'off'} /> : <p className="text-sm text-muted-foreground">Domains are used while the application is set to &quot;Internet&quot;. You can prepare them now.</p>}
+          <DomainManager projectId={project.id} domains={domains} />
+        </section>
 
-      <LocalHttpsForm projectId={project.id} enabled={project.localHttps} />
-    </div>
+        <LocalHttpsForm projectId={project.id} enabled={project.localHttps} />
+      </div>
+    </KeepLast>
   );
 }
 

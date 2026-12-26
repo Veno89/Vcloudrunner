@@ -8,7 +8,6 @@ export default defineConfig({
   schema: './src/db/schema.ts',
   out: './drizzle',
   dialect: 'postgresql',
-  dbCredentials: {
-    url: requireDrizzleDatabaseUrl(process.env)
-  }
+  // Writing a migration only compares files.
+  ...(process.argv.includes('generate') ? {} : { dbCredentials: { url: requireDrizzleDatabaseUrl(process.env) } })
 });

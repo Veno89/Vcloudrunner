@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import type { GitHubInstallation, GitHubRepository } from '@/lib/api/github';
+import type { GitHubInstallation, GitHubRepository } from '@/lib/github';
 
 interface GitHubRepoPickerProps {
   installations: GitHubInstallation[];

@@ -352,7 +352,9 @@ export const deployments = pgTable('deployments', {
 }, (table) => ({
   deploymentsProjectIdIdx: index('deployments_project_id_idx').on(table.projectId),
   deploymentsProjectServiceNameIdx: index('deployments_project_service_name_idx').on(table.projectId, table.serviceName),
-  deploymentsStatusIdx: index('deployments_status_idx').on(table.status)
+  deploymentsStatusIdx: index('deployments_status_idx').on(table.status),
+  /** At most one deployment of a service waits or builds. The API relies on this. */
+  deploymentsSingleActiveIdx: uniqueIndex('deployments_project_service_single_active_idx').on(table.projectId, table.serviceName).where(sql`${table.status} in ('queued', 'building')`)
 }));
 
 export const environmentVariables = pgTable('environment_variables', {
@@ -501,6 +503,7 @@ export const projectInvitations = pgTable('project_invitations', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
 }, (table) => ({
+  projectInvitationsProjectIdIdx: index('project_invitations_project_id_idx').on(table.projectId),
   projectInvitationsClaimTokenUnique: uniqueIndex('project_invitations_claim_token_unique').on(table.claimToken),
   projectInvitationsProjectEmailPendingUnique: uniqueIndex('project_invitations_project_email_pending_unique')
     .on(table.projectId, table.email)

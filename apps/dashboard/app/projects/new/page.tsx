@@ -3,8 +3,8 @@ import type { Metadata } from 'next';
 import { Notice } from '@/components/notice';
 import { PageHeader } from '@/components/page-header';
 import { PageLayout } from '@/components/page-layout';
-import { fetchGitHubInstallUrl, fetchGitHubInstallations, fetchGitHubStatus } from '@/lib/api/github';
 import { readCapacity } from '@/lib/capacity';
+import { loadGitHub } from '@/lib/github';
 import { loadOverview } from '@/lib/page-data';
 import { AddProject } from './add-project';
 
@@ -14,10 +14,7 @@ export const metadata: Metadata = { title: 'Add project' };
 export default async function NewProjectPage() {
   const [{ overview, error }, github] = await Promise.all([
     loadOverview('/projects/new'),
-    (async () => {
-      const { configured } = await fetchGitHubStatus();
-      return configured ? { installations: await fetchGitHubInstallations(), installUrl: await fetchGitHubInstallUrl() } : null;
-    })().catch(() => null)
+    loadGitHub()
   ]);
 
   return (

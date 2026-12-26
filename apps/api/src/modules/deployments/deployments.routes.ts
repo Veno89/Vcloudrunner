@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 
 import { ensureProjectAccess, requireActor, requireScope } from '../auth/auth-utils.js';
+import { DeploymentNotFoundError } from '../../server/domain-errors.js';
 import type { ProjectsService } from '../projects/projects.service.js';
 import type { DeploymentsService } from './deployments.service.js';
 
@@ -61,6 +62,20 @@ export const createDeploymentsRoutes = (
   deploymentsService: DeploymentsService,
   projectsService: ProjectsService
 ): FastifyPluginAsync => async (app) => {
+
+  app.get('/deployments/:deploymentId', async (request) => {
+    const actor = requireActor(request);
+    const { deploymentId } = z.object({ deploymentId: z.guid() }).parse(request.params);
+
+    requireScope(actor, 'deployments:read');
+    const deployment = await deploymentsService.findDeployment(deploymentId);
+    if (!deployment) {
+      throw new DeploymentNotFoundError();
+    }
+    await ensureProjectAccess(projectsService, { projectId: deployment.projectId, actor });
+
+    return { data: deployment };
+  });
 
   app.post('/projects/:projectId/deployments', async (request, reply) => {
     const actor = requireActor(request);

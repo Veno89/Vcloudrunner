@@ -1,3 +1,5 @@
+import { formatEnvValue, readEnvText } from '@vcloudrunner/project-analyzer';
+
 import type { DbClient } from '../../db/client.js';
 import { EnvironmentVariableNotFoundError, ProjectNotFoundError } from '../../server/domain-errors.js';
 import { CryptoService } from '../../services/crypto.service.js';
@@ -61,7 +63,7 @@ export class EnvironmentService {
   async exportAsEnvFile(projectId: string): Promise<string> {
     const entries = await this.list(projectId);
     return entries
-      .map((entry) => `${entry.key}=${this.formatEnvValue(entry.value)}`)
+      .map((entry) => `${entry.key}=${formatEnvValue(entry.value)}`)
       .join('\n');
   }
 
@@ -71,50 +73,12 @@ export class EnvironmentService {
       throw new ProjectNotFoundError();
     }
 
-    const lines = content.split(/\r?\n/);
-    let imported = 0;
-    let skipped = 0;
-
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (line.length === 0 || line.startsWith('#')) {
-        continue;
-      }
-
-      const eqIndex = line.indexOf('=');
-      if (eqIndex < 1) {
-        skipped++;
-        continue;
-      }
-
-      const key = line.slice(0, eqIndex).trim();
-      let value = line.slice(eqIndex + 1);
-
-      // Strip surrounding quotes
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1);
-      }
-
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-        skipped++;
-        continue;
-      }
-
-      const encryptedValue = this.cryptoService.encrypt(value);
-      await this.environmentRepository.upsert({ projectId, key, encryptedValue });
-      imported++;
+    const { entries, unreadable } = readEnvText(content);
+    const settings = entries.filter((entry) => !entry.commented);
+    for (const { key, value } of settings) {
+      await this.environmentRepository.upsert({ projectId, key, encryptedValue: this.cryptoService.encrypt(value) });
     }
 
-    return { imported, skipped };
-  }
-
-  private formatEnvValue(value: string): string {
-    if (/[\s#"'\\]/.test(value) || value.length === 0) {
-      return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-    }
-    return value;
+    return { imported: new Set(settings.map((entry) => entry.key)).size, skipped: unreadable };
   }
 }

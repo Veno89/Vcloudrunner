@@ -162,6 +162,13 @@ function Set-VcrTrustedHttps([bool]$Enabled) {
     Write-VcrStep $file
 }
 
+function Get-VcrDockerList([string[]]$Arguments) {
+    $result = Invoke-VcrTool 'docker' $Arguments
+    # No answer is not the same as nothing there.
+    if ($result.ExitCode -ne 0) { Stop-WithProblem 'Docker does not answer, so not everything could be removed.' 'Restart Docker Desktop and choose Uninstall again.' }
+    return @($result.Output -split "`r?`n" | Where-Object { $_ })
+}
+
 function Uninstall-Vcr {
     Write-VcrTitle 'Removing Vcloudrunner'
     Write-Host '  This removes the services, shortcuts and hosted applications from Docker.'
@@ -188,22 +195,33 @@ function Uninstall-Vcr {
         $deleteData = (Read-Host '  Type DELETE to erase them for good, or press Enter to keep them') -ceq 'DELETE'
     }
 
-    $filter = @('--filter', 'label=vcloudrunner.managed=true')
-    $containers = @((Invoke-VcrTool 'docker' (@('ps', '--all', '--quiet') + $filter)).Output -split "`r?`n" | Where-Object { $_ })
-    if ($containers.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('rm', '--force') + $containers) 180) }
-    $down = @('--profile', 'tunnel', 'down', '--remove-orphans')
-    if ($deleteData) { $down += '--volumes' }
-    [void](Invoke-VcrCompose $down 180)
-    $networks = @((Invoke-VcrTool 'docker' (@('network', 'ls', '--quiet') + $filter)).Output -split "`r?`n" | Where-Object { $_ })
-    if ($networks.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('network', 'rm') + $networks) 60) }
+    # Found by their labels and not through the settings: those may be lost, and then Docker Compose refuses.
+    # The platform goes first, or it would take note of every application that disappears.
+    $platform = "label=com.docker.compose.project=$($script:VcrComposeProject)"
+    $applications = 'label=vcloudrunner.managed=true'
+    foreach ($label in @($platform, $applications)) {
+        $containers = @(Get-VcrDockerList @('ps', '--all', '--quiet', '--filter', $label))
+        if ($containers.Count -eq 0) { continue }
+        [void](Invoke-VcrTool 'docker' (@('stop', '--timeout', '30') + $containers) 240)
+        [void](Invoke-VcrTool 'docker' (@('rm', '--force') + $containers) 180)
+    }
+    foreach ($label in @($platform, $applications)) {
+        $networks = @(Get-VcrDockerList @('network', 'ls', '--quiet', '--filter', $label))
+        if ($networks.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('network', 'rm') + $networks) 60) }
+    }
+    $left = @(@($platform, $applications) | ForEach-Object { Get-VcrDockerList @('ps', '--all', '--format', '{{.Names}}', '--filter', $_) })
 
     if ($deleteData) {
-        $volumes = @((Invoke-VcrTool 'docker' (@('volume', 'ls', '--quiet') + $filter)).Output -split "`r?`n" | Where-Object { $_ })
+        $volumes = @(@($platform, $applications) | ForEach-Object { Get-VcrDockerList @('volume', 'ls', '--quiet', '--filter', $_) } | Sort-Object -Unique)
         if ($volumes.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('volume', 'rm') + $volumes) 60) }
+        $left += @(@($platform, $applications) | ForEach-Object { Get-VcrDockerList @('volume', 'ls', '--quiet', '--filter', $_) } | Sort-Object -Unique)
         # Several gigabytes that nothing else uses: the platform itself and the versions it built.
-        $images = @(@(@('image', 'ls', '--quiet') + $filter), @('image', 'ls', '--quiet', 'vcloudrunner-platform/*') |
-                ForEach-Object { (Invoke-VcrTool 'docker' $_).Output -split "`r?`n" } | Where-Object { $_ } | Sort-Object -Unique)
+        $images = @(@(Get-VcrDockerList @('image', 'ls', '--quiet', '--filter', $applications)) + @(Get-VcrDockerList @('image', 'ls', '--quiet', 'vcloudrunner-platform/*')) | Sort-Object -Unique)
         if ($images.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('image', 'rm', '--force') + $images) 300) }
+    }
+    # The settings stay until everything is gone: without them, data that is left could never be read again.
+    if ($left.Count -gt 0) { Stop-WithProblem "Not everything could be removed: $(($left | Select-Object -First 5) -join ', ')" 'Restart Docker Desktop and choose Uninstall again.' }
+    if ($deleteData) {
         Remove-Item -LiteralPath (Get-VcrHome) -Recurse -Force -ErrorAction SilentlyContinue
         Write-VcrOk 'Removed, including all data. You can delete the program folder now.'
         Write-VcrStep 'Backups that were copied to a folder of yours are still there.'

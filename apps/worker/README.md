@@ -1,17 +1,16 @@
-# Worker Service
+# Worker
 
-BullMQ worker service that executes deployment jobs.
+The only part with access to Docker. It takes deployments from the queue and answers short, authenticated requests of
+the API (`src/services/internal-api.ts`). Everything is created and connected in `src/composition.ts`.
 
-## Responsibilities
+| Folder or file in `src` | Task |
+|---|---|
+| `workers/` | A deployment from the queue to a running application |
+| `services/runtime/` | Building images, starting and inspecting containers |
+| `services/runtime-reconciler.ts` | Every 30 seconds: compares Docker with the database and repairs differences |
+| `services/runtime-control.ts` | Start, stop, logs and measurements |
+| `services/ingress/` | The configuration of Caddy, rendered from the database |
+| `services/backup/` | Dumps of databases, copies of files, the format of backup files |
+| `services/storage-maintenance.ts`, `version-retention.ts` | Disk usage, removal of what nothing needs any more |
 
-- consume deployment jobs from Redis queue
-- clone git repositories
-- build Docker images
-- start Docker containers
-- update deployment/container/domain state in Postgres
-- upsert Caddy routes via Caddy Admin API
-- persist deployment logs
-
-## Notes
-
-Current implementation is an MVP skeleton and intentionally leaves advanced concerns (buildpack detection, rollout strategy, resource quotas, log streaming multiplexing) for upcoming phases.
+See [architecture](../../docs/architecture.md) and [development](../../docs/development.md).

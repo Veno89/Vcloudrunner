@@ -10,16 +10,19 @@ interface Setup {
   active?: string[];
   held?: string[];
   beingRemoved?: string[];
+  brokenNetwork?: boolean;
 }
 
 async function reconcile(setup: Setup) {
   const calls: string[] = [];
+  const rows = (setup.rows ?? []).map((row) => ({
+    deployment_id: row.id, project_id: 'p1', service_name: row.service ?? 'app', status: row.status,
+    container_id: `c-${row.id}`, internal_port: 3000, service_kind: 'web'
+  }));
   const reconciler = new RuntimeReconciler(
     {
-      listDeploymentContainers: async () => (setup.rows ?? []).map((row) => ({
-        deployment_id: row.id, project_id: 'p1', service_name: row.service ?? 'app', status: row.status,
-        container_id: `c-${row.id}`, internal_port: 3000, service_kind: 'web'
-      })),
+      listDeploymentContainers: async () => rows,
+      findDeploymentContainer: async (id: string) => rows.find((row) => row.deployment_id === id) ?? null,
       listActiveDeploymentIds: async () => setup.active ?? [],
       listBusyServices: async () => (setup.busy ?? []).map((serviceName) => ({ projectId: 'p1', serviceName })),
       markFailed: async (id: string) => { calls.push(`failed ${id}`); }
@@ -33,7 +36,7 @@ async function reconcile(setup: Setup) {
       stopContainer: async (id: string) => { calls.push(`stop ${id}`); },
       removeContainer: async (id: string) => { calls.push(`remove ${id}`); }
     } as never,
-    { ensure: async (id: string) => { calls.push(`network ${id}`); return 'n'; } } as never,
+    { ensure: async (id: string) => { if (setup.brokenNetwork) throw new Error('no such container'); calls.push(`network ${id}`); return 'n'; } } as never,
     { syncRoutes: async () => { calls.push('routes'); } },
     { info() {}, warn() {} },
     new Set(setup.held),
@@ -50,6 +53,10 @@ test('starts applications that should run and leaves stopped ones alone', async 
     containers: [{ id: 'a', state: 'exited' }, { id: 'b', state: 'exited', service: 'jobs' }]
   });
   assert.deepEqual(calls, ['start c-a', 'network p1', 'routes']);
+});
+
+test('addresses are renewed although the network of a project cannot be repaired', async () => {
+  assert.deepEqual(await reconcile({ rows: [{ id: 'a', status: 'running' }], containers: [{ id: 'a', state: 'running' }], brokenNetwork: true }), ['routes']);
 });
 
 test('a project that is being deleted is left alone', async () => {

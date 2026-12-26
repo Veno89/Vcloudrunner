@@ -18,7 +18,7 @@ interface SignInPageProps {
 export default async function SignInPage(props: SignInPageProps) {
   const searchParams = await props.searchParams;
   const setup = await hostingApi<{ registrationOpen: boolean }>('GET', '/auth/setup').catch(() => null);
-  if (setup?.registrationOpen && !searchParams?.redirectTo?.startsWith('/invitations/')) {
+  if (setup?.registrationOpen) {
     redirect('/register');
   }
   const redirectTo = searchParams?.redirectTo ?? '/';

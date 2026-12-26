@@ -4,6 +4,7 @@ import { ChevronRight, CircleAlert, CircleCheck, Loader2, LockKeyhole } from 'lu
 
 import { AutoRefresh } from '@/components/auto-refresh';
 import { AutomaticBackups, BackUpNow, BackupFolder, ImportBackup, RecoveryPassword } from '@/components/backup-forms';
+import { KeepLast } from '@/components/keep-last';
 import { Notice } from '@/components/notice';
 import { PageHeader } from '@/components/page-header';
 import { PageLayout } from '@/components/page-layout';
@@ -21,7 +22,7 @@ export default async function BackupsPage() {
   const { overview } = await loadOverview('/backups');
   const { state, error } = await hostingApi<BackupsState>('GET', '/backups').then((data) => ({ state: data, error: null }), (reason: unknown) => ({ state: null, error: reason instanceof Error ? reason.message : 'The backups could not be loaded.' }));
   if (!state) {
-    return <PageLayout className="max-w-3xl"><PageHeader title="Backups" /><Notice level="error" title="The backups could not be loaded">{error}</Notice></PageLayout>;
+    return <PageLayout className="max-w-3xl space-y-9"><KeepLast problem={{ title: 'The backups could not be loaded', detail: error }} /><AutoRefresh seconds={5} /></PageLayout>;
   }
 
   const { settings, backups } = state;
@@ -33,49 +34,53 @@ export default async function BackupsPage() {
 
   return (
     <PageLayout className="max-w-3xl space-y-9">
-      <PageHeader
-        title="Backups"
-        description={newest ? `Newest backup: ${formatAgo(newest.madeAt)}` : 'There is no backup yet. If the disk of this computer breaks, everything your applications stored is lost.'}
-      />
+      <KeepLast>
+        <div className="space-y-9">
+          <PageHeader
+            title="Backups"
+            description={newest ? `Newest backup: ${formatAgo(newest.madeAt)}` : 'There is no backup yet. If the disk of this computer breaks, everything your applications stored is lost.'}
+          />
 
-      <BackUpNow projects={projects} busy={backups.some((backup) => backup.status === 'running')} />
+          <BackUpNow projects={projects} busy={backups.some((backup) => backup.status === 'running')} />
 
-      {restores.length > 0 ? (
-        <section aria-label="Restoring" className="space-y-2">{restores.map((restore) => <RestoreState key={restore.id} restore={restore} />)}</section>
-      ) : null}
+          {restores.length > 0 ? (
+            <section aria-label="Restoring" className="space-y-2">{restores.map((restore) => <RestoreState key={restore.id} restore={restore} />)}</section>
+          ) : null}
 
-      <section aria-labelledby="list" className="space-y-2.5">
-        <h2 id="list" className="text-base font-semibold">Your backups</h2>
-        {backups.length > 0 ? (
-          <ul className="divide-y rounded-lg border bg-card">{backups.map((backup) => <BackupRow key={backup.id} backup={backup} />)}</ul>
-        ) : <p className="text-sm text-muted-foreground">A backup contains databases, stored files, settings and a copy of the project folders, in one encrypted file.</p>}
-      </section>
+          <section aria-labelledby="list" className="space-y-2.5">
+            <h2 id="list" className="text-base font-semibold">Your backups</h2>
+            {backups.length > 0 ? (
+              <ul className="divide-y rounded-lg border bg-card">{backups.map((backup) => <BackupRow key={backup.id} backup={backup} />)}</ul>
+            ) : <p className="text-sm text-muted-foreground">A backup contains databases, stored files, settings and a copy of the project folders, in one encrypted file.</p>}
+          </section>
 
-      <section aria-labelledby="automatic" className="space-y-2.5">
-        <h2 id="automatic" className="text-base font-semibold">Automatic backups</h2>
-        <AutomaticBackups key={JSON.stringify(settings)} settings={settings} projects={projects} />
-      </section>
+          <section aria-labelledby="automatic" className="space-y-2.5">
+            <h2 id="automatic" className="text-base font-semibold">Automatic backups</h2>
+            <AutomaticBackups key={JSON.stringify(settings)} settings={settings} projects={projects} />
+          </section>
 
-      <section aria-labelledby="folder" className="space-y-2.5">
-        <h2 id="folder" className="text-base font-semibold">Backup folder</h2>
-        <p className="text-sm text-muted-foreground">Every new backup is also copied here. Choose a folder on an external drive, or one that is synchronised by a cloud service. Backups that only exist on this computer do not help when its disk breaks.</p>
-        {state.folderProblem ? <Notice level="error" title="The folder could not be used">{state.folderProblem}</Notice> : null}
-        <BackupFolder path={settings.folderPath} choosing={state.choosingFolder} connected={connected} />
-        {!connected ? <p className="text-sm text-warning">The folder helper is not running. Start Vcloudrunner from its shortcut on this computer.</p> : null}
-      </section>
+          <section aria-labelledby="folder" className="space-y-2.5">
+            <h2 id="folder" className="text-base font-semibold">Backup folder</h2>
+            <p className="text-sm text-muted-foreground">Every new backup is also copied here. Choose a folder on an external drive, or one that is synchronised by a cloud service. Backups that only exist on this computer do not help when its disk breaks.</p>
+            {state.folderProblem ? <Notice level="error" title="The folder could not be used">{state.folderProblem}</Notice> : null}
+            <BackupFolder path={settings.folderPath} choosing={state.choosingFolder} connected={connected} />
+            {!connected ? <p className="text-sm text-warning">The folder helper is not running. Start Vcloudrunner from its shortcut on this computer.</p> : null}
+          </section>
 
-      <section aria-labelledby="recovery" className="space-y-2.5">
-        <h2 id="recovery" className="text-base font-semibold">Recovery password</h2>
-        <p className="text-sm text-muted-foreground">{settings.hasRecoveryPassword ? 'Your backups can be opened on another computer with your recovery password.' : 'Without one, backups can only be restored on this computer, as long as its settings exist. Set one now, so you can also use them on a new computer.'}</p>
-        <RecoveryPassword exists={settings.hasRecoveryPassword} />
-      </section>
+          <section aria-labelledby="recovery" className="space-y-2.5">
+            <h2 id="recovery" className="text-base font-semibold">Recovery password</h2>
+            <p className="text-sm text-muted-foreground">{settings.hasRecoveryPassword ? 'Your backups can be opened on another computer with your recovery password.' : 'Without one, backups can only be restored on this computer, as long as its settings exist. Set one now, so you can also use them on a new computer.'}</p>
+            <RecoveryPassword exists={settings.hasRecoveryPassword} />
+          </section>
 
-      <section aria-labelledby="import" className="space-y-2.5">
-        <h2 id="import" className="text-base font-semibold">Backup from another computer</h2>
-        <p className="text-sm text-muted-foreground">Open a backup file to restore its projects here, for example after moving to a new computer.</p>
-        <ImportBackup connected={connected} />
-      </section>
+          <section aria-labelledby="import" className="space-y-2.5">
+            <h2 id="import" className="text-base font-semibold">Backup from another computer</h2>
+            <p className="text-sm text-muted-foreground">Open a backup file to restore its projects here, for example after moving to a new computer.</p>
+            <ImportBackup connected={connected} />
+          </section>
 
+        </div>
+      </KeepLast>
       <AutoRefresh seconds={active ? 2 : 30} />
     </PageLayout>
   );

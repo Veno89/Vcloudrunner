@@ -135,6 +135,90 @@ function Restore-VcrProgramFiles([string]$File, [string[]]$Names, [hashtable]$Be
     return $failed
 }
 
+# The way back from a version that causes trouble. The program files are in the ZIP file of the update, the
+# images are kept under the name "previous". Data stays as it is: migrations only add to the database.
+function Get-VcrWayBackPath { return Join-Path (Get-VcrHome) 'before-update.json' }
+function Get-VcrEarlierRecordPath { return Join-Path (Get-VcrHome) 'program-before.txt' }
+function Get-VcrSkippedPath { return Join-Path (Get-VcrHome) 'skipped-update.txt' }
+
+function Read-VcrWayBack {
+    $path = Get-VcrWayBackPath
+    if (-not [IO.File]::Exists($path)) { return $null }
+    try { $back = [IO.File]::ReadAllText($path) | ConvertFrom-Json } catch { return $null }
+    if (-not [IO.File]::Exists($back.Program)) { return $null }
+    return $back
+}
+
+function Save-VcrWayBack([string]$Program, [hashtable]$Before, [string]$Id) {
+    $files = @($Before.Keys | Sort-Object | ForEach-Object { @{ Name = $_; Hash = $Before[$_] } })
+    $back = @{ Version = $Id; Date = (Get-Date -Format 'yyyy-MM-dd HH:mm'); Program = $Program; Files = $files; ImagesKept = $false }
+    Write-VcrFile (Get-VcrWayBackPath) (ConvertTo-Json $back -Depth 4)
+}
+
+function Get-VcrImageIds([string]$Tag) {
+    $ids = @{}
+    foreach ($name in @('api', 'worker', 'dashboard')) {
+        $result = Invoke-VcrTool 'docker' @('image', 'inspect', '--format', '{{.Id}}', "vcloudrunner-platform/${name}:$Tag")
+        if ($result.ExitCode -eq 0) { $ids[$name] = $result.Output.Trim() }
+    }
+    return $ids
+}
+
+function Save-VcrImages {
+    # Once per update, before the new images take the name. A second try must not replace them by new ones.
+    $back = Read-VcrWayBack
+    if (-not $back -or $back.ImagesKept) { return }
+    $ids = Get-VcrImageIds 'latest'
+    foreach ($name in $ids.Keys) { [void](Invoke-VcrTool 'docker' @('image', 'tag', $ids[$name], "vcloudrunner-platform/${name}:previous")) }
+    $back.ImagesKept = $ids.Count -eq 3
+    Write-VcrFile (Get-VcrWayBackPath) (ConvertTo-Json $back -Depth 4)
+}
+
+function Remove-VcrOldImages([hashtable[]]$Earlier) {
+    # Only images that were the platform itself, and neither run nor are kept for the way back.
+    $kept = @((Get-VcrImageIds 'latest').Values) + @((Get-VcrImageIds 'previous').Values)
+    $old = @($Earlier | ForEach-Object { $_.Values } | Where-Object { $_ -notin $kept } | Sort-Object -Unique)
+    foreach ($id in $old) { [void](Invoke-VcrTool 'docker' @('image', 'rm', $id) 120) }
+}
+
+function Restore-VcrEarlierProgram($Back) {
+    $names = @($Back.Files | ForEach-Object { $_.Name })
+    $before = @{}
+    foreach ($file in $Back.Files) { $before[$file.Name] = $file.Hash }
+    $record = Read-VcrProgramRecord
+    $changed = @($names | Where-Object { (Get-VcrFileHash (Join-Path $script:VcrRoot $_)) -notin @($before[$_], [string]$record.Files[$_]) })
+    if ($changed.Count -gt 0) { Stop-WithProblem "These program files were changed on this computer: $(($changed | Select-Object -First 5) -join ', ')" 'Nothing was changed. Undo these changes first, or keep this version.' }
+
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $failed = @(Restore-VcrProgramFiles $Back.Program $names $before)
+    if ($failed.Count -gt 0) { Stop-WithProblem "Some program files could not be set back: $(($failed | Select-Object -First 5) -join ', ')" "Close programs that use files in $($script:VcrRoot) and try again." }
+    if ([IO.File]::Exists((Get-VcrEarlierRecordPath))) { [IO.File]::Copy((Get-VcrEarlierRecordPath), (Get-VcrProgramRecordPath), $true) }
+    else { [IO.File]::Delete((Get-VcrProgramRecordPath)) }
+    # Otherwise the next update would bring the same version again.
+    Write-VcrFile (Get-VcrSkippedPath) $Back.Version
+    [IO.File]::Delete((Get-VcrWayBackPath))
+}
+
+function Undo-VcrUpdate {
+    Write-VcrTitle 'Going back to the version before the last update'
+    $back = Read-VcrWayBack
+    if (-not $back) { Stop-WithProblem 'There is no earlier version to go back to.' 'It is kept from one update to the next. Without one, choose Repair.' }
+    Start-VcrDockerDesktop
+    $images = Get-VcrImageIds 'previous'
+    if (-not $back.ImagesKept -or $images.Count -lt 3) { Stop-WithProblem 'The earlier version is not complete any more.' 'Choose Repair, or Update to get a newer version.' }
+    Write-VcrStep "The program returns to the state before the update of $($back.Date)."
+    Write-VcrStep 'Your applications, databases, backups and settings stay as they are.'
+    if (-not (Confirm-Vcr '  Continue?')) { return }
+
+    $newer = Get-VcrImageIds 'latest'
+    Stop-VcrAgent
+    Restore-VcrEarlierProgram $back
+    foreach ($name in $images.Keys) { [void](Invoke-VcrTool 'docker' @('image', 'tag', $images[$name], "vcloudrunner-platform/${name}:latest")) }
+    Start-VcrOtherVersion 'start'
+    Remove-VcrOldImages @($newer)
+    Write-VcrOk 'The earlier version is back. Update skips the version that you left, and takes the next one.'
+}
+
 function Install-VcrProgram([string]$Folder, [hashtable]$Plan, [string]$Id) {
     $names = $Plan.Write + $Plan.Remove
     $before = @{}
@@ -147,6 +231,9 @@ function Install-VcrProgram([string]$Folder, [hashtable]$Plan, [string]$Id) {
             [IO.File]::Copy((Join-Path $Folder $name), $target, $true)
         }
         foreach ($name in $Plan.Remove) { [IO.File]::Delete((Join-Path $script:VcrRoot $name)) }
+        if ([IO.File]::Exists((Get-VcrProgramRecordPath))) { [IO.File]::Copy((Get-VcrProgramRecordPath), (Get-VcrEarlierRecordPath), $true) }
+        else { [IO.File]::Delete((Get-VcrEarlierRecordPath)) }
+        Save-VcrWayBack $saved $before $Id
         Save-VcrProgramRecord $Id $Plan.Files
     }
     catch {
@@ -168,6 +255,7 @@ function Receive-VcrUpdate {
 
     $record = Read-VcrProgramRecord
     if ($record -and $record.Id -eq $newest.Id) { Write-VcrOk 'You already have the newest version'; return 'current' }
+    if ([IO.File]::Exists((Get-VcrSkippedPath)) -and [IO.File]::ReadAllText((Get-VcrSkippedPath)).Trim() -eq $newest.Id) { Write-VcrNote 'The newest version is the one that you went back from. It is left out until there is another one.'; return 'current' }
     if ($newest.State -eq 'running') { Write-VcrNote 'There is a new version, but it is still being tested. Choose Update again in a few minutes.'; return 'untested' }
     if ($newest.State -eq 'failed') { Write-VcrNote 'There is a new version, but it did not pass its tests. It is left out until the next one.'; return 'untested' }
 
@@ -204,14 +292,14 @@ function Receive-VcrUpdate {
     finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-function Start-VcrNewVersion {
-    # The new version installs itself. This window still runs the earlier one.
-    $arguments = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $script:VcrRoot 'windows/Vcloudrunner.ps1'), 'finish-update')
+function Start-VcrOtherVersion([string]$Action = 'finish-update') {
+    # The other version starts itself. This window still runs the scripts of the one before.
+    $arguments = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $script:VcrRoot 'windows/Vcloudrunner.ps1'), $Action)
     if ($script:VcrNonInteractive) { $arguments += '-NonInteractive' }
     if ($script:VcrNoHelper) { $arguments += '-NoHelper' }
     $process = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList (($arguments | ForEach-Object { ConvertTo-VcrArgument $_ }) -join ' ') -NoNewWindow -PassThru
     # Not -Wait: that would also wait for the folder helper, which never ends.
     [void]$process.Handle
     $process.WaitForExit()
-    if ($process.ExitCode -ne 0) { Stop-WithProblem 'The new version could not be started.' 'The reason is above. Choose Update to try again, or Repair.' }
+    if ($process.ExitCode -ne 0) { Stop-WithProblem 'The version that is in the program folder now could not be started.' 'The reason is above. Choose Update to try again, or Repair.' }
 }

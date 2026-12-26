@@ -32,21 +32,13 @@
     "tar-stream": "^2.2.0",
     "zod": "^4.6.7"
   },
-  "optionalDependencies": {
-    "@opentelemetry/auto-instrumentations-node": "^0.85.0",
-    "@opentelemetry/exporter-metrics-otlp-http": "^0.303.0",
-    "@opentelemetry/exporter-trace-otlp-http": "^0.303.0",
-    "@opentelemetry/resources": "^3.2.0",
-    "@opentelemetry/sdk-metrics": "^3.2.0",
-    "@opentelemetry/sdk-node": "^0.303.0",
-    "@opentelemetry/semantic-conventions": "^1.28.0"
-  },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/bcrypt": "^6.0.0",
     "@types/node": "^22.7.4",
     "@types/pg": "^8.15.0",
     "@types/tar-stream": "^2.2.3",
-    "drizzle-kit": "^0.24.2",
+    "drizzle-kit": "^0.31.11",
     "tsx": "^4.19.1",
     "typescript": "^5.6.2",
     "yaml": "^2.8.0"

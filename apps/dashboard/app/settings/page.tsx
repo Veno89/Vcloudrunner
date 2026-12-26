@@ -6,8 +6,8 @@ import { NotificationsForm } from '@/components/notifications-form';
 import { PageHeader } from '@/components/page-header';
 import { PageLayout } from '@/components/page-layout';
 import { Button } from '@/components/ui/button';
-import { fetchGitHubInstallUrl, fetchGitHubInstallations, fetchGitHubStatus } from '@/lib/api/github';
 import { formatBytes } from '@/lib/format';
+import { loadGitHub } from '@/lib/github';
 import { hostingApi } from '@/lib/hosting-api';
 import { loadOverview } from '@/lib/page-data';
 
@@ -32,10 +32,7 @@ export default async function SettingsPage() {
   const [{ overview }, notifications, github] = await Promise.all([
     loadOverview('/settings'),
     hostingApi<{ enabled: boolean }>('GET', '/platform/notifications').catch(() => null),
-    (async () => {
-      const { configured } = await fetchGitHubStatus();
-      return configured ? { installations: await fetchGitHubInstallations(), installUrl: await fetchGitHubInstallUrl() } : null;
-    })().catch(() => null)
+    loadGitHub()
   ]);
 
   return (

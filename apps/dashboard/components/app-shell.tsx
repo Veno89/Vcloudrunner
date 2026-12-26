@@ -18,7 +18,7 @@ const NAV_ITEMS = [
   { href: '/settings', label: 'Settings', icon: Settings }
 ];
 
-const SIGNED_OUT_PATHS = ['/sign-in', '/register', '/invitations'];
+const SIGNED_OUT_PATHS = ['/sign-in', '/register'];
 
 function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();

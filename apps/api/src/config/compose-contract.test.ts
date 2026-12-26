@@ -63,9 +63,3 @@ test('hosted applications use another database server than the platform', () => 
   assert.match(String(environment.DATABASE_URL), /@postgres:5432/);
   assert.match(String(environment.MANAGED_POSTGRES_ADMIN_URL), /@apps-postgres:5432/);
 });
-
-test('development sign-in is never enabled in the stack', () => {
-  for (const [, service] of services) {
-    assert.equal(service.environment?.ENABLE_DEV_AUTH, undefined);
-  }
-});

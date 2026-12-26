@@ -6,8 +6,7 @@ interface WorkerLogger {
 
 interface WorkerScheduler {
   start(): void;
-  stop(): Promise<unknown>;
-  publishHeartbeat(): Promise<unknown>;
+  stop(): void;
 }
 
 interface WorkerJob {
@@ -51,12 +50,6 @@ export function createWorkerLifecycle(dependencies: WorkerLifecycleDependencies)
 
     readyHandled = true;
     logger.info('deployment worker ready');
-
-    void scheduler.publishHeartbeat().catch((error) => {
-      logger.warn('worker heartbeat publish failed', {
-        message: errorMessage(error)
-      });
-    });
 
     void reconcile()
       .then((result) => {
@@ -107,7 +100,7 @@ export function createWorkerLifecycle(dependencies: WorkerLifecycleDependencies)
       let succeeded = true;
 
       try {
-        await scheduler.stop();
+        scheduler.stop();
       } catch (error) {
         succeeded = false;
         logger.error('worker scheduler stop failed', {

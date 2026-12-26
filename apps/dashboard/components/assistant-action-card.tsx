@@ -4,7 +4,8 @@ import { useId, useState, useTransition } from 'react';
 import { Check, CircleAlert, Loader2, Minus } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { dismissAssistantAction, runAssistantAction, undoAssistantAction, type ActionResult } from '@/app/hosting-actions';
+import { dismissAssistantAction, runAssistantAction, undoAssistantAction } from '@/app/hosting-actions';
+import type { ActionResult } from '@/lib/action-result';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { AssistantAction, AssistantConversation, DiffLine } from '@/lib/assistant';

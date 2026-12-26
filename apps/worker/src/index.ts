@@ -1,10 +1,11 @@
+import { createWorkerLifecycle } from './bootstrap.js';
 import { env } from './config/env.js';
 import { composeWorker } from './composition.js';
-import { createConfiguredWorkerLifecycle } from './configured-worker-lifecycle.factory.js';
 import { logger } from './logger/logger.js';
+import { BackgroundScheduler } from './services/background-scheduler.js';
 import { createDeploymentWorker } from './workers/deployment.worker.factory.js';
 
-const { stateService, reconcile, watchProxy, processDeployment, internalApi } = composeWorker();
+const { closeQueue, stateService, reconcile, watchProxy, processDeployment, internalApi } = composeWorker();
 const stopWatchingProxy = watchProxy();
 
 const deploymentWorker = createDeploymentWorker({
@@ -12,15 +13,16 @@ const deploymentWorker = createDeploymentWorker({
   concurrency: env.DEPLOYMENT_CONCURRENCY
 });
 
-const lifecycle = createConfiguredWorkerLifecycle({
+const lifecycle = createWorkerLifecycle({
   logger,
-  createStateService: () => stateService,
+  scheduler: new BackgroundScheduler(stateService, logger, reconcile),
   reconcile,
   closeWorker: async () => {
     stopWatchingProxy();
     internalApi.closeAllConnections();
     await new Promise((resolve) => internalApi.close(resolve));
     await deploymentWorker.close();
+    await closeQueue();
   }
 });
 

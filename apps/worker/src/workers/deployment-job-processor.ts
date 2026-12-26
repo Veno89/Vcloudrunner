@@ -10,8 +10,6 @@ import {
 import { openJson } from '@vcloudrunner/shared-types/sealed';
 
 import { env } from '../config/env.js';
-import type { DeploymentEventSink } from '../services/deployment-event-sink.js';
-import type { DeploymentEvent } from '../services/deployment-events.js';
 import { DeploymentLogWriter } from '../services/deployment-log-writer.js';
 import type { IngressManager } from '../services/ingress/ingress-manager.js';
 import { buildLocalAppUrl } from '../services/public-url.js';
@@ -26,6 +24,7 @@ export interface DeploymentJobLike {
 }
 
 export interface StateServiceLike {
+  getStatus(deploymentId: string): Promise<string | null>;
   isCancellationRequested(deploymentId: string): Promise<boolean>;
   markBuilding(deploymentId: string): Promise<void>;
   markStage(deploymentId: string, stage: DeploymentStage): Promise<void>;
@@ -55,7 +54,6 @@ export interface DeploymentJobProcessorDependencies {
   stateService: StateServiceLike;
   ingressManager: IngressManager;
   logger: LoggerLike;
-  eventSink: DeploymentEventSink;
   /** Runs after a version went live, for example to remove versions nobody can go back to. */
   afterActivation?(job: DeploymentJobPayload): Promise<void>;
   cancellationPollMs?: number;
@@ -80,23 +78,7 @@ function routeHostsFor(job: DeploymentJobPayload) {
  * until the new one has answered; every failure before that point leaves it untouched.
  */
 export function createDeploymentJobProcessor(dependencies: DeploymentJobProcessorDependencies) {
-  const { runtimeExecutor, stateService, ingressManager, logger, eventSink } = dependencies;
-
-  const emit = (job: DeploymentJobPayload, type: DeploymentEvent['type'], details?: Record<string, unknown>) => {
-    try {
-      eventSink.emit({
-        type,
-        deploymentId: job.deploymentId,
-        projectId: job.projectId,
-        projectSlug: job.projectSlug,
-        correlationId: job.correlationId ?? 'unknown',
-        timestamp: new Date().toISOString(),
-        ...(details ? { details } : {})
-      } as DeploymentEvent);
-    } catch (error) {
-      logger.warn('deployment event was not delivered', { deploymentId: job.deploymentId, type, message: getErrorMessage(error) });
-    }
-  };
+  const { runtimeExecutor, stateService, ingressManager, logger } = dependencies;
 
   /** Aborts the running work when a person cancels or the time limit passes. */
   const watch = (deploymentId: string) => {
@@ -131,14 +113,41 @@ export function createDeploymentJobProcessor(dependencies: DeploymentJobProcesso
 
   const finishCancelled = async (job: DeploymentJobPayload) => {
     await stateService.markStopped(job.deploymentId, 'Deployment cancelled.');
-    emit(job, 'deployment.cancelled');
     logger.info('deployment cancelled', { deploymentId: job.deploymentId });
+  };
+
+  /** Addresses first, then the versions before it. Problems are repaired by reconciliation. */
+  const replacePrevious = async (job: DeploymentJobPayload) => {
+    try {
+      await ingressManager.syncRoutes();
+      await runtimeExecutor.retirePrevious(job);
+      return true;
+    } catch (error) {
+      logger.error('the previous version could not be replaced completely; reconciliation will retry', {
+        deploymentId: job.deploymentId,
+        message: getErrorMessage(error)
+      });
+      return false;
+    }
   };
 
   return async (queueJob: DeploymentJobLike) => {
     const job = queueJob.data;
     const attempt = queueJob.attemptsMade + 1;
     const attemptsLeft = Math.max(0, (queueJob.opts.attempts ?? 1) - attempt);
+
+    // The queue hands out work again when the computer stopped before it was told that it is done. Doing it
+    // twice would remove the application that is running.
+    const status = await stateService.getStatus(job.deploymentId);
+    if (status === 'running') {
+      logger.info('deployment was finished before', { deploymentId: job.deploymentId });
+      await replacePrevious(job);
+      return;
+    }
+    if (status === null || status === 'superseded' || status === 'failed') {
+      logger.info('deployment is not wanted any more', { deploymentId: job.deploymentId, status });
+      return;
+    }
 
     if (await stateService.isCancellationRequested(job.deploymentId)) {
       await finishCancelled(job);
@@ -147,7 +156,6 @@ export function createDeploymentJobProcessor(dependencies: DeploymentJobProcesso
 
     logger.info('deployment started', { deploymentId: job.deploymentId, correlationId: job.correlationId, attempt });
     await stateService.markBuilding(job.deploymentId);
-    emit(job, 'deployment.building');
 
     let secrets: DeploymentJobSecrets = { env: {} };
     let cleaner = createLineCleaner([]);
@@ -203,21 +211,13 @@ export function createDeploymentJobProcessor(dependencies: DeploymentJobProcesso
       });
       activated = true;
 
-      // From here on the new version is the live one. Problems are repaired by reconciliation.
-      try {
-        await ingressManager.syncRoutes();
-        await runtimeExecutor.retirePrevious(job);
-      } catch (error) {
-        logger.error('the previous version could not be replaced completely; reconciliation will retry', {
-          deploymentId: job.deploymentId,
-          message: getErrorMessage(error)
-        });
+      // From here on the new version is the live one.
+      if (!await replacePrevious(job)) {
         log.write('The new version is running, but switching over needs another moment.', 'warn');
       }
 
       log.write(address ? `Ready at ${address}` : 'Ready');
       await log.flush();
-      emit(job, 'deployment.running', { containerId: live.containerId });
       logger.info('deployment finished', { deploymentId: job.deploymentId, containerId: live.containerId, attempt });
 
       await dependencies.afterActivation?.(job).catch((error: unknown) => {
@@ -255,7 +255,6 @@ export function createDeploymentJobProcessor(dependencies: DeploymentJobProcesso
       }
 
       await stateService.markFailed(job.deploymentId, message, failure.code);
-      emit(job, 'deployment.failed', { code: failure.code, message });
       logger.error('deployment failed', { deploymentId: job.deploymentId, code: failure.code, message, attempt });
       throw new UnrecoverableError(message);
     } finally {

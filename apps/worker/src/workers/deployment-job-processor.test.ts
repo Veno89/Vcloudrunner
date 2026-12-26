@@ -22,12 +22,12 @@ const live = { containerId: 'c-new', containerName: 'n', imageTag: 'img', intern
 function createHarness(options: {
   run?: RuntimeExecutor['run'];
   cancelled?: () => boolean;
+  status?: string | null;
   syncRoutes?: (activating: boolean) => Promise<void>;
   markRunning?: () => Promise<void>;
 } = {}) {
   const calls: string[] = [];
   const logs: string[] = [];
-  const events: string[] = [];
   let runningInput: Record<string, unknown> | null = null;
   const process = createDeploymentJobProcessor({
     runtimeExecutor: {
@@ -36,6 +36,7 @@ function createHarness(options: {
       retirePrevious: async () => { calls.push('retire'); }
     },
     stateService: {
+      getStatus: async () => (options.status === undefined ? 'queued' : options.status),
       isCancellationRequested: async () => options.cancelled?.() ?? false,
       markBuilding: async () => { calls.push('building'); },
       markStage: async (_id, stage) => { calls.push(`stage ${stage}`); },
@@ -45,12 +46,11 @@ function createHarness(options: {
       appendLogs: async (_id, lines) => { logs.push(...lines.map((line) => line.message)); }
     },
     ingressManager: { syncRoutes: async (activating) => { calls.push(activating ? `switch ${activating.containerId}` : 'routes'); await options.syncRoutes?.(Boolean(activating)); } },
-    eventSink: { emit: (event) => { events.push(event.type); } },
     logger: { info() {}, warn() {}, error() {} },
     cancellationPollMs: 5
   });
   return {
-    calls, logs, events, runningInput: () => runningInput,
+    calls, logs, runningInput: () => runningInput,
     process: (attemptsMade = 0) => process({ data: job, attemptsMade, opts: { attempts: 3 } })
   };
 }
@@ -62,7 +62,21 @@ test('traffic moves only after the new version answered, and the old one stops l
   assert.deepEqual(harness.calls, ['building', 'run', 'switch c-new', 'running', 'routes', 'retire']);
   assert.deepEqual(harness.runningInput()?.routeHosts, ['shop.localhost', 'shop.example.com']);
   assert.equal(harness.runningInput()?.runtimeUrl, 'http://shop.localhost');
-  assert.deepEqual(harness.events, ['deployment.building', 'deployment.running']);
+});
+
+test('work that is handed out again after it was done leaves the running application alone', async () => {
+  const harness = createHarness({ status: 'running' });
+  await harness.process(1);
+  // Only what may have been missed: the addresses, and the version before.
+  assert.deepEqual(harness.calls, ['routes', 'retire']);
+});
+
+test('a deployment that was given up, replaced or deleted does not start later', async () => {
+  for (const status of ['failed', 'superseded', null]) {
+    const harness = createHarness({ status });
+    await harness.process();
+    assert.deepEqual(harness.calls, [], String(status));
+  }
 });
 
 test('secrets are removed from build output and from error messages', async () => {
@@ -106,7 +120,6 @@ test('cancelling stops the running build', async () => {
 
   await harness.process();
   assert.deepEqual(harness.calls, ['building', 'run', 'stopped']);
-  assert.deepEqual(harness.events, ['deployment.building', 'deployment.cancelled']);
 });
 
 test('a version that cannot be recorded is removed again', async () => {

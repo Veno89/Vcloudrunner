@@ -7,7 +7,7 @@ process.env.DATABASE_URL = 'postgres://postgres:postgres@localhost:5432/vcloudru
 process.env.REDIS_URL = 'redis://localhost:6379';
 process.env.ENCRYPTION_KEY = '12345678901234567890123456789012';
 
-const { env } = await import('../../config/env.js');
+const { createTokenDatabase } = await import('../../test/sign-in.js');
 const { authContextPlugin } = await import('../../plugins/auth-context.js');
 const { errorHandlerPlugin } = await import('../../plugins/error-handler.js');
 const { createEnvironmentRoutes } = await import('./environment.routes.js');
@@ -15,7 +15,6 @@ const { ProjectsService } = await import('../projects/projects.service.js');
 const { EnvironmentService } = await import('./environment.service.js');
 
 const ownerUserId = '00000000-0000-0000-0000-000000000010';
-const memberUserId = '00000000-0000-0000-0000-000000000020';
 const outsiderUserId = '00000000-0000-0000-0000-000000000030';
 const projectId = '10000000-0000-0000-0000-000000000001';
 
@@ -36,46 +35,22 @@ const environmentVariable = {
   updatedAt: '2026-03-18T15:00:00.000Z'
 };
 
-function buildSelectResult(rows: unknown[]) {
-  return {
-    from() {
-      return {
-        where() {
-          return {
-            limit: async () => rows
-          };
-        }
-      };
-    }
-  };
-}
-
 async function withEnvironmentRoutesApp(
   t: TestContext,
   options: {
     token: string;
     actorUserId: string;
     scopes: string[];
-    membershipRows: Array<{ role: string }>;
   },
   run: (app: FastifyInstance) => Promise<void>
 ) {
-  const originalEnableDevAuth = env.ENABLE_DEV_AUTH;
-  const originalApiTokensJson = env.API_TOKENS_JSON;
-
-  env.ENABLE_DEV_AUTH = false;
-  env.API_TOKENS_JSON = JSON.stringify([{
+  const mockDbClient = createTokenDatabase([{
     token: options.token,
     userId: options.actorUserId,
     role: 'user',
     scopes: options.scopes
   }]);
 
-  const mockDbClient = {
-    select: () => buildSelectResult(options.membershipRows)
-  } as any;
-
-  t.mock.method(mockDbClient, 'select', mockDbClient.select);
   t.mock.method(ProjectsService.prototype, 'getProjectById', async () => project);
   t.mock.method(EnvironmentService.prototype, 'list', async () => [environmentVariable]);
   t.mock.method(EnvironmentService.prototype, 'upsert', async () => environmentVariable);
@@ -83,8 +58,6 @@ async function withEnvironmentRoutesApp(
 
   const app = Fastify({ logger: false });
   t.after(async () => {
-    env.ENABLE_DEV_AUTH = originalEnableDevAuth;
-    env.API_TOKENS_JSON = originalApiTokensJson;
     await app.close();
   });
 
@@ -99,12 +72,11 @@ async function withEnvironmentRoutesApp(
   await run(app);
 }
 
-test('list environment variables allows project members with environment:read scope', async (t) => {
+test('list environment variables allows the owner with environment:read scope', async (t) => {
   await withEnvironmentRoutesApp(t, {
     token: 'member-env-read-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['environment:read'],
-    membershipRows: [{ role: 'viewer' }]
   }, async (app) => {
     const res = await app.inject({
       method: 'GET',
@@ -122,9 +94,8 @@ test('list environment variables allows project members with environment:read sc
 test('list environment variables rejects tokens missing environment:read scope', async (t) => {
   await withEnvironmentRoutesApp(t, {
     token: 'member-env-no-read-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['environment:write'],
-    membershipRows: [{ role: 'editor' }]
   }, async (app) => {
     const res = await app.inject({
       method: 'GET',
@@ -139,12 +110,11 @@ test('list environment variables rejects tokens missing environment:read scope',
   });
 });
 
-test('upsert environment variable allows project members with environment:write scope', async (t) => {
+test('upsert environment variable allows the owner with environment:write scope', async (t) => {
   await withEnvironmentRoutesApp(t, {
     token: 'member-env-write-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['environment:write'],
-    membershipRows: [{ role: 'editor' }]
   }, async (app) => {
     const res = await app.inject({
       method: 'PUT',
@@ -166,9 +136,8 @@ test('upsert environment variable allows project members with environment:write 
 test('upsert environment variable rejects tokens missing environment:write scope', async (t) => {
   await withEnvironmentRoutesApp(t, {
     token: 'member-env-upsert-no-write-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['environment:read'],
-    membershipRows: [{ role: 'viewer' }]
   }, async (app) => {
     const res = await app.inject({
       method: 'PUT',
@@ -192,7 +161,6 @@ test('upsert environment variable rejects non-members who are not the owner or a
     token: 'outsider-env-write-token-123',
     actorUserId: outsiderUserId,
     scopes: ['environment:write'],
-    membershipRows: []
   }, async (app) => {
     const res = await app.inject({
       method: 'PUT',
@@ -211,12 +179,11 @@ test('upsert environment variable rejects non-members who are not the owner or a
   });
 });
 
-test('delete environment variable allows project members with environment:write scope', async (t) => {
+test('delete environment variable allows the owner with environment:write scope', async (t) => {
   await withEnvironmentRoutesApp(t, {
     token: 'member-env-delete-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['environment:write'],
-    membershipRows: [{ role: 'editor' }]
   }, async (app) => {
     const res = await app.inject({
       method: 'DELETE',
@@ -234,9 +201,8 @@ test('delete environment variable allows project members with environment:write 
 test('delete environment variable rejects tokens missing environment:write scope', async (t) => {
   await withEnvironmentRoutesApp(t, {
     token: 'member-env-no-write-token-123',
-    actorUserId: memberUserId,
+    actorUserId: ownerUserId,
     scopes: ['environment:read'],
-    membershipRows: [{ role: 'viewer' }]
   }, async (app) => {
     const res = await app.inject({
       method: 'DELETE',
@@ -256,7 +222,6 @@ test('delete environment variable rejects non-members who are not the owner or a
     token: 'outsider-env-delete-token-123',
     actorUserId: outsiderUserId,
     scopes: ['environment:write'],
-    membershipRows: []
   }, async (app) => {
     const res = await app.inject({
       method: 'DELETE',
@@ -276,7 +241,6 @@ test('list environment variables rejects non-members who are not the owner or ad
     token: 'outsider-env-read-token-123',
     actorUserId: outsiderUserId,
     scopes: ['environment:read'],
-    membershipRows: []
   }, async (app) => {
     const res = await app.inject({
       method: 'GET',

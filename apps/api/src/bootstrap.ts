@@ -1,7 +1,6 @@
 import { env } from './config/env.js';
 import { runMigrations } from './db/migrate.js';
 import { buildServer } from './server/build-server.js';
-import { initTelemetry, shutdownTelemetry } from './telemetry/otel.js';
 
 interface BootstrapLogger {
   info(...args: unknown[]): void;
@@ -25,8 +24,6 @@ interface BootstrapDependencies {
   env?: BootstrapEnv;
   runMigrations?: () => Promise<void>;
   buildServer?: () => BootstrapApp;
-  initTelemetry?: () => Promise<void>;
-  shutdownTelemetry?: () => Promise<void>;
   exit?: ExitFn;
   logger?: BootstrapLogger;
 }
@@ -40,8 +37,6 @@ export function createApiLifecycle(dependencies: BootstrapDependencies = {}) {
   const config = dependencies.env ?? env;
   const applyMigrations = dependencies.runMigrations ?? runMigrations;
   const buildApp = dependencies.buildServer ?? buildServer;
-  const startTelemetry = dependencies.initTelemetry ?? initTelemetry;
-  const stopTelemetry = dependencies.shutdownTelemetry ?? shutdownTelemetry;
   const exit = dependencies.exit ?? process.exit;
   const orphanLogger = dependencies.logger ?? fallbackLogger;
 
@@ -63,13 +58,6 @@ export function createApiLifecycle(dependencies: BootstrapDependencies = {}) {
         succeeded = false;
         logger.error({ error }, `error during ${context} server cleanup`);
       }
-    }
-
-    try {
-      await stopTelemetry();
-    } catch (error) {
-      succeeded = false;
-      logger.error({ error }, `error during ${context} telemetry shutdown`);
     }
 
     return succeeded;
@@ -104,7 +92,6 @@ export function createApiLifecycle(dependencies: BootstrapDependencies = {}) {
 
     startPromise = (async () => {
       try {
-        await startTelemetry();
         await applyMigrations();
         app = buildApp();
         await app.listen({

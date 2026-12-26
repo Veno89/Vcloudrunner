@@ -5,11 +5,11 @@ import {
   type RuntimeAppState,
   type RuntimeSystemState
 } from '@vcloudrunner/shared-types';
-import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 
 import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/client.js';
-import { deployments, domains, projectMembers, projects } from '../../db/schema.js';
+import { deployments, domains, projects } from '../../db/schema.js';
 import type { WorkerRuntime } from '../../services/worker-runtime.client.js';
 import type { HostAgentService } from '../sources/host-agent.service.js';
 import { localAppUrl } from '../sources/project-launch.service.js';
@@ -72,11 +72,10 @@ export class OverviewServiceReader {
   async read(userId: string, projectId?: string): Promise<PlatformOverview> {
     const [rows, runtime] = await Promise.all([
       this.db
-        .selectDistinct({ project: projects })
+        .select({ project: projects })
         .from(projects)
-        .leftJoin(projectMembers, eq(projectMembers.projectId, projects.id))
         .where(and(
-          or(eq(projects.userId, userId), eq(projectMembers.userId, userId)),
+          eq(projects.userId, userId),
           ...(projectId ? [eq(projects.id, projectId)] : [])
         ))
         .orderBy(desc(projects.createdAt)),

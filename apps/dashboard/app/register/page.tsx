@@ -16,8 +16,7 @@ export default async function RegisterPage(
 ) {
   const searchParams = await props.searchParams;
   const setup = await hostingApi<{ registrationOpen: boolean }>('GET', '/auth/setup').catch(() => null);
-  // Invited people arrive with a page to return to, and the API decides whether they may join.
-  if (setup && !setup.registrationOpen && !searchParams?.redirectTo?.startsWith('/invitations/')) {
+  if (setup && !setup.registrationOpen) {
     redirect('/sign-in');
   }
 

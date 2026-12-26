@@ -51,6 +51,10 @@ function Invoke-VcrTool {
     $info.StandardOutputEncoding = [Text.Encoding]::UTF8
     $info.StandardErrorEncoding = [Text.Encoding]::UTF8
 
+    if ($InputText -ne '') {
+        # Where the console uses UTF-8, .NET would put an invisible mark in front of the input.
+        try { if ([Console]::InputEncoding.GetPreamble().Length -gt 0) { [Console]::InputEncoding = New-Object Text.UTF8Encoding($false) } } catch { $null = $_ }
+    }
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $info
     try { [void]$process.Start() }

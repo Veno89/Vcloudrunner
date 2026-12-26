@@ -154,8 +154,13 @@ function Start-Vcr([switch]$Rebuild, [switch]$Newest) {
     $ports = Test-VcrPorts $config
     if ($ports.Status -eq 'failed') { Show-VcrChecks @($ports); Stop-WithProblem 'A network port is in use.' 'Choose Repair to let Vcloudrunner use another port.' }
 
-    if ($Rebuild -or -not (Test-VcrImagesPresent)) { Build-VcrPlatform ([bool]$Newest) }
+    $earlier = $null
+    if ($Rebuild -or -not (Test-VcrImagesPresent)) {
+        $earlier = Get-VcrImageIds 'latest'
+        Build-VcrPlatform ([bool]$Newest)
+    }
     Start-VcrServices
+    if ($earlier) { Remove-VcrOldImages @($earlier) }
     if (-not (Test-VcrDashboard $config['VCR_DASHBOARD_PORT'])) { Stop-WithProblem 'The dashboard does not answer.' 'Choose Repair.' }
     Start-VcrTunnel $config
     Start-VcrAgent
@@ -228,18 +233,19 @@ function Update-Vcr {
         $pull = Invoke-VcrTool 'git' @('-C', $script:VcrRoot, 'pull', '--ff-only') 300
         if ($pull.ExitCode -ne 0) { Stop-WithProblem 'The update could not be downloaded.' $pull.ErrorOutput.Trim() }
         Write-VcrStep $pull.Output.Trim()
-        Start-VcrNewVersion
+        Start-VcrOtherVersion
         return
     }
     $file = Backup-VcrPlatformDatabase 'before-update'
     Write-VcrOk "Safety backup: $file"
     $state = Receive-VcrUpdate
-    if ($state -eq 'installed') { Start-VcrNewVersion } else { Complete-VcrUpdate ($state -ne 'offline') }
+    if ($state -eq 'installed') { Start-VcrOtherVersion } else { Complete-VcrUpdate ($state -ne 'offline') }
 }
 
 function Complete-VcrUpdate([bool]$Online = $true) {
     # Also without a new version: files that somebody changed here only take effect like this.
     Stop-VcrAgent
+    Save-VcrImages
     Start-Vcr -Rebuild -Newest:$Online
     Install-VcrShortcuts
 }

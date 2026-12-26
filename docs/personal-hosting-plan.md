@@ -147,7 +147,6 @@ and an application database were kept and usable.
 
 - What [Windows verification](windows-verification.md#still-open-on-the-laptop) lists as open: a Cloudflare tunnel,
   sleep, online-only OneDrive files.
-- zod 4 (the installed version 3 has a known problem with very large requests, which the API limits to 1 MB).
 - The server part of Everlasting Oblivion needs UDP, which neither the proxy nor a tunnel carries.
 - Django and FastAPI projects are detected, but were not tested end to end. Flask was.
 

@@ -29,7 +29,6 @@ services:
       APPS_PUBLIC_PORT: ${VCR_APPS_PORT:-80}
       APPS_PUBLIC_HTTPS_PORT: ${VCR_APPS_HTTPS_PORT:-443}
       PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-localhost}
-      API_AUTH_TOKEN: ${API_AUTH_TOKEN:-}
     depends_on:
       api:
         condition: service_healthy
@@ -65,7 +64,6 @@ services:
       PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-localhost}
       APPS_PUBLIC_PORT: ${VCR_APPS_PORT:-80}
       APPS_PUBLIC_HTTPS_PORT: ${VCR_APPS_HTTPS_PORT:-443}
-      INVITATION_CLAIM_BASE_URL: http://localhost:${VCR_DASHBOARD_PORT:-8000}
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
       API_RATE_LIMIT_MAX: ${API_RATE_LIMIT_MAX:-1000}
       MANAGED_POSTGRES_ADMIN_URL: postgres://postgres:${APPS_POSTGRES_PASSWORD:-${POSTGRES_PASSWORD}}@apps-postgres:5432/postgres
@@ -116,7 +114,6 @@ services:
       SNAPSHOT_DIR: /data/snapshots
       TLS_DIR: /data/tls
       BACKUP_DIR: /data/backups
-      DEPLOYMENT_LOG_ARCHIVE_DIR: /data/log-archives
       PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:-localhost}
       APPS_PUBLIC_PORT: ${VCR_APPS_PORT:-80}
       APPS_PUBLIC_HTTPS_PORT: ${VCR_APPS_HTTPS_PORT:-443}
@@ -128,7 +125,6 @@ services:
       - builds:/data/builds
       - snapshots:/data/snapshots
       - backups:/data/backups
-      - log_archives:/data/log-archives
       - database_tls:/data/tls
       - caddy_admin:/run/caddy-admin
     depends_on:
@@ -287,7 +283,6 @@ volumes:
   snapshots:
   builds:
   backups:
-  log_archives:
   database_tls:
   caddy_admin:
   caddy_data:

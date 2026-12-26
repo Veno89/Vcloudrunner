@@ -1,31 +1,25 @@
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { registerGitHubInstallation } from '@/lib/api';
 
-interface GitHubCallbackPageProps {
-  searchParams?: Promise<{
-    installation_id?: string;
-    setup_action?: string;
-  }>;
-}
+import { Notice } from '@/components/notice';
+import { PageHeader } from '@/components/page-header';
+import { PageLayout } from '@/components/page-layout';
+import { Button } from '@/components/ui/button';
+import { hostingApi } from '@/lib/hosting-api';
 
-export default async function GitHubCallbackPage(props: GitHubCallbackPageProps) {
-  const searchParams = await props.searchParams;
-  const installationIdParam = searchParams?.installation_id;
-
-  if (!installationIdParam) {
-    redirect('/projects?status=error&reason=invalid_input');
+/** GitHub leads back here after its App was installed. */
+export default async function GitHubCallbackPage(props: { searchParams: Promise<{ installation_id?: string }> }) {
+  const installationId = Number((await props.searchParams).installation_id);
+  const connected = Number.isInteger(installationId) && installationId > 0
+    && await hostingApi('POST', '/github/installations/callback', { installationId }).then(() => true, () => false);
+  if (connected) {
+    redirect('/projects/new');
   }
 
-  const installationId = Number(installationIdParam);
-  if (!Number.isInteger(installationId) || installationId <= 0) {
-    redirect('/projects?status=error&reason=invalid_input');
-  }
-
-  try {
-    await registerGitHubInstallation(installationId);
-  } catch {
-    redirect('/projects?status=error&reason=github_install_failed');
-  }
-
-  redirect('/projects?status=success&message=' + encodeURIComponent('GitHub account connected! You can now select repos when creating a project.'));
+  return (
+    <PageLayout className="max-w-3xl">
+      <PageHeader title="GitHub" />
+      <Notice level="error" title="GitHub could not be connected" actions={<Button asChild size="sm" variant="outline"><Link href="/settings">Back to settings</Link></Button>}>Open Settings and choose Connect GitHub again.</Notice>
+    </PageLayout>
+  );
 }

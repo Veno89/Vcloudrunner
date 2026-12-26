@@ -1,17 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
 await import('../test/worker-test-env.js');
 
 const { env } = await import('../config/env.js');
 const { logger } = await import('../logger/logger.js');
-const { createDeploymentStateService } = await import('./deployment-state.service.factory.js');
-type DeploymentLogRow = import('./deployment-state.repository.js').DeploymentLogRow;
-type CreateDeploymentStateServiceDependenciesOptions =
-  import('./deployment-state-service-dependencies.factory.js').CreateDeploymentStateServiceDependenciesOptions;
+const { DeploymentStateRepository } = await import('./deployment-state.repository.js');
+const { DeploymentStateService } = await import('./deployment-state.service.js');
 
 interface RecordedQuery {
   text: string;
@@ -32,17 +27,8 @@ class MockPool {
   }
 }
 
-async function exists(path: string) {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function createService(options: CreateDeploymentStateServiceDependenciesOptions = {}) {
-  return createDeploymentStateService(options);
+function createService({ pool }: { pool: MockPool }) {
+  return new DeploymentStateService(new DeploymentStateRepository(pool));
 }
 
 test('appendLog writes truncated message and enforces per-deployment retention', async () => {
@@ -204,23 +190,6 @@ test('pruneLogsByRetentionWindow deletes old log rows using configured day windo
 });
 
 
-test('uploadPendingArchives is a no-op when upload base url is not configured', async () => {
-  const pool = new MockPool();
-  const service = createService({ pool });
-
-  const uploadedCount = await service.uploadPendingArchives();
-  assert.equal(uploadedCount, 0);
-});
-
-
-test('cleanupArchivedArtifacts returns 0 when archive directory has no files', async () => {
-  const pool = new MockPool();
-  const service = createService({ pool });
-
-  const deletedCount = await service.cleanupArchivedArtifacts();
-  assert.equal(typeof deletedCount, 'number');
-});
-
 test('recoverStuckDeployments continues after one deployment recovery fails', async () => {
   const service = createService({ pool: new MockPool() }) as unknown as {
     repository: { listStuckDeployments: () => Promise<Array<{ id: string; status: 'queued' | 'building' }>> };
@@ -248,193 +217,15 @@ test('recoverStuckDeployments continues after one deployment recovery fails', as
   assert.deepEqual(attemptedIds, ['dep-fail', 'dep-ok']);
 });
 
-test('archiveEligibleDeploymentLogs continues after one archive build fails', async () => {
-  const service = createService({ pool: new MockPool() }) as unknown as {
-    repository: { listArchivableDeploymentIds: () => Promise<string[]> };
-    archiveDeployment: (deploymentId: string) => Promise<boolean>;
-    archiveEligibleDeploymentLogs: () => Promise<number>;
-  };
-  const attemptedIds: string[] = [];
+test('a deployment that still waits for its turn is not given up', async () => {
+  const failed: string[] = [];
+  const service = new DeploymentStateService({
+    listStuckDeployments: async () => [{ id: 'waiting', status: 'queued' }, { id: 'lost', status: 'queued' }],
+    markStatusFailed: async (id: string) => { failed.push(id); },
+    insertLog: async () => {},
+    enforceRetentionForDeployment: async () => {}
+  } as never, async (id) => id === 'waiting');
 
-  service.repository = {
-    listArchivableDeploymentIds: async () => ['dep-fail', 'dep-ok']
-  };
-  service.archiveDeployment = async (deploymentId) => {
-    attemptedIds.push(deploymentId);
-    if (deploymentId === 'dep-fail') {
-      throw new Error('archive write failed');
-    }
-
-    return true;
-  };
-
-  const archivedCount = await service.archiveEligibleDeploymentLogs();
-
-  assert.equal(archivedCount, 1);
-  assert.deepEqual(attemptedIds, ['dep-fail', 'dep-ok']);
-});
-
-test('archiveEligibleDeploymentLogs delegates archive encoding to the injected archive builder', async () => {
-  const builtArchives: Array<Array<{ id: string; deployment_id: string; level: string; message: string; timestamp: string }>> = [];
-  const writtenArchives: Array<{ deploymentId: string; payload: Buffer }> = [];
-
-  const service = createService({
-    pool: new MockPool(),
-    archiveStore: {
-      async ensureArchiveDir() {},
-      async writeArchiveIfMissing(deploymentId: string, payload: Buffer) {
-        writtenArchives.push({ deploymentId, payload });
-        return true;
-      },
-      async listUploadCandidates() {
-        return [];
-      },
-      async readArchivePayload() {
-        return Buffer.alloc(0);
-      },
-      async markUploaded() {},
-      async deleteArchive() {},
-      async listCleanupCandidates() {
-        return [];
-      },
-      async deleteCleanupCandidate() {}
-    } as never,
-    archiveBuilder: {
-      buildArchive(rows: DeploymentLogRow[]) {
-        builtArchives.push(rows);
-        return Buffer.from('built-archive');
-      }
-    } as never
-  }) as unknown as {
-    repository: {
-      listArchivableDeploymentIds: () => Promise<string[]>;
-      listDeploymentLogsByDeployment: (
-        deploymentId: string
-      ) => Promise<Array<{ id: string; deployment_id: string; level: string; message: string; timestamp: string }>>;
-    };
-    archiveEligibleDeploymentLogs: () => Promise<number>;
-  };
-
-  service.repository = {
-    listArchivableDeploymentIds: async () => ['dep-archive'],
-    listDeploymentLogsByDeployment: async () => [
-      {
-        id: 'log-1',
-        deployment_id: 'dep-archive',
-        level: 'info',
-        message: 'hello',
-        timestamp: '2026-03-22T00:00:00.000Z'
-      }
-    ]
-  };
-
-  const archivedCount = await service.archiveEligibleDeploymentLogs();
-
-  assert.equal(archivedCount, 1);
-  assert.equal(builtArchives.length, 1);
-  assert.equal(builtArchives[0]?.[0]?.deployment_id, 'dep-archive');
-  assert.deepEqual(writtenArchives, [
-    {
-      deploymentId: 'dep-archive',
-      payload: Buffer.from('built-archive')
-    }
-  ]);
-});
-
-test('uploadPendingArchives continues after one artifact upload fails', async () => {
-  const originalArchiveDir = env.DEPLOYMENT_LOG_ARCHIVE_DIR;
-  const originalUploadBaseUrl = env.DEPLOYMENT_LOG_ARCHIVE_UPLOAD_BASE_URL;
-  const fixtureDir = await mkdtemp(join(tmpdir(), 'vcloudrunner-upload-partial-'));
-  const failingArchivePath = join(fixtureDir, 'dep-fail.ndjson.gz');
-  const successfulArchivePath = join(fixtureDir, 'dep-ok.ndjson.gz');
-
-  await writeFile(failingArchivePath, Buffer.from('fail-payload'));
-  await writeFile(successfulArchivePath, Buffer.from('ok-payload'));
-
-  try {
-    env.DEPLOYMENT_LOG_ARCHIVE_DIR = fixtureDir;
-    env.DEPLOYMENT_LOG_ARCHIVE_UPLOAD_BASE_URL = 'https://uploads.example.test';
-
-    const service = createService({ pool: new MockPool() }) as unknown as {
-      createArchiveUploadRequest: (input: {
-        fileName: string;
-        baseUrl: string;
-        payload: Buffer;
-      }) => Promise<{
-        provider: 'http';
-        transport: 'http';
-        targetUrl: string;
-        headers: Record<string, string>;
-      }>;
-      uploadArchiveWithRetry: (input: {
-        request: {
-          provider: 'http';
-          transport: 'http';
-          targetUrl: string;
-          headers: Record<string, string>;
-        };
-        payload: Buffer;
-      }) => Promise<void>;
-      uploadPendingArchives: () => Promise<number>;
-    };
-    const attemptedTargets: string[] = [];
-
-    service.createArchiveUploadRequest = async ({ fileName, baseUrl }) => ({
-      provider: 'http',
-      transport: 'http',
-      targetUrl: `${baseUrl}/${fileName}`,
-      headers: { 'content-type': 'application/gzip' }
-    });
-    service.uploadArchiveWithRetry = async ({ request }) => {
-      attemptedTargets.push(request.targetUrl);
-      if (request.targetUrl.endsWith('/dep-fail.ndjson.gz')) {
-        throw new Error('upload failed');
-      }
-    };
-
-    const uploadedCount = await service.uploadPendingArchives();
-
-    assert.equal(uploadedCount, 1);
-    assert.deepEqual(attemptedTargets, [
-      'https://uploads.example.test/dep-fail.ndjson.gz',
-      'https://uploads.example.test/dep-ok.ndjson.gz'
-    ]);
-    assert.equal(await exists(`${failingArchivePath}.uploaded`), false);
-    assert.equal(await exists(`${successfulArchivePath}.uploaded`), true);
-  } finally {
-    env.DEPLOYMENT_LOG_ARCHIVE_DIR = originalArchiveDir;
-    env.DEPLOYMENT_LOG_ARCHIVE_UPLOAD_BASE_URL = originalUploadBaseUrl;
-    await rm(fixtureDir, { recursive: true, force: true });
-  }
-});
-
-test('cleanupArchivedArtifacts continues after one artifact cleanup fails', async () => {
-  const originalArchiveDir = env.DEPLOYMENT_LOG_ARCHIVE_DIR;
-  const originalArchiveMaxAgeDays = env.DEPLOYMENT_LOG_ARCHIVE_LOCAL_MAX_AGE_DAYS;
-  const originalMarkerMaxAgeDays = env.DEPLOYMENT_LOG_ARCHIVE_MARKER_MAX_AGE_DAYS;
-  const fixtureDir = await mkdtemp(join(tmpdir(), 'vcloudrunner-cleanup-partial-'));
-  const badMarkerPath = join(fixtureDir, 'dep-bad.ndjson.gz.uploaded');
-  const goodMarkerPath = join(fixtureDir, 'dep-good.ndjson.gz.uploaded');
-
-  try {
-    env.DEPLOYMENT_LOG_ARCHIVE_DIR = fixtureDir;
-    env.DEPLOYMENT_LOG_ARCHIVE_LOCAL_MAX_AGE_DAYS = 0;
-    env.DEPLOYMENT_LOG_ARCHIVE_MARKER_MAX_AGE_DAYS = 0;
-
-    await mkdir(badMarkerPath);
-    await writeFile(goodMarkerPath, 'uploaded');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    const service = createService({ pool: new MockPool() });
-    const deletedCount = await service.cleanupArchivedArtifacts();
-
-    assert.equal(deletedCount, 1);
-    assert.equal(await exists(badMarkerPath), true);
-    assert.equal(await exists(goodMarkerPath), false);
-  } finally {
-    env.DEPLOYMENT_LOG_ARCHIVE_DIR = originalArchiveDir;
-    env.DEPLOYMENT_LOG_ARCHIVE_LOCAL_MAX_AGE_DAYS = originalArchiveMaxAgeDays;
-    env.DEPLOYMENT_LOG_ARCHIVE_MARKER_MAX_AGE_DAYS = originalMarkerMaxAgeDays;
-    await rm(fixtureDir, { recursive: true, force: true });
-  }
+  assert.equal(await service.recoverStuckDeployments(), 1);
+  assert.deepEqual(failed, ['lost']);
 });

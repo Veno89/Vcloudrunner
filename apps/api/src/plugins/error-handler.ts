@@ -65,7 +65,7 @@ const errorHandlerPluginImpl: FastifyPluginAsync = async (app) => {
         requestId: request.id,
         method: request.method,
         url: request.url
-      });
+      }, 'request failed');
 
       return reply.status(operationalStatusCode).send({
         code: getOperationalErrorCode(operationalStatusCode),
@@ -76,12 +76,14 @@ const errorHandlerPluginImpl: FastifyPluginAsync = async (app) => {
       });
     }
 
+    // With a text of its own: otherwise the logger repeats the whole message of the error, and that of a
+    // failed query contains its values.
     app.log.error({
       err: error,
       requestId: request.id,
       method: request.method,
       url: request.url
-    });
+    }, 'request failed');
 
     return reply.status(500).send({
       code: 'INTERNAL_SERVER_ERROR',

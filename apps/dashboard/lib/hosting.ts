@@ -87,3 +87,40 @@ export interface LaunchRequest {
   redis?: { envKey: string };
   localHttps?: boolean;
 }
+
+/** A project as it is stored, with everything that can be configured. */
+export interface ProjectDetails {
+  id: string;
+  name: string;
+  slug: string;
+  sourceType: ProjectSourceType;
+  defaultBranch: string;
+  services: ProjectServiceDefinition[];
+}
+
+export interface ProjectDatabase {
+  id: string;
+  name: string;
+  status: 'pending_config' | 'provisioning' | 'ready' | 'failed';
+  statusDetail: string;
+  verifyTls?: boolean;
+  healthStatus: 'unknown' | 'healthy' | 'unreachable' | 'credentials_invalid' | 'failing';
+  healthStatusDetail: string;
+  serviceNames: string[];
+}
+
+/** One version, or one attempt to make one. */
+export interface DeploymentRecord {
+  id: string;
+  serviceName: string;
+  status: DeploymentStatus;
+  stage: DeploymentStage | null;
+  commitSha: string | null;
+  imageTag: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  metadata: Record<string, unknown> | null;
+}

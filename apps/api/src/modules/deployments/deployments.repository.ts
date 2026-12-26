@@ -86,6 +86,10 @@ export class DeploymentsRepository {
     });
   }
 
+  async findByIdOnly(deploymentId: string) {
+    return this.db.query.deployments.findFirst({ where: eq(deployments.id, deploymentId) });
+  }
+
   /** The version of a service that is running, or that a person stopped. */
   async findCurrentByService(projectId: string, serviceName: string) {
     return this.db.query.deployments.findFirst({

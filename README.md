@@ -40,8 +40,8 @@ An [assistant](docs/guide.md#asking-the-assistant) in the dashboard can explain 
 ## For developers
 
 The platform is a TypeScript monorepo: a Next.js dashboard, a Fastify API, a worker that controls
-Docker, PostgreSQL, Redis and Caddy. See [architecture](docs/architecture.md),
-[database schema](docs/database-schema.md) and the [plan and progress](docs/personal-hosting-plan.md).
+Docker, PostgreSQL, Redis and Caddy. Start with [development](docs/development.md), then
+[architecture](docs/architecture.md) and [database schema](docs/database-schema.md).
 
 ```bash
 npm install

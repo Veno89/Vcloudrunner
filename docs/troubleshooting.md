@@ -19,6 +19,7 @@ First steps that solve most problems:
 | "The download was interrupted" | Check the internet connection and start again. Finished parts are kept |
 | The desktop shortcut does nothing after you moved the program folder | Double-click **Vcloudrunner.cmd** in the new place once and choose **Repair** |
 | Update says that program files were changed on this computer | Somebody edited files in the program folder. To get new versions again, download Vcloudrunner anew and replace the contents of the folder. Settings and data are not in it |
+| Vcloudrunner itself behaves strangely since an update | Open "More actions" and type `back`. The version before the update returns, and your data stays |
 
 ## Folders
 
