@@ -54,7 +54,7 @@ export interface PlatformOverview {
   projects: HostedProject[];
 }
 
-export type FolderImportStatus = 'pending' | 'choosing' | 'receiving' | 'ready' | 'cancelled' | 'failed';
+export type FolderImportStatus = 'pending' | 'choosing' | 'fetching' | 'receiving' | 'ready' | 'unchanged' | 'cancelled' | 'failed';
 
 export interface FolderImport {
   id: string;
@@ -65,7 +65,7 @@ export interface FolderImport {
   fileCount: number;
   sizeBytes: number;
   analysis: ProjectAnalysis | null;
-  report: { ignoredFiles: number; withheldFiles: number; privateFiles: string[]; unreadableFiles: number } | null;
+  report: { ignoredFiles: number; withheldFiles: number; privateFiles: string[]; unreadableFiles: number; newCommits?: number | null; changedFiles?: number } | null;
   existingProjects: Array<{ id: string; name: string }>;
   folderSettings: Array<{ key: string; pointsToThisComputer: boolean }>;
   error: { code: string; message: string } | null;

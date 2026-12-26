@@ -24,7 +24,7 @@ export default async function AutomationPage(props: { params: Promise<{ id: stri
         <h2 id="updates" className="text-sm font-semibold">Updates</h2>
         {project.sourceType === 'git'
           ? <AutoDeployForm projectId={project.id} enabled={project.autoDeploy.enabled} checkedAt={project.autoDeploy.checkedAt} error={project.autoDeploy.error} branch={details?.defaultBranch ?? 'main'} />
-          : <p className="text-sm text-muted-foreground">{project.sourceType === 'folder' ? 'A folder is published when you choose Update, so unfinished work never goes online by itself.' : 'Choose Update to download the image again.'} Projects from a Git repository can also update by themselves.</p>}
+          : <p className="text-sm text-muted-foreground">{project.sourceType === 'folder' ? 'A folder is published when you choose Update, so unfinished work never goes online by itself. If the folder belongs to a Git repository, Update gets new commits from there first.' : 'Choose Update to download the image again.'} Projects from a Git repository can also update by themselves.</p>}
       </section>
 
       {project.addresses.local ? (

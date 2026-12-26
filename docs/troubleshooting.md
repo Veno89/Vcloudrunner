@@ -29,6 +29,10 @@ First steps that solve most problems:
 | "No supported type of application was found" | Choose the folder that directly contains `package.json`, `index.html` or a `Dockerfile` |
 | "The folder does not exist any more" | Choose it again in the menu (⋯) with **Change folder and update** |
 | "This is a whole drive" | Choose the folder of one project |
+| "The new version would overwrite changes in this folder" | Files were changed here and in the online repository. Save yours in a commit or undo them in your Git program, for example GitHub Desktop. **Update with the folder as it is** leaves the new commits out |
+| "Did not give access to the repository" | Choose **Try again**. If a window of Git asks you to sign in, use an account that may read the repository |
+| "Could not be written into the folder" | A program has a file open. Close editors and running development servers, then try again |
+| An update does not get new commits, and says nothing about it | The branch that is open in the folder does not exist online, or does not follow the online one. Publish the branch in your Git program |
 
 ## Deploying
 

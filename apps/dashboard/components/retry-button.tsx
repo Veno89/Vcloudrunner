@@ -5,8 +5,10 @@ import { Loader2, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { deployProject } from '@/app/hosting-actions';
+import { FolderProblem } from '@/components/folder-update';
 import { Button } from '@/components/ui/button';
-import { describeImport, useFolderImport } from '@/lib/use-folder-import';
+import { describeImport } from '@/lib/folder-import-text';
+import { useFolderImport } from '@/lib/use-folder-import';
 
 export function RetryButton({ projectId, fromFolder }: { projectId: string; fromFolder: boolean }) {
   const [pending, startTransition] = useTransition();
@@ -19,7 +21,7 @@ export function RetryButton({ projectId, fromFolder }: { projectId: string; from
         type="button" size="sm" disabled={pending || working}
         onClick={() => {
           if (fromFolder) {
-            void folder.start({ projectId });
+            void folder.start({ projectId, evenIfUnchanged: true });
             return;
           }
           startTransition(async () => {
@@ -31,7 +33,7 @@ export function RetryButton({ projectId, fromFolder }: { projectId: string; from
         {pending || working ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
         {folder.state.phase === 'working' ? describeImport(folder.state.current) : fromFolder ? 'Try again with the current folder' : 'Try again'}
       </Button>
-      {folder.state.phase === 'error' ? <p role="alert" className="basis-full text-sm text-danger">{folder.state.message}</p> : null}
+      {folder.state.phase === 'error' ? <div className="basis-full"><FolderProblem folder={folder} /></div> : null}
     </>
   );
 }

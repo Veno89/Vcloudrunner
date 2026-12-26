@@ -74,6 +74,20 @@ export interface PreparedAction {
 /** The suggestion does not fit this installation. The message is shown, and Claude can read it later. */
 export class ActionNotPossibleError extends Error {}
 
+type FolderCopy = { id: string; status: string; error: { message: string } | null };
+const FOLDER_WAIT_MS = 150_000;
+
+/** Whether the folder can be used shows after a moment, and nobody else would tell the person. */
+async function waitForFolder(call: PlatformCall, copy: FolderCopy) {
+  const until = Date.now() + FOLDER_WAIT_MS;
+  while (['pending', 'fetching', 'receiving'].includes(copy.status) && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    copy = await call<FolderCopy>('GET', `/folder-imports/${copy.id}`);
+  }
+  if (copy.status === 'failed') throw new ActionNotPossibleError(copy.error?.message ?? 'The folder could not be copied.');
+  return copy;
+}
+
 /** Short enough to repeat without mistakes, long enough to be unique. */
 export const shortId = (id: string) => id.slice(0, 8);
 
@@ -344,13 +358,15 @@ function draftAction(action: ActionInput, context: ActionContext): Draft {
       return {
         title: `Update ${known.name}`,
         details: [
-          fromFolder ? 'Copies the project folder again, builds it and starts the new version.' : known.sourceType === 'git' ? 'Builds the newest commit and starts it.' : 'Downloads the image again and starts it.',
+          fromFolder ? 'Gets new changes from the online repository of the folder, if it has one. Then copies the folder, builds it and starts the new version.' : known.sourceType === 'git' ? 'Builds the newest commit and starts it.' : 'Downloads the image again and starts it.',
           ...(action.clean ? ['Builds everything from the beginning, which takes longer.'] : []),
           ...(fromFolder && !known.sourceFolderKnown ? ['A window asks you for the project folder first.'] : [])
         ],
         run: async (call) => {
-          if (fromFolder) await call('POST', '/folder-imports', { projectId: known.id, noCache: action.clean });
-          else await call('POST', `${at}/deployments/all`, { noCache: action.clean });
+          if (fromFolder) {
+            const copy = await waitForFolder(call, await call<FolderCopy>('POST', '/folder-imports', { projectId: known.id, noCache: action.clean }));
+            if (copy.status === 'unchanged') return `${known.name} is already up to date. The running version has the same files and settings, so nothing was built.`;
+          } else await call('POST', `${at}/deployments/all`, { noCache: action.clean });
           return `The update of ${known.name} has started. If it fails, the version that runs now stays.`;
         }
       };

@@ -6,7 +6,8 @@
     you choose a project folder, and sends a copy of folders you chose. It does not listen for
     connections, and it refuses folders that were not chosen in that window. Questions to the assistant
     are answered by the Claude Code program of the person. It may work in a copy of a project folder.
-    The folder itself is only changed after the person confirmed the changes.
+    The folder itself is only changed after the person confirmed the changes, or when they choose Update
+    and there are new commits in its online repository.
 #>
 param([Parameter(Mandatory = $true)][string]$HomePath)
 

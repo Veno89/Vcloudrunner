@@ -4,6 +4,15 @@ Reverse-chronological summary of all major additions and changes.
 
 ---
 
+## 2026-12-26
+
+### Projects from a folder
+- **Update** gets new commits from the online repository into the folder first, if it belongs to one. Work in the
+  folder is never overwritten. If it fails, the page says why and offers to use the folder as it is.
+- After **Update**, a box says whether new changes were added or everything was up to date already. When files and
+  settings are the same as in the running version, nothing is built.
+- When the assistant updates a project and the folder cannot be used, its card says so. It said "started".
+
 ## 2026-12-24
 
 ### Updating

@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+
 import {
   isPublicWebServiceTarget,
   normalizeProjectServices,
@@ -203,6 +205,8 @@ export class DeploymentsService {
         metadata: {
           ...(input.metadata ?? {}),
           ...(selectedService.image ? { imageService: describeImageService(selectedService) } : {}),
+          // A stored image may have been built with other settings than the ones of now.
+          ...(project.sourceType === 'folder' && !selectedService.image && !input.builtImage ? { fingerprint: await this.describeSettings(project, services, selectedService).catch(() => null) } : {}),
           runtime,
           service: {
             name: selectedService.name,
@@ -299,6 +303,51 @@ export class DeploymentsService {
     }
   }
 
+  /** Changes with everything besides the files that decides what a new version would be. */
+  private async describeSettings(project: ProjectRow, services: ProjectServiceDefinition[], service: ProjectServiceDefinition) {
+    const [settings, databases, domains] = await Promise.all([
+      this.environmentRepository.listByProject(project.id),
+      this.projectDatabasesService.listInjectedEnvironmentForProjectService({ projectId: project.id, serviceName: service.name }),
+      this.projectDomainsRepository.listDomains(project.id)
+    ]);
+    // Only a keyed hash is stored, because passwords are part of it.
+    return createHmac('sha256', env.ENCRYPTION_KEY).update(JSON.stringify([
+      service, services, project.slug,
+      settings.map((item) => [item.key, item.encryptedValue]).sort(),
+      Object.entries(databases).sort(),
+      domains.map((domain) => domain.host).sort()
+    ])).digest('hex');
+  }
+
+  /** Whether everything in the project already runs, with exactly these files and the settings of now. */
+  async runsAlready(projectId: string, contentHash: string): Promise<boolean> {
+    const project = await this.projectsRepository.findById(projectId);
+    if (!project) {
+      throw new ProjectNotFoundError();
+    }
+
+    const services = normalizeProjectServices(project.services);
+    const deployments = await this.deploymentsRepository.findByProject(projectId);
+    for (const service of services) {
+      const versions = deployments.filter((deployment) => deployment.serviceName === service.name);
+      const running = versions.find((deployment) => deployment.status === 'running');
+      if (!running || versions.some((deployment) => deployment.status === 'queued' || deployment.status === 'building')) {
+        return false;
+      }
+      const metadata = this.normalizeMetadata(running.metadata);
+      if (service.image) {
+        if (metadata.imageService !== describeImageService(service)) return false;
+        continue;
+      }
+      if (!running.sourceSnapshotId
+        || metadata.fingerprint !== await this.describeSettings(project, services, service)
+        || await this.deploymentsRepository.findSnapshotHash(running.sourceSnapshotId) !== contentHash) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   listDeployments(projectId: string) {
     return this.deploymentsRepository.findByProject(projectId);
   }
@@ -317,6 +366,9 @@ export class DeploymentsService {
     }
 
     const services = normalizeProjectServices(project.services);
+    // Written down, so that a later update can tell whether the files are still the same.
+    const sourceSnapshotId = input.sourceSnapshotId
+      ?? (project.sourceType === 'folder' ? (await this.deploymentsRepository.findLatestReadySnapshot(project.id))?.id : undefined);
     const results: Array<{
       serviceName: string;
       status: 'created' | 'skipped';
@@ -339,7 +391,7 @@ export class DeploymentsService {
           serviceName: service.name,
           commitSha: input.commitSha,
           branch: input.branch,
-          sourceSnapshotId: input.sourceSnapshotId,
+          sourceSnapshotId,
           noCache: input.noCache
         });
         results.push({ serviceName: service.name, status: 'created', deployment });

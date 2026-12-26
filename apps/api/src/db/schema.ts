@@ -24,7 +24,7 @@ import {
   type ProjectVisibility
 } from '@vcloudrunner/shared-types';
 
-export type SourceSnapshotStatus = 'pending' | 'choosing' | 'receiving' | 'ready' | 'cancelled' | 'failed';
+export type SourceSnapshotStatus = 'pending' | 'choosing' | 'fetching' | 'receiving' | 'ready' | 'unchanged' | 'cancelled' | 'failed';
 
 export const deploymentStatus = pgEnum('deployment_status', [
   'queued',

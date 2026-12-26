@@ -18,7 +18,9 @@ const projectParamsSchema = z.object({ projectId: z.guid() });
 const startImportSchema = z.object({
   projectId: z.guid().optional(),
   chooseFolder: z.boolean().optional(),
-  noCache: z.boolean().optional()
+  noCache: z.boolean().optional(),
+  folderAsItIs: z.boolean().optional(),
+  evenIfUnchanged: z.boolean().optional()
 });
 
 const settingKeySchema = z.string().min(1).max(255).regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Names may only contain letters, digits and underscores');
@@ -156,7 +158,9 @@ const resultSchema = z.object({
   status: z.enum(['done', 'cancelled', 'failed']),
   code: z.string().max(64).optional(),
   message: z.string().max(2000).optional(),
-  unreadable: z.number().int().nonnegative().optional()
+  unreadable: z.number().int().nonnegative().optional(),
+  newCommits: z.number().int().nonnegative().optional(),
+  changedFiles: z.number().int().nonnegative().optional()
 });
 
 /** Routes used by the folder helper on this computer, protected by its own token. */
@@ -182,6 +186,17 @@ export const createHostAgentRoutes = (
     socket.once('close', onClose);
     const task = await agent.poll(host.success ? (host.data.host as HostMetrics | undefined) ?? null : null, abandoned.signal).finally(() => socket.off('close', onClose));
     return reply.type('text/plain').send(task ? describeTask(task) : '');
+  });
+
+  // Answers with an error as soon as nobody waits for the task any more.
+  app.get('/tasks/:id', async (request) => {
+    await folderImports.requireActive(idParamsSchema.parse(request.params).id);
+    return { data: { ok: true } };
+  });
+
+  app.post('/tasks/:id/fetching', async (request) => {
+    await folderImports.fetching(idParamsSchema.parse(request.params).id);
+    return { data: { ok: true } };
   });
 
   app.post('/tasks/:id/folder', async (request) => {

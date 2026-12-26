@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { cancelFolderImport, startFolderImport } from '@/app/hosting-actions';
+import { cancelFolderImport, startFolderImport, type FolderImportInput } from '@/app/hosting-actions';
 import type { FolderImport } from '@/lib/hosting';
 
 const POLL_MS = 700;
@@ -12,14 +12,16 @@ export type FolderImportState =
   | { phase: 'working'; current: FolderImport }
   | { phase: 'error'; message: string; code: string };
 
-/** Starts a folder import and follows it until it is ready, cancelled or failed. */
+/** Starts a folder import and follows it until it is ready, unchanged, cancelled or failed. */
 export function useFolderImport(onReady: (result: FolderImport) => void) {
   const [state, setState] = useState<FolderImportState>({ phase: 'idle' });
   const [activeId, setActiveId] = useState<string | null>(null);
   const callback = useRef(onReady);
   callback.current = onReady;
+  const latest = useRef<FolderImportInput>({});
 
-  const start = useCallback(async (input: { projectId?: string; chooseFolder?: boolean; noCache?: boolean } = {}) => {
+  const start = useCallback(async (input: FolderImportInput = {}) => {
+    latest.current = input;
     const result = await startFolderImport(input);
     if (!result.ok) {
       setState({ phase: 'error', message: result.message, code: result.code });
@@ -50,7 +52,7 @@ export function useFolderImport(onReady: (result: FolderImport) => void) {
       }
       const current = response?.ok ? await response.json() as FolderImport : null;
       if (current && !stopped) {
-        if (current.status === 'ready') {
+        if (current.status === 'ready' || current.status === 'unchanged') {
           setActiveId(null);
           setState({ phase: 'idle' });
           callback.current(current);
@@ -78,15 +80,8 @@ export function useFolderImport(onReady: (result: FolderImport) => void) {
     };
   }, [activeId]);
 
-  return { state, start, cancel, reset: () => setState({ phase: 'idle' }) };
-}
+  /** The same again, with something changed. */
+  const again = useCallback((change: FolderImportInput) => start({ ...latest.current, ...change }), [start]);
 
-export function describeImport(current: FolderImport) {
-  if (current.status === 'choosing') {
-    return 'Choose the folder in the window that opened on this computer.';
-  }
-  if (current.status === 'pending') {
-    return 'Opening the folder';
-  }
-  return current.fileCount > 0 ? `Copying ${current.fileCount.toLocaleString('en')} files` : 'Copying the folder';
+  return { state, start, again, cancel, reset: () => setState({ phase: 'idle' }) };
 }

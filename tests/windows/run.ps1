@@ -514,6 +514,145 @@ Test-Case 'changes reach the project folder all together or not at all, and can 
     Assert-Equal ([IO.File]::ReadAllText("$project\src\a.js")) 'version 22' 'the newest change is kept'
 }
 
+# ---- New commits, with real repositories in the temporary folder ----
+
+$git = (Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -First 1)
+if ($git) {
+    $gitBefore = $env:GIT_CONFIG_GLOBAL
+    $env:GIT_CONFIG_GLOBAL = Join-Path $work 'gitconfig'
+    [IO.File]::WriteAllText($env:GIT_CONFIG_GLOBAL, "[user]`nname = Test`nemail = test@example.com`n[init]`ndefaultBranch = main`n")
+    $gitFolders = [string[]]@(Split-Path $git.Source)
+    $online = Join-Path $work 'online.git'
+    $author = Join-Path $work 'author'
+    $mine = Join-Path $work 'my project & co'
+
+    function Invoke-Git([string]$Folder, [string[]]$Arguments) {
+        $result = Invoke-VcrTool $git.Source (@('-C', $Folder) + $Arguments)
+        if ($result.ExitCode -ne 0) { throw "git $Arguments`: $($result.Output)" }
+        return $result.Output.Trim()
+    }
+    # A new pair of folders that follow the same online repository.
+    function New-Repositories {
+        foreach ($path in @($online, $author, $mine)) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
+        [void](Invoke-Git $work @('init', '--bare', '--quiet', $online))
+        [void](Invoke-Git $work @('clone', '--quiet', $online, $author))
+        Publish-Files @{ 'a.txt' = 'one'; 'b.txt' = 'one'; 'c.txt' = 'one'; 'web/page.txt' = 'one'; '.gitignore' = 'private.txt' }
+        [void](Invoke-Git $work @('clone', '--quiet', $online, $mine))
+        $script:asked = 0
+    }
+    function Publish-Files([hashtable]$Files) {
+        foreach ($name in $Files.Keys) { [void][IO.Directory]::CreateDirectory((Split-Path "$author\$name")); [IO.File]::WriteAllText("$author\$name", $Files[$name]) }
+        [void](Invoke-Git $author @('add', '--all', '--force'))
+        [void](Invoke-Git $author @('commit', '--quiet', '-m', 'change'))
+        [void](Invoke-Git $author @('push', '--quiet', 'origin', 'main'))
+    }
+    function Update-Mine([string]$Folder = $mine) {
+        $changes = [Vcloudrunner.Repository]::Update($Folder, $gitFolders, [Action] { $script:asked++ }, [Func[bool]] { $true })
+        if ($changes) { return "$($changes.Commits) with $($changes.Files)" }
+    }
+    function Get-Problem([scriptblock]$Body) { try { [void](& $Body); return 'none' } catch { $problem = $_.Exception.GetBaseException(); if ($problem -isnot [Vcloudrunner.HelperException]) { throw }; Assert-Equal $problem.Code 'FETCH_FAILED' $problem.Message; return $problem.Message } }
+    function Get-Mine { return (@('a.txt', 'b.txt', 'c.txt', 'new/d.txt') | ForEach-Object { if (Test-Path -LiteralPath "$mine\$_") { [IO.File]::ReadAllText("$mine\$_").Trim() } else { '-' } }) -join ' ' }
+
+    Test-Case 'an update gets new commits, and keeps work that is not in their way' {
+        New-Repositories
+        [IO.File]::WriteAllText("$mine\.git\hooks\post-merge", "#!/bin/sh`necho x > hook-was-here`n")
+        Assert-Equal (Update-Mine) '0 with 0' 'without anything new'
+        Publish-Files @{ 'a.txt' = 'two' }
+        Publish-Files @{ 'new/d.txt' = 'two' }
+        [IO.File]::WriteAllText("$mine\b.txt", 'mine')
+        Assert-Equal (Update-Mine) '2 with 2' 'new commits'
+        Assert-Equal (Get-Mine) 'two mine one two' 'the files'
+        Assert-Equal $script:asked 2 'the platform was told'
+        if (Test-Path -LiteralPath "$mine\hook-was-here") { throw 'a hook of the folder was started' }
+        # The project may also be a folder inside the repository.
+        Publish-Files @{ 'web/page.txt' = 'two' }
+        Assert-Equal (Update-Mine "$mine\web") '1 with 1' 'from a folder inside'
+        Assert-Equal ([IO.File]::ReadAllText("$mine\web\page.txt")) 'two' 'the file in it'
+    }
+
+    Test-Case 'folders that follow nothing online are left alone, without needing Git' {
+        New-Repositories
+        $none = [string[]]@()
+        foreach ($name in @('plain folder', 'local only')) { [void][IO.Directory]::CreateDirectory("$work\$name") }
+        [void](Invoke-Git $work @('init', '--quiet', "$work\local only"))
+        foreach ($name in @('plain folder', 'local only')) { Assert-Equal ($null -eq [Vcloudrunner.Repository]::Update("$work\$name", $none, $null, $null)) $true $name }
+        if ((Get-Problem { [Vcloudrunner.Repository]::Update($mine, $none, $null, $null) }) -notmatch 'not installed') { throw 'a missing Git is not explained' }
+        # Another project that only lies in the folder of a repository.
+        [void][IO.Directory]::CreateDirectory("$mine\unrelated")
+        [IO.File]::WriteAllText("$mine\unrelated\x.txt", 'x')
+        Assert-Equal ($null -eq (Update-Mine "$mine\unrelated")) $true 'an unrelated folder'
+        [void](Invoke-Git $mine @('checkout', '--quiet', '-b', 'own'))
+        Assert-Equal ($null -eq (Update-Mine)) $true 'a branch that is only here'
+        Assert-Equal $script:asked 0 'nothing was fetched'
+    }
+
+    Test-Case 'an update never overwrites work in the folder' {
+        New-Repositories
+        Publish-Files @{ 'a.txt' = 'two'; 'b.txt' = 'two'; 'new/d.txt' = 'two'; 'private.txt' = 'theirs' }
+        [IO.File]::WriteAllText("$mine\b.txt", 'mine')
+        if ((Get-Problem { Update-Mine }) -notmatch 'would overwrite changes in this folder: b\.txt\. Nothing') { throw 'the changed file is not named' }
+        Assert-Equal (Get-Mine) 'one mine one -' 'a changed file'
+        [IO.File]::WriteAllText("$mine\b.txt", 'one')
+        foreach ($name in @('new\d.txt', 'private.txt')) {
+            [void][IO.Directory]::CreateDirectory("$mine\new")
+            [IO.File]::WriteAllText("$mine\$name", 'mine')
+            if ((Get-Problem { Update-Mine }) -notmatch [regex]::Escape($name.Replace('\', '/'))) { throw "$name is not named" }
+            Assert-Equal ([IO.File]::ReadAllText("$mine\$name")) 'mine' $name
+            Assert-Equal ([IO.File]::ReadAllText("$mine\a.txt")) 'one' 'the other files'
+            Remove-Item -LiteralPath "$mine\$name"
+        }
+        [IO.File]::WriteAllText("$mine\c.txt", 'mine')
+        [void](Invoke-Git $mine @('commit', '--quiet', '--all', '-m', 'own'))
+        if ((Get-Problem { Update-Mine }) -notmatch 'each without the changes of the other') { throw 'changes on both sides are not explained' }
+        Assert-Equal (Get-Mine) 'one one mine -' 'with changes on both sides'
+    }
+
+    Test-Case 'a file in use does not leave a mixture of two versions behind' {
+        New-Repositories
+        Publish-Files @{ 'a.txt' = 'two'; 'b.txt' = 'two'; 'c.txt' = 'two'; 'new/d.txt' = 'two' }
+        [IO.File]::WriteAllText("$mine\web\page.txt", 'mine')
+        $open = [IO.File]::Open("$mine\b.txt", 'Open', 'Read', 'Read')
+        try { $message = Get-Problem { Update-Mine } } finally { $open.Close() }
+        if ($message -notmatch 'because of b\.txt.*Nothing was changed') { throw $message }
+        Assert-Equal (Get-Mine) 'one one one -' 'the files'
+        Assert-Equal (Invoke-Git $mine @('status', '--porcelain')) 'M web/page.txt' 'what Git sees'
+        if (Test-Path -LiteralPath "$mine\new") { throw 'an empty folder was left behind' }
+        Assert-Equal (Update-Mine) '1 with 4' 'when it is free again'
+        Assert-Equal (Get-Mine) 'two two two two' 'the files afterwards'
+        Assert-Equal ([IO.File]::ReadAllText("$mine\web\page.txt")) 'mine' 'other work'
+    }
+
+    Test-Case 'a folder cannot start programs with its Git settings' {
+        New-Repositories
+        [void](Invoke-Git $mine @('config', 'filter.lfs.smudge', 'git-lfs smudge -- %f'))
+        Assert-Equal (Update-Mine) '0 with 0' 'the usual setting for large files'
+        foreach ($setting in @('core.sshCommand', 'credential.helper', 'credential.https://example.com.helper', 'filter.lfs.smudge', 'filter.x.process', 'core.worktree')) {
+            [void](Invoke-Git $mine @('config', $setting, "$work\author"))
+            if ((Get-Problem { Update-Mine }) -notmatch 'can start other programs') { throw "$setting was used" }
+            [void](Invoke-Git $work @('config', '--file', "$mine\.git\config", '--unset', $setting))
+        }
+    }
+    $env:GIT_CONFIG_GLOBAL = $gitBefore
+    # Git protects its files against changes, also against the removal at the end.
+    foreach ($path in @($online, $author, $mine, "$work\local only")) { Remove-Item -LiteralPath $path -Recurse -Force }
+}
+else { Write-Host 'skip  new commits, because Git is not installed' }
+
+Test-Case 'problems with the online repository are explained, without passwords' {
+    foreach ($case in @(@('https://github.com/a/b.git', 'GitHub'), @('git@github.com:a/b.git', 'GitHub'), @('https://me:pw@gitlab.com/a/b', 'GitLab'), @('ssh://git@code.example.com:2222/a', 'code.example.com'), @('C:/folder/b.git', 'the repository'))) {
+        Assert-Equal ([Vcloudrunner.Repository]::DescribeServer($case[0])) $case[1] $case[0]
+    }
+    foreach ($case in @(
+        @("fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com", 'cannot be reached'),
+        @("fatal: could not read Username for 'https://github.com': terminal prompts disabled", 'did not give access'),
+        @("remote: Repository not found.`nfatal: repository 'https://github.com/a/b.git/' not found", 'did not give access'),
+        @("warning: x`nfatal: strange 'https://me:pw@example.com/b.git'`n", "Git reports: strange 'https://example.com/b.git'")
+    )) {
+        $message = [Vcloudrunner.Repository]::DescribeFetchProblem($case[0], 'GitHub')
+        if (-not $message.Contains($case[1]) -or $message.Contains('pw')) { throw $message }
+    }
+}
+
 Test-Case 'phones get the address of the router network, not the one of a VPN' {
     function Test-Network([int]$Type, [string[]]$Routers) {
         $list = New-Object 'Collections.Generic.List[Net.IPAddress]'

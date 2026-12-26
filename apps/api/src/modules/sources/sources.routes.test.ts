@@ -5,6 +5,8 @@ import test from 'node:test';
 
 import Fastify from 'fastify';
 
+import { FolderImportNotFoundError } from '../../server/domain-errors.js';
+
 import { HostAgentService } from './host-agent.service.js';
 import { createHostAgentRoutes } from './sources.routes.js';
 
@@ -34,6 +36,31 @@ test('requests of the folder helper leave nothing behind on a connection that st
     assert.equal(socket!.listenerCount('close'), before);
   } finally {
     agent.destroy();
+    await app.close();
+  }
+});
+
+test('the folder helper reports new commits, and learns when nobody waits any more', async () => {
+  const app = Fastify();
+  const id = '11111111-1111-4111-8111-111111111111';
+  const calls: unknown[] = [];
+  let active = true;
+  const folderImports = {
+    requireActive: async () => { if (!active) throw new FolderImportNotFoundError(); },
+    fetching: async (task: string) => calls.push(['fetching', task]),
+    finish: async (task: string, result: unknown) => calls.push([task, result])
+  };
+  await app.register(createHostAgentRoutes({ agent: new HostAgentService(token, Date.now, 1), folderImports: folderImports as never }));
+  const send = (method: 'GET' | 'POST', path: string, payload?: object) => app.inject({ method, url: `/tasks/${id}${path}`, headers: { authorization: `Bearer ${token}` }, ...(payload ? { payload } : {}) });
+
+  try {
+    assert.equal((await send('POST', '/fetching', {})).statusCode, 200);
+    assert.equal((await send('GET', '')).statusCode, 200);
+    assert.equal((await send('POST', '/result', { status: 'done', unreadable: 0, newCommits: 3 })).statusCode, 200);
+    active = false;
+    assert.ok((await send('GET', '')).statusCode >= 400);
+    assert.deepEqual(calls, [['fetching', id], [id, { status: 'done', unreadable: 0, newCommits: 3 }]]);
+  } finally {
     await app.close();
   }
 });

@@ -81,7 +81,10 @@ Where things are in the dashboard:
   internet, HTTPS), Automation (scheduled tasks, updates from Git) and Configuration (commands, port, memory
   limit, health check path, Node.js version, system packages).
 - "Update" or "Deploy" on the project builds it again. A project from a folder is copied again when it is updated,
-  so changes in the code have to be made in the original folder.
+  so changes in the code have to be made in the original folder. If that folder belongs to a Git repository with an
+  online copy, Update gets new commits from there first. It never overwrites changes in the folder. If this fails,
+  nothing is updated, and the project page offers to use the folder as it is. When the running version already has
+  the same files and settings, nothing is built, and the page says "Already up to date".
 - A new version is only used when it answers. Until then the previous version keeps running.
 - Backups, Databases and Settings (disk space, notifications) are in the menu on the left.
 - "Vcloudrunner - More actions" in the Windows Start menu has Repair, Update, home network and internet access,

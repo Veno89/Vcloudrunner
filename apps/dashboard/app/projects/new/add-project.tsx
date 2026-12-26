@@ -12,7 +12,8 @@ import { Button } from '@/components/ui/button';
 import type { GitHubInstallation } from '@/lib/api/github';
 import type { CapacitySource } from '@/lib/capacity';
 import type { FolderImport, LaunchRequest } from '@/lib/hosting';
-import { describeImport, useFolderImport } from '@/lib/use-folder-import';
+import { describeImport } from '@/lib/folder-import-text';
+import { useFolderImport } from '@/lib/use-folder-import';
 import { cn } from '@/lib/utils';
 import { ReviewForm } from './review-form';
 
@@ -65,7 +66,7 @@ export function AddProject({ folderHelperConnected, capacity, github }: { folder
           ) : (
             <div className="space-y-2">
               <Button type="button" size="lg" onClick={() => void folder.start()}><FolderOpen className="h-4 w-4" />Choose folder</Button>
-              <p className="text-sm text-muted-foreground">Nothing is started yet. You see a summary first. Your folder is only read, never changed.</p>
+              <p className="text-sm text-muted-foreground">Nothing is started yet. You see a summary first. This does not change your folder.</p>
             </div>
           )}
         </section>

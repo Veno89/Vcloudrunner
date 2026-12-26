@@ -1115,3 +1115,62 @@ test('starting a project skips services that already run', async () => {
   assert.deepEqual(await service.controlServices({ projectId: project.id, action: 'stop' }), { services: ['app'] });
   assert.deepEqual(controlled, ['stop dep-1']);
 });
+
+test('a project counts as up to date only with the same files, settings and services', async () => {
+  const app = { ...createDefaultProjectServices()[0]!, name: 'app' };
+  const redis = { ...app, name: 'redis', kind: 'worker' as const, exposure: 'internal' as const, image: 'redis:7-alpine' };
+  const state = {
+    project: { ...project, sourceType: 'folder', services: [app, redis] },
+    settings: [{ key: 'A', encryptedValue: 'one' }], databases: { DATABASE_URL: 'one' } as Record<string, string>, hosts: ['a.example.com']
+  };
+  const deployments: Array<{ id: string; serviceName: string; status: string; sourceSnapshotId: string | null; metadata: unknown }> = [];
+  const service = new DeploymentsService({} as never, { enqueue: async () => ({ id: 'job' }) } as never, {
+    projectsRepository: { findById: async () => state.project } as never,
+    projectDomainsRepository: { listDomains: async () => state.hosts.map((host) => ({ host })) } as never,
+    environmentRepository: { listByProject: async () => state.settings } as never,
+    cryptoService: { decrypt: (value: string) => value } as never,
+    projectDatabasesService: { listInjectedEnvironmentForProjectService: async () => state.databases },
+    deploymentsRepository: {
+      createIfNoActiveDeployment: async (input: { serviceName: string; sourceSnapshotId?: string; metadata: unknown }) => {
+        const deployment = { id: String(deployments.length), serviceName: input.serviceName, status: 'running', sourceSnapshotId: input.sourceSnapshotId ?? null, metadata: input.metadata };
+        for (const earlier of deployments) if (earlier.serviceName === input.serviceName) earlier.status = 'superseded';
+        deployments.unshift(deployment);
+        return deployment;
+      },
+      findByProject: async () => deployments,
+      findLatestReadySnapshot: async () => ({ id: 'copy-1' }),
+      findSnapshotHash: async (id: string) => ({ 'copy-1': 'files-1', 'copy-2': 'files-2' })[id] ?? null
+    } as never
+  });
+  const deploy = (input: object = {}) => service.deployAllServices({ projectId: project.id, correlationId: 'c', ...input });
+  const isCurrent = (hash = 'files-1') => service.runsAlready(project.id, hash);
+
+  assert.equal(await isCurrent(), false, 'nothing runs yet');
+  await deploy();
+  assert.equal(await isCurrent(), true, 'the stored copy is remembered');
+  assert.equal(await isCurrent('files-2'), false, 'other files');
+
+  for (const change of [
+    { settings: [{ key: 'A', encryptedValue: 'two' }] }, { settings: [] }, { databases: { DATABASE_URL: 'two' } }, { hosts: [] },
+    { project: { ...state.project, services: [{ ...app, runtime: { ...app.runtime, memoryMb: 2048 } }, redis] } },
+    { project: { ...state.project, services: [app, { ...redis, image: 'redis:8-alpine' }] } }
+  ]) {
+    const earlier = { ...state };
+    Object.assign(state, change);
+    assert.equal(await isCurrent(), false, JSON.stringify(change).slice(0, 80));
+    Object.assign(state, earlier);
+    assert.equal(await isCurrent(), true);
+  }
+
+  for (const status of ['stopped', 'building', 'failed']) {
+    deployments[0]!.status = status;
+    assert.equal(await isCurrent(), false, status);
+    deployments[0]!.status = 'running';
+  }
+  const text = JSON.stringify(deployments);
+  assert.ok(!text.includes('"one"'), 'no value of a setting is stored with a version');
+
+  // An earlier image may have been built with settings of that time.
+  await service.createDeployment({ projectId: project.id, correlationId: 'c', serviceName: 'app', sourceSnapshotId: 'copy-1', builtImage: { imageTag: 'x', fromDeploymentId: '0' } });
+  assert.equal(await isCurrent(), false, 'after going back');
+});

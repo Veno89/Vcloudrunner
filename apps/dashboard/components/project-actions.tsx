@@ -1,17 +1,19 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ExternalLink, FolderSync, Hammer, Loader2, Play, RefreshCw, RotateCw, ScrollText, Settings2, Square } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { controlProject, deployProject, type ActionResult } from '@/app/hosting-actions';
+import { FolderProblem, UpdateResult, type FinishedUpdate } from '@/components/folder-update';
 import { ActionMenu, menuItemClass } from '@/components/menu';
 import { Button } from '@/components/ui/button';
 import { getProjectStatus, isInProgress } from '@/lib/app-state';
+import { describeImport, listVersions } from '@/lib/folder-import-text';
 import type { HostedProject } from '@/lib/hosting';
-import { describeImport, useFolderImport } from '@/lib/use-folder-import';
+import { useFolderImport } from '@/lib/use-folder-import';
 
 interface ProjectActionsProps {
   project: HostedProject;
@@ -23,8 +25,10 @@ export function ProjectActions({ project, compact = false }: ProjectActionsProps
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
-  const folder = useFolderImport(() => {
-    toast.success(`${project.name} is being updated`);
+  const [update, setUpdate] = useState<FinishedUpdate | null>(null);
+  const before = useRef<string[]>([]);
+  const folder = useFolderImport((copy) => {
+    setUpdate({ copy, before: before.current });
     router.refresh();
   });
 
@@ -36,6 +40,11 @@ export function ProjectActions({ project, compact = false }: ProjectActionsProps
   const deploying = project.services.some(isInProgress);
   const copying = folder.state.phase === 'working';
   const disabled = pending || copying;
+
+  // While an update is on its way, the page may already load the version it creates.
+  useEffect(() => {
+    if (!copying) before.current = listVersions(project);
+  }, [copying, project]);
 
   const perform = (label: string, done: string, work: () => Promise<ActionResult<unknown>>) => {
     setBusyLabel(label);
@@ -58,7 +67,6 @@ export function ProjectActions({ project, compact = false }: ProjectActionsProps
   };
 
   const working = copying ? describeImport(folder.state.phase === 'working' ? folder.state.current : ({} as never)) : pending ? busyLabel : null;
-  const error = folder.state.phase === 'error' ? folder.state : null;
 
   return (
     <div className="flex flex-col items-end gap-2">
@@ -100,15 +108,8 @@ export function ProjectActions({ project, compact = false }: ProjectActionsProps
         </ActionMenu>
       </div>
 
-      {error ? (
-        <div role="alert" className="max-w-sm rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-left text-sm">
-          <p>{error.message}</p>
-          <div className="mt-2 flex gap-2">
-            {error.code === 'FOLDER_MISSING' || error.code === 'FOLDER_UNKNOWN' || error.code === 'DRIVE_MISSING' ? <Button type="button" size="sm" variant="outline" onClick={() => void folder.start({ projectId: project.id, chooseFolder: true })}>Choose folder</Button> : null}
-            <Button type="button" size="sm" variant="ghost" onClick={folder.reset}>Close</Button>
-          </div>
-        </div>
-      ) : null}
+      <FolderProblem folder={folder} />
+      {update && folder.state.phase === 'idle' ? <UpdateResult update={update} project={project} onForce={() => void folder.again({ evenIfUnchanged: true })} onClose={() => setUpdate(null)} /> : null}
     </div>
   );
 }

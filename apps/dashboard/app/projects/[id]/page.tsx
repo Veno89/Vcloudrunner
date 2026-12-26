@@ -145,7 +145,7 @@ function Source({ project }: { project: HostedProject }) {
         <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <div className="min-w-0"><p className="text-xs text-muted-foreground">{label}</p><p className="break-words">{project.sourceLabel}</p></div>
       </div>
-      {project.sourceType === 'folder' ? <p className="text-sm text-muted-foreground">Changes in this folder are published when you choose Update. The application keeps running if the folder is moved or its drive is removed.</p> : null}
+      {project.sourceType === 'folder' ? <p className="text-sm text-muted-foreground">Changes in this folder are published when you choose Update. If it belongs to a Git repository, Update gets new commits first. The application keeps running if the folder is moved or its drive is removed.</p> : null}
     </section>
   );
 }

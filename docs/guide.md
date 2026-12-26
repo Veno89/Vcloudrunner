@@ -114,6 +114,23 @@ write to the same files.
 1. Change your project as usual.
 2. Open it in the dashboard and choose **Update**.
 
+A box below the button then says what happened, and stays until you close it:
+
+- **New changes were added**: how many commits and files came from the online repository, and whether the new
+  version runs.
+- **Already up to date**: the running version has exactly the same files and settings, so nothing was built.
+  **Update anyway** builds it all the same.
+- Or the reason why it did not work, and what you can do.
+
+**If the folder belongs to a Git repository,** for example one on GitHub, **Update** first gets new commits
+into the folder. So when somebody pushed something from another computer, one click is enough. This needs
+[Git for Windows](https://git-scm.com/download/win) and uses the sign-in that Git has saved. If there is none, a
+window of Git may ask you to sign in.
+
+Your own work in the folder is never overwritten. If the new commits do not fit, or GitHub cannot be reached,
+nothing is changed and nothing is updated. You see the reason and can choose **Try again** or **Update with the
+folder as it is**. Only the branch that is open in the folder is updated, and only if it also exists online.
+
 The new version has to start and answer before visitors reach it. If it does not, you see the reason
 and the previous version keeps running.
 

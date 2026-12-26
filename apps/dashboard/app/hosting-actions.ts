@@ -82,7 +82,17 @@ export async function deployProject(projectId: string, noCache = false) {
   return run(() => hostingApi<unknown>('POST', `/projects/${projectId}/deployments/all`, { noCache }));
 }
 
-export async function startFolderImport(input: { projectId?: string; chooseFolder?: boolean; noCache?: boolean } = {}) {
+export interface FolderImportInput {
+  projectId?: string;
+  chooseFolder?: boolean;
+  noCache?: boolean;
+  /** Without looking for new commits in the online repository of the folder. */
+  folderAsItIs?: boolean;
+  /** Builds a new version although the running one has the same files and settings. */
+  evenIfUnchanged?: boolean;
+}
+
+export async function startFolderImport(input: FolderImportInput = {}) {
   return run(() => hostingApi<FolderImport>('POST', '/folder-imports', input));
 }
 

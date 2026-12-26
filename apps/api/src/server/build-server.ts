@@ -149,6 +149,7 @@ export const buildServer = (dependencies: BuildServerDependencies = {}) => {
   const authService = new AuthService(dbClient);
   const folderImports = new FolderImportsService(dbClient, agent, {
     logger: app.log,
+    runsAlready: (projectId, contentHash) => deploymentsService.runsAlready(projectId, contentHash),
     deploySnapshot: async ({ projectId, snapshotId, noCache }) => {
       await deploymentsService.deployAllServices({ projectId, sourceSnapshotId: snapshotId, noCache, correlationId: `folder-${snapshotId}` });
     }

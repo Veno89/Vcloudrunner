@@ -3,6 +3,7 @@
 // Compiled at start by Windows PowerShell 5.1, so this file is limited to C# 5 and ASCII.
 // It only makes outgoing requests to the platform on this computer. The platform can ask it to:
 //   - let the person choose a project folder, or copy one that was chosen before
+//   - get new commits into such a folder first, when it belongs to a Git repository
 //   - let the person choose the backup folder, and store backups in it
 //   - let the person choose a backup file from another computer
 //   - show a notification
@@ -188,8 +189,10 @@ namespace Vcloudrunner
                 }
 
                 CheckFolder(path);
+                NewChanges changes = null;
+                if (task.ContainsKey("fetchChanges")) changes = Repository.Update(path, delegate() { Send("POST", "/tasks/" + id + "/fetching", "{}", 30000); }, delegate() { return IsWanted("/tasks/" + id); });
                 Send("POST", "/tasks/" + id + "/folder", "{\"folderId\":" + Json(folderId) + ",\"name\":" + Json(FolderName(path)) + ",\"path\":" + Json(path) + "}", 30000);
-                Copy(id, path, task.ContainsKey("dockerIgnore"));
+                Copy(id, path, task.ContainsKey("dockerIgnore"), changes);
             }
             catch (Exception error)
             {
@@ -200,6 +203,14 @@ namespace Vcloudrunner
                 try { Send("POST", resultPath, "{\"status\":\"failed\",\"code\":" + Json(code) + ",\"message\":" + Json(message) + DescribeRemoved(removed) + "}", 30000); }
                 catch (Exception sendError) { Log("could not report the problem: " + sendError.Message); }
             }
+        }
+
+        // The person may have stopped it. Asking also tells the platform that the helper is still there.
+        internal static bool IsWanted(string taskPath)
+        {
+            try { ReadResponse(CreateRequest("GET", taskPath, 10000)); return true; }
+            catch (HelperException) { return false; }
+            catch (Exception) { return true; } // Not reachable for a moment.
         }
 
         static string DescribeRemoved(List<string> names)
@@ -232,7 +243,7 @@ namespace Vcloudrunner
             catch (UnauthorizedAccessException) { throw new HelperException("ACCESS_DENIED", "Windows does not allow reading the folder " + path + "."); }
         }
 
-        static void Copy(string id, string path, bool dockerIgnore)
+        static void Copy(string id, string path, bool dockerIgnore, NewChanges changes)
         {
             FolderScan scan = new FolderScan(path, MaxFiles, MaxTotalBytes, dockerIgnore);
             Log("copying " + scan.Files.Count + " files");
@@ -264,7 +275,8 @@ namespace Vcloudrunner
                 throw;
             }
             ReadResponse(request);
-            Send("POST", "/tasks/" + id + "/result", "{\"status\":\"done\",\"unreadable\":" + unreadable.ToString(CultureInfo.InvariantCulture) + "}", 60000);
+            Send("POST", "/tasks/" + id + "/result", "{\"status\":\"done\",\"unreadable\":" + unreadable.ToString(CultureInfo.InvariantCulture)
+                + (changes == null ? "" : ",\"newCommits\":" + changes.Commits.ToString(CultureInfo.InvariantCulture) + ",\"changedFiles\":" + changes.Files.ToString(CultureInfo.InvariantCulture)) + "}", 60000);
         }
 
         public static string Json(string value)
@@ -285,6 +297,289 @@ namespace Vcloudrunner
             if (home == null) return; // Not running, only tested.
             try { File.AppendAllText(Path.Combine(home, "agent.log"), DateTime.Now.ToString("s") + " " + message + Environment.NewLine); }
             catch (IOException) { }
+        }
+    }
+
+    public enum ProgramEnd { Finished, Stopped, TimedOut }
+
+    public class ProgramResult
+    {
+        public ProgramEnd End;
+        public int ExitCode;
+        public string Output, Errors; // Null when it could not be read to its end.
+    }
+
+    // Other programs on this computer, used without a window.
+    public static class Programs
+    {
+        // Null when it is in none of the folders.
+        public static string Find(string name, IEnumerable<string> folders)
+        {
+            if (Environment.OSVersion.Platform == PlatformID.Win32NT) name += ".exe";
+            foreach (string folder in folders)
+            {
+                try
+                {
+                    string path = Path.Combine(folder.Trim().Trim('"'), name);
+                    if (Path.IsPathRooted(path) && File.Exists(path)) return path;
+                }
+                catch (ArgumentException) { }
+            }
+            return null;
+        }
+
+        public static ProcessStartInfo Describe(string program, string arguments, string folder)
+        {
+            ProcessStartInfo info = new ProcessStartInfo(program, arguments);
+            info.WorkingDirectory = folder;
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            info.RedirectStandardInput = true;
+            info.RedirectStandardOutput = true;
+            info.RedirectStandardError = true;
+            info.StandardOutputEncoding = Encoding.UTF8;
+            info.StandardErrorEncoding = Encoding.UTF8;
+            return info;
+        }
+
+        public static ProgramResult Run(ProcessStartInfo info, string input, int seconds, Func<bool> isWanted)
+        {
+            using (Process process = Process.Start(info))
+            {
+                // Read before writing, or both sides could wait for each other.
+                Task<string> output = process.StandardOutput.ReadToEndAsync();
+                Task<string> errors = process.StandardError.ReadToEndAsync();
+                try
+                {
+                    byte[] bytes = new UTF8Encoding(false).GetBytes(input);
+                    process.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
+                    process.StandardInput.Close();
+                }
+                catch (IOException) { } // It ended early. What it printed explains why.
+
+                Stopwatch time = Stopwatch.StartNew();
+                long nextCheck = 5000;
+                while (!process.WaitForExit(500))
+                {
+                    bool stopped = false;
+                    if (isWanted != null && time.ElapsedMilliseconds > nextCheck)
+                    {
+                        stopped = !isWanted();
+                        nextCheck = time.ElapsedMilliseconds + 5000;
+                    }
+                    if (!stopped && time.ElapsedMilliseconds < seconds * 1000L) continue;
+                    Stop(process);
+                    return new ProgramResult { End = stopped ? ProgramEnd.Stopped : ProgramEnd.TimedOut };
+                }
+                return new ProgramResult { ExitCode = process.ExitCode, Output = output.Wait(5000) ? output.Result : null, Errors = errors.Wait(1000) ? errors.Result : null };
+            }
+        }
+
+        // With the programs it started. A window of theirs, for example to sign in, would stay open.
+        static void Stop(Process process)
+        {
+            try
+            {
+                if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+                {
+                    ProcessStartInfo info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "taskkill.exe"), "/PID " + process.Id.ToString(CultureInfo.InvariantCulture) + " /T /F");
+                    info.UseShellExecute = false;
+                    info.CreateNoWindow = true;
+                    using (Process killer = Process.Start(info)) killer.WaitForExit(10000);
+                }
+                if (!process.HasExited) process.Kill();
+                process.WaitForExit(5000);
+            }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+    }
+
+    public class NewChanges
+    {
+        public int Commits, Files;
+    }
+
+    // Gets new commits into a project folder that belongs to a Git repository, with the Git program and
+    // the sign-in of the person. It only moves forward: work that exists only in the folder is never
+    // overwritten or combined with anything. In such a case nothing changes, and the person is told.
+    public static class Repository
+    {
+        const int QuickSeconds = 60;
+        const int LongSeconds = 5 * 60;
+        // No hooks of the folder, nothing that goes on in the background, and unfinished work stays where it is.
+        const string Options = "-c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -c gc.auto=0 -c maintenance.auto=false"
+            + " -c merge.autoStash=false -c core.quotePath=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 --literal-pathspecs ";
+        // Settings that start a program or write to another place. A folder from somebody else could bring them along.
+        static readonly Regex UnsafeSetting = new Regex(@"^(core\.(sshcommand|askpass|gitproxy|worktree|alternaterefscommand)|credential\.(.*\.)?helper|filter\..*\.(clean|smudge|process)|remote\..*\.(uploadpack|vcs)|merge\..*\.driver)$", RegexOptions.IgnoreCase);
+        static readonly Regex LargeFileStorage = new Regex(@"^git-lfs (clean|smudge|filter-process)( --)?( %f)?$");
+
+        // Null when the folder does not follow an online repository.
+        public static NewChanges Update(string folder, Action fetching, Func<bool> isWanted) { return Update(folder, ProgramFolders(), fetching, isWanted); }
+
+        public static NewChanges Update(string folder, IEnumerable<string> programFolders, Action fetching, Func<bool> isWanted)
+        {
+            if (!MayFollow(folder)) return null;
+            string git = Programs.Find("git", programFolders);
+            if (git == null) throw Problem("This folder belongs to a Git repository, but Git is not installed on this computer. So it is not known whether there are new changes.");
+
+            // Nothing is listed when the folder only lies inside the repository of something else.
+            ProgramResult content = Run(git, folder, "ls-tree --name-only HEAD .", QuickSeconds);
+            if (content.ExitCode != 0 && content.Errors.Contains("dubious ownership")) throw Problem("Git does not use this folder, because it belongs to another account of Windows.");
+            if (content.ExitCode != 0 || content.Output.Trim().Length == 0) return null;
+            if (Run(git, folder, "rev-parse --verify --quiet @{upstream}", QuickSeconds).ExitCode != 0) return null;
+            string server = DescribeServer(Run(git, folder, "ls-remote --get-url", QuickSeconds).Output);
+            // Before anything else: such a setting can also name another folder as the main one.
+            CheckSettings(Require(Run(git, folder, "config --list --show-scope -z", QuickSeconds), server).Output);
+            string root = Path.GetFullPath(Require(Run(git, folder, "rev-parse --show-toplevel", QuickSeconds), server).Output.Trim());
+
+            fetching();
+            ProgramResult fetch = Run(git, root, "fetch --quiet --no-recurse-submodules", LongSeconds, "", isWanted);
+            if (fetch.End == ProgramEnd.Stopped) throw new HelperException("STOPPED", "The update was stopped.");
+            if (fetch.End == ProgramEnd.TimedOut) throw Problem("New changes could not be fetched, because " + server + " did not answer in time. If a window asked you to sign in, sign in there and try again.");
+            if (fetch.ExitCode != 0) throw Problem(DescribeFetchProblem(fetch.Errors, server));
+
+            string[] counts = Require(Run(git, root, "rev-list --left-right --count HEAD...@{upstream}", QuickSeconds), server).Output.Trim().Split('\t');
+            int own = int.Parse(counts[0], CultureInfo.InvariantCulture), theirs = int.Parse(counts[1], CultureInfo.InvariantCulture);
+            if (theirs == 0) return new NewChanges();
+            if (own > 0) throw Problem("The project was changed in this folder and on " + server + ", each without the changes of the other. Combine them with the program you use for Git. Nothing was changed.");
+            NewChanges result = new NewChanges { Commits = theirs, Files = MoveForward(git, root, server) };
+            FolderHelper.Log("fetched " + result.Commits + " new commits with " + result.Files + " changed files");
+            return result;
+        }
+
+        // Returns the number of files that changed.
+        static int MoveForward(string git, string root, string server)
+        {
+            string[] changes = Require(Run(git, root, "diff --no-renames --name-status -z HEAD @{upstream}", QuickSeconds), server).Output.Split('\0');
+            HashSet<string> unsaved = new HashSet<string>(Require(Run(git, root, "diff --no-renames --name-only -z HEAD", QuickSeconds), server).Output.Split('\0'));
+            List<string> inTheWay = new List<string>(), earlier = new List<string>(), added = new List<string>();
+            for (int index = 0; index + 1 < changes.Length; index += 2)
+            {
+                string name = changes[index + 1], path = Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar));
+                if (unsaved.Contains(name)) inTheWay.Add(name);
+                else if (changes[index] != "A") earlier.Add(name);
+                else if (!File.Exists(path) && !Directory.Exists(path)) added.Add(path);
+            }
+            if (inTheWay.Count > 0) throw WouldOverwrite(inTheWay, server);
+
+            ProgramResult merge = Run(git, root, "merge --ff-only --quiet --no-overwrite-ignore @{upstream}", LongSeconds);
+            if (merge.ExitCode == 0) return changes.Length / 2;
+            // New files of the person are found by Git, before it writes the first one.
+            if (merge.Errors.Contains("would be overwritten by merge"))
+            {
+                foreach (string line in merge.Errors.Split('\n')) if (line.StartsWith("\t") && line.Trim().Length > 0) inTheWay.Add(line.Trim());
+                throw WouldOverwrite(inTheWay, server);
+            }
+
+            // Git stops in the middle when a file is in use. The folder would then be a mixture of both
+            // versions, and Git would take the new files for work of the person and refuse from then on.
+            FolderHelper.Log("the new version could not be written: " + merge.Errors.Trim());
+            bool restored = SetBack(git, root, earlier, added);
+            Match file = Regex.Match(merge.Errors, "(?:unlink|create file|write file|open)[^'\\r\\n]*'([^'\\r\\n]+)'");
+            throw Problem("The new version from " + server + " could not be written into the folder" + (file.Success ? ", because of " + file.Groups[1].Value : "")
+                + ". Another program may be using it. Close it and try again." + (restored ? " Nothing was changed." : " Not all files could be set back. Check the folder with the program you use for Git."));
+        }
+
+        // Only gets files that were unchanged, or did not exist, before the new version was written.
+        static bool SetBack(string git, string root, List<string> earlier, List<string> added)
+        {
+            bool complete = earlier.Count == 0
+                || Run(git, root, "checkout --quiet HEAD --pathspec-from-file=- --pathspec-file-nul", LongSeconds, string.Join("\0", earlier.ToArray()), null).ExitCode == 0;
+            foreach (string path in added)
+            {
+                try { StoredChanges.Write(root, path, null); }
+                catch (Exception error) { complete = false; FolderHelper.Log("could not remove a new file: " + error.Message); }
+            }
+            return complete;
+        }
+
+        static HelperException WouldOverwrite(List<string> names, string server)
+        {
+            return Problem("The new version from " + server + " would overwrite changes in this folder: " + string.Join(", ", names.GetRange(0, Math.Min(5, names.Count)).ToArray())
+                + (names.Count > 5 ? " and " + (names.Count - 5) + " more" : "") + ". Nothing was changed. Save them in a commit, or undo them, with the program you use for Git.");
+        }
+
+        static void CheckSettings(string settings)
+        {
+            string[] parts = settings.Split('\0');
+            for (int index = 0; index + 1 < parts.Length; index += 2)
+            {
+                string[] setting = parts[index + 1].Split(new[] { '\n' }, 2);
+                if ((parts[index] != "local" && parts[index] != "worktree") || !UnsafeSetting.IsMatch(setting[0])) continue;
+                if (setting[0].StartsWith("filter.lfs.") && setting.Length == 2 && LargeFileStorage.IsMatch(setting[1])) continue;
+                throw Problem("New changes were not fetched, because the repository in this folder has a setting that can start other programs: " + setting[0] + ". Fetch them with the program you use for Git.");
+            }
+        }
+
+        // Most folders do not need Git at all, and then it does not have to be installed.
+        static bool MayFollow(string folder)
+        {
+            for (DirectoryInfo place = new DirectoryInfo(folder); place != null; place = place.Parent)
+            {
+                string entry = Path.Combine(place.FullName, ".git");
+                if (File.Exists(entry)) return true;
+                if (!Directory.Exists(entry)) continue;
+                try { return File.ReadAllText(Path.Combine(entry, "config")).Contains("[remote "); }
+                catch (IOException) { return false; }
+                catch (UnauthorizedAccessException) { return false; }
+            }
+            return false;
+        }
+
+        static List<string> ProgramFolders()
+        {
+            List<string> folders = new List<string>();
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            folders.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git\\cmd"));
+            folders.Add(Path.Combine(local, "Programs\\Git\\cmd"));
+            folders.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator));
+            // GitHub Desktop brings its own, one for each version that is still there.
+            string desktop = Path.Combine(local, "GitHubDesktop");
+            if (Directory.Exists(desktop)) foreach (string version in Directory.GetDirectories(desktop, "app-*")) folders.Add(Path.Combine(version, "resources\\app\\git\\cmd"));
+            return folders;
+        }
+
+        static ProgramResult Run(string git, string folder, string arguments, int seconds) { return Run(git, folder, arguments, seconds, "", null); }
+
+        static ProgramResult Run(string git, string folder, string arguments, int seconds, string input, Func<bool> isWanted)
+        {
+            ProcessStartInfo info = Programs.Describe(git, Options + arguments, folder);
+            // Its messages are read here, so they have to be English. A window may ask for the sign-in, a terminal cannot.
+            info.EnvironmentVariables["LC_ALL"] = "C";
+            info.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
+            ProgramResult result = Programs.Run(info, input, seconds, isWanted);
+            if (result.End == ProgramEnd.TimedOut || result.Output == null) result.ExitCode = -1;
+            result.Output = result.Output ?? "";
+            result.Errors = result.Errors ?? "";
+            return result;
+        }
+
+        static ProgramResult Require(ProgramResult result, string server)
+        {
+            if (result.ExitCode != 0) throw Problem(DescribeFetchProblem(result.Errors, server));
+            return result;
+        }
+
+        static HelperException Problem(string message) { return new HelperException("FETCH_FAILED", message); }
+
+        public static string DescribeServer(string address)
+        {
+            Match host = Regex.Match(address.Trim(), @"^(?:[a-z+]+://)?(?:[^@/]+@)?([\w-]+(?:\.[\w-]+)+)[:/]", RegexOptions.IgnoreCase);
+            if (!host.Success) return "the repository";
+            string name = host.Groups[1].Value.ToLowerInvariant();
+            return name == "github.com" ? "GitHub" : name == "gitlab.com" ? "GitLab" : name;
+        }
+
+        public static string DescribeFetchProblem(string errors, string server)
+        {
+            if (Regex.IsMatch(errors, "Could not resolve host|Failed to connect|Could not connect|Connection (timed out|refused|reset)|Operation too slow|Network is unreachable", RegexOptions.IgnoreCase))
+                return "New changes could not be fetched, because " + server + " cannot be reached. Check the internet connection and try again.";
+            if (Regex.IsMatch(errors, "could not read (Username|Password)|Authentication failed|Permission denied|Repository not found|error: 40[13]|Host key verification failed", RegexOptions.IgnoreCase))
+                return "New changes could not be fetched, because " + server + " did not give access to the repository. Try again. If a window of Git asks you to sign in, use an account that may read this repository.";
+            // An address may contain a password.
+            Match reason = Regex.Match(Regex.Replace(errors, @"://[^@/\s']+@", "://"), @"^(?:fatal|error): (.+)$", RegexOptions.Multiline);
+            return "New changes could not be fetched from " + server + "." + (reason.Success ? " Git reports: " + reason.Groups[1].Value.Trim().Substring(0, Math.Min(300, reason.Groups[1].Value.Trim().Length)) : "");
         }
     }
 
@@ -327,7 +622,7 @@ namespace Vcloudrunner
                     // The question may be answered without the code as well.
                     catch (HelperException error) { prompt += "\n\nCode: The project folder could not be read. " + error.Message; }
                 }
-                string output = Ask(program, home, programFolder, prompt, copy, delegate() { return IsWanted(id); });
+                string output = Ask(program, home, programFolder, prompt, copy, delegate() { return FolderHelper.IsWanted("/assistant-tasks/" + id); });
                 result = "{\"status\":\"done\",\"output\":" + FolderHelper.Json(output) + (copy == null ? "" : copy.StoreChanges()) + "}";
             }
             catch (Exception error)
@@ -342,14 +637,6 @@ namespace Vcloudrunner
             catch (Exception error) { FolderHelper.Log("could not deliver the answer: " + error.Message); }
         }
 
-        // The person may have stopped it. Then it should not use up more of their plan.
-        static bool IsWanted(string id)
-        {
-            try { FolderHelper.ReadResponse(FolderHelper.CreateRequest("GET", "/assistant-tasks/" + id, 10000)); return true; }
-            catch (HelperException) { return false; }
-            catch (Exception) { return true; } // Not reachable for a moment.
-        }
-
         // The usual folder first: a program that was just installed is not in the search path of a running helper.
         static List<string> ProgramFolders()
         {
@@ -362,17 +649,9 @@ namespace Vcloudrunner
 
         public static string Find(IEnumerable<string> folders)
         {
-            string name = Environment.OSVersion.Platform == PlatformID.Win32NT ? "claude.exe" : "claude";
-            foreach (string folder in folders)
-            {
-                try
-                {
-                    string path = Path.Combine(folder.Trim().Trim('"'), name);
-                    if (Path.IsPathRooted(path) && File.Exists(path)) return path;
-                }
-                catch (ArgumentException) { }
-            }
-            throw new HelperException("NOT_INSTALLED", "Claude Code is not installed on this computer.");
+            string program = Programs.Find("claude", folders);
+            if (program == null) throw new HelperException("NOT_INSTALLED", "Claude Code is not installed on this computer.");
+            return program;
         }
 
         public static string Ask(string program, string home, string programFolder, string prompt, WorkingCopy copy, Func<bool> isWanted)
@@ -407,15 +686,7 @@ namespace Vcloudrunner
 
         static string Run(string program, string arguments, string folder, string input, int seconds, Func<bool> isWanted)
         {
-            ProcessStartInfo info = new ProcessStartInfo(program, arguments);
-            info.WorkingDirectory = folder;
-            info.UseShellExecute = false;
-            info.CreateNoWindow = true;
-            info.RedirectStandardInput = true;
-            info.RedirectStandardOutput = true;
-            info.RedirectStandardError = true;
-            info.StandardOutputEncoding = Encoding.UTF8;
-            info.StandardErrorEncoding = Encoding.UTF8;
+            ProcessStartInfo info = Programs.Describe(program, arguments, folder);
             // Variables of other programs could switch to a paid key, another service or another behaviour.
             List<string> names = new List<string>();
             foreach (string name in info.EnvironmentVariables.Keys) names.Add(name);
@@ -426,41 +697,13 @@ namespace Vcloudrunner
                 if (upper.StartsWith("ANTHROPIC") || upper.StartsWith("CLAUDE")) info.EnvironmentVariables.Remove(name);
             }
 
-            using (Process process = Process.Start(info))
-            {
-                // Read before writing, or both sides could wait for each other.
-                Task<string> output = process.StandardOutput.ReadToEndAsync();
-                Task<string> errors = process.StandardError.ReadToEndAsync();
-                try
-                {
-                    byte[] bytes = new UTF8Encoding(false).GetBytes(input);
-                    process.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
-                    process.StandardInput.Close();
-                }
-                catch (IOException) { } // It ended early. What it printed explains why.
-
-                Stopwatch time = Stopwatch.StartNew();
-                long nextCheck = 5000;
-                while (!process.WaitForExit(500))
-                {
-                    bool stopped = false;
-                    if (isWanted != null && time.ElapsedMilliseconds > nextCheck)
-                    {
-                        stopped = !isWanted();
-                        nextCheck = time.ElapsedMilliseconds + 5000;
-                    }
-                    if (!stopped && time.ElapsedMilliseconds < seconds * 1000L) continue;
-                    try { process.Kill(); process.WaitForExit(5000); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
-                    throw stopped ? new HelperException("STOPPED", "The question was stopped.") : new HelperException("TIMED_OUT", "Claude Code did not answer in time. Try again.");
-                }
-                if (!output.Wait(5000)) throw new HelperException("NO_ANSWER", "Claude Code gave no answer. Try again.");
-                if (output.Result.Trim().Length == 0 && errors.Wait(1000) && errors.Result.Trim().Length > 0)
-                {
-                    string reason = errors.Result.Trim();
-                    throw new HelperException("CLAUDE_FAILED", "Claude Code reports: " + reason.Substring(0, Math.Min(300, reason.Length)));
-                }
-                return output.Result;
-            }
+            ProgramResult result = Programs.Run(info, input, seconds, isWanted);
+            if (result.End == ProgramEnd.Stopped) throw new HelperException("STOPPED", "The question was stopped.");
+            if (result.End == ProgramEnd.TimedOut) throw new HelperException("TIMED_OUT", "Claude Code did not answer in time. Try again.");
+            if (result.Output == null) throw new HelperException("NO_ANSWER", "Claude Code gave no answer. Try again.");
+            string reason = (result.Errors ?? "").Trim();
+            if (result.Output.Trim().Length == 0 && reason.Length > 0) throw new HelperException("CLAUDE_FAILED", "Claude Code reports: " + reason.Substring(0, Math.Min(300, reason.Length)));
+            return result.Output;
         }
     }
 
@@ -777,7 +1020,7 @@ namespace Vcloudrunner
         }
 
         // Without content, the file did not exist. Folders that were only needed for it go as well.
-        static void Write(string root, string target, byte[] content)
+        internal static void Write(string root, string target, byte[] content)
         {
             if (content != null)
             {

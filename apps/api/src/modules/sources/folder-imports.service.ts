@@ -19,7 +19,7 @@ import {
 import type { HostAgentService } from './host-agent.service.js';
 import { writeSnapshot } from './snapshot-writer.js';
 
-const ACTIVE_STATUSES = ['pending', 'choosing', 'receiving'] as const;
+const ACTIVE_STATUSES = ['pending', 'choosing', 'fetching', 'receiving'] as const;
 const UNUSED_IMPORT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 type SnapshotRow = typeof sourceSnapshots.$inferSelect;
@@ -29,6 +29,10 @@ export interface FolderImportReport {
   withheldFiles: number;
   privateFiles: string[];
   unreadableFiles: number;
+  /** Commits that the folder got from its online repository before it was copied. Null without one. */
+  newCommits?: number | null;
+  /** Files that these commits changed. */
+  changedFiles?: number;
 }
 
 interface Logger {
@@ -39,6 +43,8 @@ interface Logger {
 export interface FolderImportsDependencies {
   snapshotDirectory?: string;
   logger: Logger;
+  /** Whether the running version was built from the same files with the same settings. */
+  runsAlready(projectId: string, contentHash: string): Promise<boolean>;
   /** Called for imports that belong to a project, once their copy is complete. */
   deploySnapshot(input: { projectId: string; snapshotId: string; noCache: boolean }): Promise<void>;
 }
@@ -55,7 +61,7 @@ export function isBuiltByDockerfile(services: unknown): boolean {
 
 export class FolderImportsService {
   /** Imports that deploy by themselves when the copy is complete. */
-  private readonly deployWhenReady = new Map<string, { projectId: string; noCache: boolean }>();
+  private readonly deployWhenReady = new Map<string, { projectId: string; noCache: boolean; evenIfUnchanged: boolean }>();
   private readonly directory: string;
 
   constructor(
@@ -93,7 +99,8 @@ export class FolderImportsService {
     }
   }
 
-  async start(input: { userId: string; projectId?: string; chooseFolder?: boolean; noCache?: boolean }) {
+  /** An update first gets new commits into the folder, if it belongs to a Git repository. */
+  async start(input: { userId: string; projectId?: string; chooseFolder?: boolean; noCache?: boolean; folderAsItIs?: boolean; evenIfUnchanged?: boolean }) {
     if (!this.agent.isConnected()) {
       throw new HostAgentOfflineError();
     }
@@ -114,9 +121,15 @@ export class FolderImportsService {
     }).returning();
 
     if (project) {
-      this.deployWhenReady.set(record!.id, { projectId: project.id, noCache: input.noCache === true });
+      this.deployWhenReady.set(record!.id, { projectId: project.id, noCache: input.noCache === true, evenIfUnchanged: input.evenIfUnchanged === true || input.noCache === true });
     }
-    this.agent.enqueue({ id: record!.id, folderId, ...(project && isBuiltByDockerfile(project.services) ? { fields: { dockerIgnore: 'yes' } } : {}) });
+    this.agent.enqueue({
+      id: record!.id, folderId,
+      fields: {
+        ...(project && isBuiltByDockerfile(project.services) ? { dockerIgnore: 'yes' } : {}),
+        ...(project && !input.folderAsItIs ? { fetchChanges: 'yes' } : {})
+      }
+    });
 
     return this.view(record!);
   }
@@ -151,12 +164,17 @@ export class FolderImportsService {
 
   // ---- Called by the folder helper ----
 
-  private async requireActive(id: string): Promise<SnapshotRow> {
+  async requireActive(id: string): Promise<SnapshotRow> {
     const record = await this.db.query.sourceSnapshots.findFirst({ where: eq(sourceSnapshots.id, id) });
     if (!record || !ACTIVE_STATUSES.includes(record.status as typeof ACTIVE_STATUSES[number])) {
       throw new FolderImportNotFoundError();
     }
     return record;
+  }
+
+  async fetching(id: string) {
+    await this.requireActive(id);
+    await this.update(id, { status: 'fetching' });
   }
 
   async folderChosen(id: string, folder: { folderId: string; name: string; path: string }) {
@@ -200,7 +218,7 @@ export class FolderImportsService {
     }
   }
 
-  async finish(id: string, result: { status: 'done' | 'cancelled' | 'failed'; code?: string; message?: string; unreadable?: number }) {
+  async finish(id: string, result: { status: 'done' | 'cancelled' | 'failed'; code?: string; message?: string; unreadable?: number; newCommits?: number; changedFiles?: number }) {
     const record = await this.requireActive(id);
 
     if (result.status === 'cancelled') {
@@ -213,27 +231,37 @@ export class FolderImportsService {
       return;
     }
 
-    await this.update(id, {
-      status: 'ready',
-      report: { ...(record.report as object | null), unreadableFiles: result.unreadable ?? 0 }
-    });
-
     const deployment = this.deployWhenReady.get(id);
     this.deployWhenReady.delete(id);
+    let status: 'ready' | 'unchanged' = 'ready';
     if (deployment) {
+      const { projectId, noCache } = deployment;
       await this.db.update(projects).set({
         sourceFolderId: record.folderId,
         sourceFolderPath: record.folderPath,
         updatedAt: new Date()
-      }).where(eq(projects.id, deployment.projectId));
+      }).where(eq(projects.id, projectId));
 
       try {
-        await this.dependencies.deploySnapshot({ ...deployment, snapshotId: id });
+        if (!deployment.evenIfUnchanged && await this.dependencies.runsAlready(projectId, record.contentHash)) {
+          // The same copy is stored for the running version already.
+          status = 'unchanged';
+          await rm(this.archivePath(id), { force: true });
+        } else {
+          await this.dependencies.deploySnapshot({ projectId, noCache, snapshotId: id });
+        }
       } catch (error) {
-        this.dependencies.logger.warn({ error, projectId: deployment.projectId }, 'deployment after a folder copy could not start');
+        this.dependencies.logger.warn({ error, projectId }, 'deployment after a folder copy could not start');
         await this.fail(id, 'DEPLOY_FAILED', error instanceof DomainError ? error.message : 'The deployment could not start. Try again.');
+        return;
       }
     }
+
+    // Last, because the dashboard stops asking then.
+    await this.update(id, {
+      status,
+      report: { ...(record.report as object | null), unreadableFiles: result.unreadable ?? 0, newCommits: result.newCommits ?? null, changedFiles: result.changedFiles ?? 0 }
+    });
   }
 
   async attachToProject(id: string, projectId: string) {

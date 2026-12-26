@@ -117,7 +117,7 @@ function FirstProject() {
       <FolderOpen className="h-8 w-8 text-primary" aria-hidden="true" />
       <div className="max-w-prose space-y-1">
         <h2 className="text-lg font-semibold">Deploy a folder from this computer</h2>
-        <p className="text-muted-foreground">Choose the folder of a website, app or game. Vcloudrunner works out how to run it and shows you a summary before anything starts. Your folder is only read, never changed.</p>
+        <p className="text-muted-foreground">Choose the folder of a website, app or game. Vcloudrunner works out how to run it and shows you a summary before anything starts. This does not change your folder.</p>
       </div>
       <Button asChild size="lg"><Link href="/projects/new">Add project</Link></Button>
     </section>

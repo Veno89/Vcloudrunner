@@ -107,6 +107,10 @@ export class DeploymentsRepository {
     });
   }
 
+  async findSnapshotHash(snapshotId: string) {
+    return (await this.db.query.sourceSnapshots.findFirst({ where: eq(sourceSnapshots.id, snapshotId), columns: { contentHash: true } }))?.contentHash ?? null;
+  }
+
   async markCancellationRequested(input: {
     deploymentId: string;
     metadata: Record<string, unknown>;

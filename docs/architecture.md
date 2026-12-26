@@ -71,6 +71,24 @@ of the platform.
 
 See [deployment flow](deployment-flow.md).
 
+## New commits for project folders
+
+An update of a project from a folder carries `fetchChanges` for the folder helper (`Repository` in
+`FolderHelper.cs`). It runs the Git program of the person in the folder, before the folder is copied:
+
+- Only when the current branch follows an online one. Otherwise the folder is copied as before.
+- `git fetch`, then `git merge --ff-only`. Files with unsaved changes, new files and ignored files are never
+  overwritten. When both sides have commits of their own, nothing happens.
+- Git stops halfway when a file is in use. The helper then sets back the files that were unchanged before, so
+  the folder is never a mixture of two versions.
+- Hooks are switched off, and a repository whose own settings can start programs is refused: before, a folder
+  from somebody else could only run code inside a container.
+- Any problem ends the update with `FETCH_FAILED`. The dashboard then offers `folderAsItIs`.
+- Nothing is built when the running version is the same (`runsAlready` in `deployments.service.ts`): the checksum
+  of the copied files, and a keyed hash of settings, databases, domains and services that is stored with every
+  version. Settings count, because they only take effect with an update. `evenIfUnchanged` skips this.
+- The helper asks every few seconds whether the update is still wanted. This also shows that it is still there.
+
 ## Assistant
 
 ```

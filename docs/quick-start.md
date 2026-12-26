@@ -50,7 +50,7 @@ sent anywhere, and nobody else can register afterwards.
 4. Choose **Deploy** and wait until the status is **Running**.
 5. Choose **Open application**.
 
-Your folder is only read, never changed.
+This does not change your folder. If it belongs to a Git repository, a later **Update** gets new commits into it.
 
 ## 6. Protect your work
 

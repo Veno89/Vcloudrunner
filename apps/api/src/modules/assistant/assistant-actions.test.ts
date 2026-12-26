@@ -153,3 +153,13 @@ test('suggestions that do not fit what exists are refused', () => {
     { type: 'restore-backup', backup: 'bbbb2222', project: 'blog', name: 'x' }, { type: 'save-schedule', project: 'blog', name: 'x', schedule: { path: '/x' } }
   ]) assert.throws(() => prepareAction(suggestion, context), ActionNotPossibleError, JSON.stringify(suggestion));
 });
+
+test('an update that cannot use the folder is reported as failed, not as started', async () => {
+  const copy = (status: string, message?: string) => ({ id: 'i1', status, error: message ? { message } : null });
+  const deploy = { type: 'deploy', project: 'shop' };
+  await assert.rejects(confirm(deploy, { 'POST /folder-imports': copy('pending'), 'GET /folder-imports/i1': copy('failed', 'GitHub cannot be reached.') }), /GitHub cannot be reached/);
+  const { requests, result } = await confirm(deploy, { 'POST /folder-imports': copy('fetching'), 'GET /folder-imports/i1': copy('ready') });
+  assert.equal(requests.length, 2);
+  assert.match(result, /has started/);
+  assert.match((await confirm(deploy, { 'POST /folder-imports': copy('pending'), 'GET /folder-imports/i1': copy('unchanged') })).result, /already up to date/);
+});
