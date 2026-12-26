@@ -80,9 +80,11 @@ jobs:
 
       - name: Keep it for the person who looks into it
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: diagnostics
+          # The name of the folder begins with a dot.
+          include-hidden-files: true
           path: |
             ~/.vcloudrunner/diagnostics-*.txt
             ~/.vcloudrunner/last-*.log

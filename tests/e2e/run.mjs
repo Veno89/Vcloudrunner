@@ -481,7 +481,9 @@ try {
       console.log(`ok    ${name} (${Math.round((Date.now() - started) / 1000)} s)`);
     } catch (error) {
       failures += 1;
-      console.log(`FAIL  ${name} (${Math.round((Date.now() - started) / 1000)} s): ${error.message}`);
+      console.log(`FAIL  ${name} (${Math.round((Date.now() - started) / 1000)} s): ${error.stack}`);
+      // GitHub shows this beside the result, where nobody has to open the log.
+      if (process.env.GITHUB_ACTIONS) console.log(`::error::${name}: ${String(error.stack).slice(0, 1_500).replaceAll('%', '%25').replaceAll('\r', '').replaceAll('\n', '%0A')}`);
     }
   };
   const waiting = selected.filter((name) => !ALONE.has(name));
