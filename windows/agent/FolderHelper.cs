@@ -452,7 +452,8 @@ namespace Vcloudrunner
         static int MoveForward(string git, string root, string server)
         {
             string[] changes = Require(Run(git, root, "diff --no-renames --name-status -z HEAD @{upstream}", QuickSeconds), server).Output.Split('\0');
-            HashSet<string> unsaved = new HashSet<string>(Require(Run(git, root, "diff --no-renames --name-only -z HEAD", QuickSeconds), server).Output.Split('\0'));
+            HashSet<string> unsaved = ListDifferent(git, root);
+            if (unsaved == null) throw Problem("New changes from " + server + " were not added, because Git cannot compare the files in the folder. Nothing was changed.");
             List<string> inTheWay = new List<string>(), earlier = new List<string>(), added = new List<string>();
             for (int index = 0; index + 1 < changes.Length; index += 2)
             {
@@ -481,17 +482,38 @@ namespace Vcloudrunner
                 + ". Another program may be using it. Close it and try again." + (restored ? " Nothing was changed." : " Not all files could be set back. Check the folder with the program you use for Git."));
         }
 
-        // Only gets files that were unchanged, or did not exist, before the new version was written.
-        static bool SetBack(string git, string root, List<string> earlier, List<string> added)
+        // Files whose content is not the one of the current commit. Null when Git cannot tell.
+        static HashSet<string> ListDifferent(string git, string root)
         {
-            bool complete = earlier.Count == 0
-                || Run(git, root, "checkout --quiet HEAD --pathspec-from-file=- --pathspec-file-nul", LongSeconds, string.Join("\0", earlier.ToArray()), null).ExitCode == 0;
-            foreach (string path in added)
+            ProgramResult result = Run(git, root, "diff --no-renames --name-only -z HEAD", QuickSeconds);
+            return result.ExitCode == 0 ? new HashSet<string>(result.Output.Split('\0')) : null;
+        }
+
+        // Only gets files that were unchanged, or did not exist, before the new version was written.
+        public static bool SetBack(string git, string root, List<string> earlier, List<string> added)
+        {
+            // Another program, such as a virus scanner, may look at a new file for a moment.
+            for (int attempt = 0; attempt < 5; attempt++)
             {
-                try { StoredChanges.Write(root, path, null); }
-                catch (Exception error) { complete = false; FolderHelper.Log("could not remove a new file: " + error.Message); }
+                if (attempt > 0) Thread.Sleep(500);
+                foreach (string path in added)
+                {
+                    try { StoredChanges.Write(root, path, null); }
+                    catch (Exception error) { FolderHelper.Log("could not remove a new file: " + error.Message); }
+                }
+                // Git would also replace a file that only got a new date, and fail because it is in use.
+                HashSet<string> different = ListDifferent(git, root);
+                List<string> wrong = different == null ? earlier : earlier.FindAll(different.Contains);
+                if (wrong.Count > 0)
+                {
+                    ProgramResult checkout = Run(git, root, "checkout --quiet HEAD --pathspec-from-file=- --pathspec-file-nul", LongSeconds, string.Join("\0", wrong.ToArray()), null);
+                    if (checkout.ExitCode != 0) FolderHelper.Log("could not set back all files: " + checkout.Errors.Trim());
+                    different = ListDifferent(git, root);
+                }
+                // What counts is what is there now.
+                if (different != null && !earlier.Exists(different.Contains) && !added.Exists(File.Exists)) return true;
             }
-            return complete;
+            return false;
         }
 
         static HelperException WouldOverwrite(List<string> names, string server)

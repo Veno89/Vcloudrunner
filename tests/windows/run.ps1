@@ -531,6 +531,10 @@ if ($git) {
         if ($result.ExitCode -ne 0) { throw "git $Arguments`: $($result.Output)" }
         return $result.Output.Trim()
     }
+    # What Git answered is only in the log of the helper, and a test that fails elsewhere needs it.
+    $helperHome = [Vcloudrunner.FolderHelper].GetField('home', [Reflection.BindingFlags]'NonPublic, Static')
+    $helperHome.SetValue($null, $work)
+    function Get-HelperLog { if (Test-Path -LiteralPath "$work\agent.log") { return ((Get-Content -LiteralPath "$work\agent.log" | Select-Object -Last 4) -join ' / ') } }
     # A new pair of folders that follow the same online repository.
     function New-Repositories {
         foreach ($path in @($online, $author, $mine)) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
@@ -613,13 +617,26 @@ if ($git) {
         [IO.File]::WriteAllText("$mine\web\page.txt", 'mine')
         $open = [IO.File]::Open("$mine\b.txt", 'Open', 'Read', 'Read')
         try { $message = Get-Problem { Update-Mine } } finally { $open.Close() }
-        if ($message -notmatch 'because of b\.txt.*Nothing was changed') { throw $message }
+        if ($message -notmatch 'because of b\.txt.*Nothing was changed') { throw "$message Log: $(Get-HelperLog)" }
         Assert-Equal (Get-Mine) 'one one one -' 'the files'
         Assert-Equal (Invoke-Git $mine @('status', '--porcelain')) 'M web/page.txt' 'what Git sees'
         if (Test-Path -LiteralPath "$mine\new") { throw 'an empty folder was left behind' }
         Assert-Equal (Update-Mine) '1 with 4' 'when it is free again'
         Assert-Equal (Get-Mine) 'two two two two' 'the files afterwards'
         Assert-Equal ([IO.File]::ReadAllText("$mine\web\page.txt")) 'mine' 'other work'
+
+        # Git replaces a file that only got a new date as well, which is not possible while it is in use.
+        New-Repositories
+        [IO.File]::WriteAllText("$mine\a.txt", 'two')
+        [void][IO.Directory]::CreateDirectory("$mine\new")
+        [IO.File]::WriteAllText("$mine\new\d.txt", 'two')
+        [IO.File]::SetLastWriteTimeUtc("$mine\b.txt", [DateTime]::UtcNow.AddHours(-1))
+        $open = [IO.File]::Open("$mine\b.txt", 'Open', 'Read', 'Read')
+        try { Assert-Equal ([Vcloudrunner.Repository]::SetBack($git.Source, $mine, [string[]]@('a.txt', 'b.txt', 'c.txt'), [string[]]@("$mine\new\d.txt"))) $true 'setting back' } finally { $open.Close() }
+        Assert-Equal (Get-Mine) 'one one one -' 'the files that were set back'
+        [IO.File]::WriteAllText("$mine\a.txt", 'two')
+        $open = [IO.File]::Open("$mine\a.txt", 'Open', 'Read', 'Read')
+        try { Assert-Equal ([Vcloudrunner.Repository]::SetBack($git.Source, $mine, [string[]]@('a.txt'), [string[]]@())) $false 'what cannot be set back is reported' } finally { $open.Close() }
     }
 
     Test-Case 'a folder cannot start programs with its Git settings' {
@@ -633,6 +650,7 @@ if ($git) {
         }
     }
     $env:GIT_CONFIG_GLOBAL = $gitBefore
+    $helperHome.SetValue($null, $null)
     # Git protects its files against changes, also against the removal at the end.
     foreach ($path in @($online, $author, $mine, "$work\local only")) { Remove-Item -LiteralPath $path -Recurse -Force }
 }
