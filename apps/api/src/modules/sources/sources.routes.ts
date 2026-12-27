@@ -120,7 +120,7 @@ export const createSourcesRoutes = (dependencies: SourcesRoutesDependencies): Fa
   app.put('/projects/:projectId/access-password', async (request) => {
     const actor = requireActor(request);
     const { projectId } = projectParamsSchema.parse(request.params);
-    const { password } = z.object({ password: z.string().min(6, 'Use at least 6 characters').max(200).nullable() }).parse(request.body);
+    const { password } = z.object({ password: z.string().min(8, 'Use at least 8 characters').max(200).nullable() }).parse(request.body);
     requireScope(actor, 'projects:write');
     await ensureProjectAccess(projectsService, { projectId, actor });
     await launchService.setAccessPassword(projectId, password);
@@ -135,6 +135,16 @@ export const createSourcesRoutes = (dependencies: SourcesRoutesDependencies): Fa
     requireScope(actor, 'deployments:write');
     await ensureProjectAccess(projectsService, { projectId, actor });
     return reply.code(202).send({ data: await launchService.addRedis({ projectId, envKey, correlationId: request.id }) });
+  });
+
+  app.put('/projects/:projectId/home-devices', async (request) => {
+    const actor = requireActor(request);
+    const { projectId } = projectParamsSchema.parse(request.params);
+    const { allowed } = z.object({ allowed: z.boolean() }).parse(request.body);
+    requireScope(actor, 'projects:write');
+    await ensureProjectAccess(projectsService, { projectId, actor });
+    await launchService.setReachesHome(projectId, allowed);
+    return { data: { allowed } };
   });
 
   app.put('/projects/:projectId/local-https', async (request) => {
@@ -164,7 +174,8 @@ const hostSchema = z.object({
   diskFreeBytes: z.number().nonnegative(),
   lanAddresses: z.array(z.union([z.ipv4(), z.ipv6()])).max(16),
   programVersion: z.string().regex(/^[0-9a-f]{40}$/).nullable().optional(),
-  skippedVersion: z.string().regex(/^[0-9a-f]{40}$/).nullable().optional()
+  skippedVersion: z.string().regex(/^[0-9a-f]{40}$/).nullable().optional(),
+  programsCheckedAt: z.iso.date().nullable().optional()
 });
 
 const folderSchema = z.object({

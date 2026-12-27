@@ -1,4 +1,4 @@
-export type RecoveryAction = 'retry' | 'rebuild' | 'configuration' | 'settings' | 'storage' | 'versions' | 'logs' | 'source';
+export type RecoveryAction = 'retry' | 'rebuild' | 'configuration' | 'settings' | 'storage' | 'versions' | 'logs' | 'source' | 'access';
 
 export interface FailureHelp {
   /** What happened. */
@@ -82,6 +82,12 @@ const BUILD_RULES: Rule[] = [
 ];
 
 const READY_RULES: Rule[] = [
+  [/(EHOSTUNREACH|No route to host|Host is unreachable)[^\n]*\b(10\.\d|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|host\.docker\.internal/i, {
+    title: 'The application needs a device in your home',
+    reason: 'It tries to reach another device in your home network, or a program on this computer. Vcloudrunner keeps applications away from both until you allow it.',
+    steps: ['If you trust the application, open Access and tick "This application may use other devices in my home". Then start it again.'],
+    actions: ['access', 'retry']
+  }],
   [/P3009|P3018|migration.*failed/i, {
     title: 'A change to the database failed',
     reason: 'One of the migrations of the project stopped with an error. The database remembers this and refuses further changes until it is resolved.',

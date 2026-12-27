@@ -24,7 +24,7 @@ async function createApp(t: TestContext) {
     isRegistrationOpen: async () => true,
     getViewer: async (actor) => ({ ...actor, user: { id: actor.userId, name: 'Viewer User', email: 'viewer@example.com' } }),
     upsertViewerProfile: async (actor, input) => ({ ...actor, user: { id: actor.userId, ...input } }),
-    register: notUsed, login: notUsed, changePassword: notUsed
+    register: notUsed, login: notUsed, changePassword: notUsed, signOut: notUsed
   }), { prefix: '/v1' });
   await app.ready();
   return app;

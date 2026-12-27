@@ -10,6 +10,7 @@ describe('failure explanations', () => {
     ['DEPLOYMENT_BUILD_FAILED', 'src/a.ts(1,2): error TS2322', /code contains an error/],
     ['DEPLOYMENT_NOT_READY', 'connect ECONNREFUSED 127.0.0.1:5432', /database/],
     ['DEPLOYMENT_NOT_READY', 'Error: JWT_SECRET is required', /setting is missing/],
+    ['DEPLOYMENT_NOT_READY', 'Error: connect EHOSTUNREACH 192.168.1.10:5432 - Local (10.213.4.3:51234)', /device in your home/],
     ['DEPLOYMENT_OUT_OF_MEMORY', '', /more memory/],
     ['SOMETHING_NEW', 'odd', /failed/]
   ])('%s: %s', (code, message, title) => {

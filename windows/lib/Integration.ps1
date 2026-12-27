@@ -205,6 +205,8 @@ function Uninstall-Vcr {
         [void](Invoke-VcrTool 'docker' (@('stop', '--timeout', '30') + $containers) 240)
         [void](Invoke-VcrTool 'docker' (@('rm', '--force') + $containers) 180)
     }
+    # The rules that kept applications out of the home network. Without the image they were never made.
+    [void](Invoke-VcrTool 'docker' @('run', '--rm', '--pull', 'never', '--network', 'host', '--cap-drop', 'ALL', '--cap-add', 'NET_ADMIN', 'vcloudrunner-platform/worker', 'nft', 'delete', 'table', 'inet', 'vcloudrunner') 60)
     foreach ($label in @($platform, $applications)) {
         $networks = @(Get-VcrDockerList @('network', 'ls', '--quiet', '--filter', $label))
         if ($networks.Count -gt 0) { [void](Invoke-VcrTool 'docker' (@('network', 'rm') + $networks) 60) }

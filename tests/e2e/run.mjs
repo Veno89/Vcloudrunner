@@ -9,8 +9,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { connect } from 'node:net';
-import { homedir } from 'node:os';
+import { homedir, networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -514,6 +515,58 @@ const tests = {
       assert.match(await probe(url), /ENOTFOUND|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|Timeout|UND_ERR/, url);
     }
     assert.equal((await platform.open(victim.slug)).status, 200, 'visitors are not affected');
+  },
+
+  async home() {
+    const app = await deploy('node-api', { name: 'home' });
+    const other = await deploy('node-api', { name: 'home other' });
+    const probe = async (url, { slug } = app) => (await platform.open(slug, `/probe?url=${encodeURIComponent(url)}`)).text;
+    const allow = (allowed) => platform.api('PUT', `/projects/${app.id}/home-devices`, { allowed });
+    // This program stands for a device at home: it answers under the address of the computer.
+    const device = createServer((_request, response) => response.end('files')).listen(0, '0.0.0.0');
+    await new Promise((done) => device.once('listening', done));
+    const address = Object.entries(networkInterfaces()).filter(([name]) => !/^(br-|docker|veth)/.test(name)).flatMap(([, items]) => items).find((item) => item.family === 'IPv4' && !item.internal).address;
+    const url = `http://${address}:${device.address().port}/`;
+    try {
+      assert.equal((await platform.api('GET', '/overview')).system.access.wall, true);
+      assert.match(await probe(url), /EHOSTUNREACH|EACCES|ECONNREFUSED/);
+      assert.match(await probe('https://registry.npmjs.org/'), /^[2-4]\d\d$/, 'the internet stays open');
+
+      await allow(true);
+      assert.equal(await probe(url), '200');
+      assert.match(await probe(url, other), /EHOSTUNREACH|EACCES|ECONNREFUSED/, 'only the project that was allowed');
+      await allow(false);
+      // The connection of the request before is still open, and ends as well.
+      assert.match(await probe(url), /EHOSTUNREACH|EACCES|ECONNREFUSED|ECONNRESET|UND_ERR_SOCKET/);
+      assert.match(await probe(url), /EHOSTUNREACH|EACCES|ECONNREFUSED/);
+    } finally {
+      device.close();
+    }
+  },
+
+  async visitors() {
+    const app = await deploy('node-api', { name: 'visitors' });
+    await platform.api('POST', `/projects/${app.id}/domains`, { host: 'e2e-visitors.example.com' });
+    await platform.api('PUT', `/projects/${app.id}/visibility`, { visibility: 'public' });
+    // The tunnel stands in the network of the platform, as the API does. Cloudflare says who the visitor is.
+    const visit = (path, headers = {}, body = '') => JSON.parse(execFileSync('docker', ['exec', 'vcloudrunner-api-1', 'node', '-e', `
+      const request = require('http').request({ host: 'caddy', port: 8081, path: ${JSON.stringify(path)}, method: ${JSON.stringify(body ? 'POST' : 'GET')}, headers: ${JSON.stringify({ host: 'e2e-visitors.example.com', 'x-forwarded-proto': 'https', ...headers })} }, (response) => {
+        let text = ''; response.on('data', (part) => { text += part; }).on('end', () => console.log(JSON.stringify({ status: response.statusCode, text }))); });
+      request.end(${JSON.stringify(body)});`], { encoding: 'utf8' }));
+    await eventually(async () => assert.equal(visit('/who').status, 200));
+    assert.deepEqual(JSON.parse(visit('/who', { 'cf-connecting-ip': '203.0.113.7', 'x-forwarded-for': '1.2.3.4', 'x-forwarded-host': 'evil.example.com' }).text), { address: '203.0.113.7', name: 'e2e-visitors.example.com', scheme: 'https' });
+
+    // An application that pretends to be the tunnel is refused.
+    assert.equal((await platform.open(app.slug, `/probe?url=${encodeURIComponent('http://vcloudrunner-caddy-1:8081/who')}&host=e2e-visitors.example.com`)).text, '403');
+
+    // Somebody who guesses is stopped, and everybody else can still sign in.
+    await platform.api('PUT', `/projects/${app.id}/access-password`, { password: 'open sesame' });
+    await eventually(async () => assert.equal(visit('/').status, 401));
+    const signIn = (address, password) => visit('/.vcloudrunner/sign-in', { 'cf-connecting-ip': address, 'content-type': 'application/x-www-form-urlencoded' }, `password=${encodeURIComponent(password)}`).status;
+    const guesses = Array.from({ length: 11 }, () => signIn('203.0.113.7', 'wrong'));
+    assert.deepEqual(guesses, [...Array(10).fill(401), 429]);
+    assert.equal(signIn('203.0.113.7', 'open sesame'), 429);
+    assert.equal(signIn('203.0.113.8', 'open sesame'), 303);
   },
 
   async schedules() {

@@ -221,6 +221,8 @@ export const projects = pgTable('projects', {
   localHttps: boolean('local_https').notNull().default(false),
   /** Other devices have to enter a password before the application sees them. */
   accessPasswordHash: text('access_password_hash'),
+  /** The application may use devices in the home network and programs on this computer. */
+  reachesHome: boolean('reaches_home').notNull().default(false),
   /** Deploys new commits of the branch by itself. */
   autoDeploy: boolean('auto_deploy').notNull().default(false),
   autoDeployCommit: varchar('auto_deploy_commit', { length: 64 }),

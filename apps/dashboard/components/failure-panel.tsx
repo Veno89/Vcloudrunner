@@ -10,6 +10,7 @@ const LINKS: Partial<Record<RecoveryAction, { label: string; path: string }>> = 
   configuration: { label: 'Open settings', path: '/settings#resources' },
   settings: { label: 'Open settings', path: '/settings#values' },
   storage: { label: 'Open data', path: '/data' },
+  access: { label: 'Open access', path: '/access' },
   versions: { label: 'Choose another version', path: '/versions' },
   logs: { label: 'Open logs', path: '/logs' }
 };

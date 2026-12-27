@@ -187,7 +187,7 @@ Test-Case 'a process number that Windows gave to another program is not the fold
 function Set-NewVersion([string]$Id, [hashtable]$Files, [string]$Conclusion = 'success') {
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $script:newId = $Id.PadRight(40, '0')
-    $script:newChecks = $(if ($Conclusion -eq 'running') { '{"check_runs":[{"status":"in_progress","conclusion":null}]}' } else { '{"check_runs":[{"status":"completed","conclusion":"success"},{"status":"completed","conclusion":"' + $Conclusion + '"}]}' })
+    $script:newChecks = $(if ($Conclusion -eq 'running') { '{"check_runs":[{"name":"checks","status":"in_progress","conclusion":null}]}' } else { '{"check_runs":[{"name":"security packages","status":"completed","conclusion":"failure"},{"name":"checks","status":"completed","conclusion":"success"},{"name":"windows","status":"completed","conclusion":"' + $Conclusion + '"}]}' })
     $script:newZip = Join-Path $work "version-$([Guid]::NewGuid().ToString('N')).zip"
     $zip = [IO.Compression.ZipFile]::Open($script:newZip, 'Create')
     try {
@@ -803,6 +803,30 @@ Test-Case 'the computer is described' {
     if ($details.host.memoryTotalBytes -lt 1GB -or $details.host.diskTotalBytes -lt 1GB) { throw 'memory or disk is missing' }
 }
 
+Test-Case 'the day of the last security fixes is kept, and only changes when they really arrived' {
+    $path = Get-VcrProgramsCheckedPath
+    function Invoke-VcrCompose([string[]]$Arguments, [int]$TimeoutSeconds) { return [pscustomobject]@{ ExitCode = $script:exit; Output = ''; ErrorOutput = '' } }
+    $script:exit = 0
+    if (Test-Path -LiteralPath $path) { [IO.File]::Delete($path) }
+    Build-VcrPlatform $false 6>$null
+    Assert-Equal ([IO.File]::ReadAllText($path)) ([DateTime]::UtcNow.ToString('yyyy-MM-dd')) 'the day of the installation'
+    Write-VcrFile $path '2026-01-31'
+    Build-VcrPlatform $false 6>$null
+    Assert-Equal ([IO.File]::ReadAllText($path)) '2026-01-31' 'the day after an ordinary build'
+    $script:exit = 1
+    Update-VcrBasePrograms 6>$null
+    Assert-Equal ([IO.File]::ReadAllText($path)) '2026-01-31' 'the day without internet'
+    $script:exit = 0
+    Update-VcrBasePrograms 6>$null
+    Assert-Equal ([IO.File]::ReadAllText($path)) ([DateTime]::UtcNow.ToString('yyyy-MM-dd')) 'the day of the update'
+    Assert-Equal $env:VCR_FIXES_OF '2026-01-31' 'the day that the images were told'
+    # The first update from an earlier version, and there is no internet.
+    [IO.File]::Delete($path)
+    function Update-VcrBasePrograms { }
+    Build-VcrPlatform $true 6>$null
+    Assert-Equal $env:VCR_FIXES_OF '' 'the day when none is known'
+}
+
 Test-Case 'uninstalling removes everything without the settings file, and says so when something is left' {
     # A stand-in for Docker. Nothing here may reach the real one, or the shortcuts of this account.
     function Start-VcrDockerDesktop { }
@@ -822,7 +846,7 @@ Test-Case 'uninstalling removes everything without the settings file, and says s
             $kind = $(if ($Arguments[0] -eq 'rm') { 'container' } else { $Arguments[0] })
             $script:things = @($script:things | Where-Object { -not ($_.StartsWith("$kind ") -and $_.Split(' ')[2] -in $Arguments -and $_.Split(' ')[2] -ne $script:stuck) })
         }
-        elseif ($Arguments[0] -ne 'stop') { throw "unexpected: $Arguments" }
+        elseif ($Arguments[0] -ne 'stop' -and "$Arguments" -notmatch '^run --rm --pull never .* nft delete table inet vcloudrunner$') { throw "unexpected: $Arguments" }
         return $answer
     }
     $all = @('container platform worker', 'container platform postgres', 'container app shop', 'network platform net', 'network app shop-net', 'volume platform postgres_data', 'volume app shop-files', 'image app shop-1', 'container other mine', 'volume other mine')

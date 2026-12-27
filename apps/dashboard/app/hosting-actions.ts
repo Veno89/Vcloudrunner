@@ -225,6 +225,10 @@ export async function setDatabaseVerifyTls(projectId: string, databaseId: string
   return run(() => hostingApi<unknown>('PUT', `/projects/${projectId}/databases/${databaseId}/verify-tls`, { enabled }));
 }
 
+export async function setReachesHome(projectId: string, allowed: boolean) {
+  return run(() => hostingApi<{ allowed: boolean }>('PUT', `/projects/${projectId}/home-devices`, { allowed }));
+}
+
 export async function setLocalHttps(projectId: string, enabled: boolean) {
   return run(() => hostingApi<{ address: string; changedSettings: number }>('PUT', `/projects/${projectId}/local-https`, { enabled }));
 }

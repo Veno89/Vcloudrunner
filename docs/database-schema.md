@@ -92,6 +92,7 @@ Projects from a folder, Git or an image. A project belongs to one account and ca
 | `network_port` | integer | nullable, unique |
 | `local_https` | boolean | NOT NULL, default false |
 | `access_password_hash` | text | nullable, bcrypt. Password for visitors from other devices |
+| `reaches_home` | boolean | NOT NULL, default false. The application may use devices in the home network |
 | `auto_deploy`, `auto_deploy_commit`, `auto_deploy_error`, `auto_deploy_checked_at` | | Updates from Git by itself |
 | `created_at` / `updated_at` | timestamptz | NOT NULL |
 

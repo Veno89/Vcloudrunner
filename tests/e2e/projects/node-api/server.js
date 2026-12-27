@@ -14,6 +14,8 @@ app.get('/probe', async (request, response) => {
   }
 });
 
+app.get('/who', (request, response) => response.json({ address: request.headers['x-forwarded-for'], name: request.headers['x-forwarded-host'], scheme: request.headers['x-forwarded-proto'] }));
+
 let scheduled = 'nothing yet';
 app.all('/api/cron', (request, response) => {
   if (request.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) return response.status(401).end();

@@ -5,6 +5,8 @@ import { logger } from '../logger/logger.js';
 import type { ContainerRuntimeManager, RuntimeNetworkSummary } from './runtime/container-runtime-manager.js';
 
 const SUBNET_PREFIX = '10.213';
+/** Every network of a project is a part of this range. */
+export const PROJECT_SUBNETS = `${SUBNET_PREFIX}.0.0/16`;
 const SUBNET_ATTEMPTS = 8;
 const REMOVE_ATTEMPTS = 5;
 const NETWORK_PREFIX = 'vcloudrunner-project-';
@@ -25,6 +27,10 @@ export const APP_DATABASE_HOST = 'vcloudrunner-database';
  */
 export function projectNetworkName(projectId: string) {
   return `${NETWORK_PREFIX}${projectId.slice(0, 13)}`;
+}
+
+export function isProjectNetwork(name: string) {
+  return name.startsWith(NETWORK_PREFIX);
 }
 
 /**
@@ -88,7 +94,7 @@ export class AppNetworks {
   }
 
   async listProjectNetworks(): Promise<string[]> {
-    return (await this.runtime.listNetworks()).map((network) => network.name).filter((name) => name.startsWith(NETWORK_PREFIX));
+    return (await this.runtime.listNetworks()).map((network) => network.name).filter(isProjectNetwork);
   }
 
   async removeByName(name: string): Promise<void> {

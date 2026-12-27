@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 
 import { env } from '../../config/env.js';
@@ -233,10 +233,21 @@ export class AuthService {
 
     const newHash = await hashPassword(input.newPassword);
 
-    await this.dbClient
-      .update(users)
-      .set({ passwordHash: newHash, updatedAt: new Date() })
-      .where(eq(users.id, actor.userId));
+    await this.dbClient.transaction(async (tx) => {
+      await tx.update(users).set({ passwordHash: newHash, updatedAt: new Date() }).where(eq(users.id, actor.userId));
+      // Whoever knew the old password may be signed in somewhere. Only this browser stays signed in.
+      await tx.update(apiTokens).set({ revokedAt: new Date(), updatedAt: new Date() }).where(and(
+        eq(apiTokens.userId, actor.userId), eq(apiTokens.label, SESSION_TOKEN_LABEL), isNull(apiTokens.revokedAt),
+        ...(actor.tokenId ? [ne(apiTokens.id, actor.tokenId)] : [])
+      ));
+    });
+  }
+
+  /** Ends the sign-in itself, so a copy of its cookie is worthless. Tokens that a person made stay valid. */
+  async signOut(actor: AuthContext): Promise<void> {
+    if (!actor.tokenId) return;
+    await this.dbClient.update(apiTokens).set({ revokedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(apiTokens.id, actor.tokenId), eq(apiTokens.userId, actor.userId), eq(apiTokens.label, SESSION_TOKEN_LABEL), isNull(apiTokens.revokedAt)));
   }
 
   private async createSessionToken(userId: string): Promise<string> {

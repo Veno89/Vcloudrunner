@@ -44,6 +44,8 @@ export async function signInWithApiTokenAction(formData: FormData) {
 }
 
 export async function signOutDashboardSessionAction() {
+  // Signing out has to work without the server as well. The sign-in then ends by itself after 30 days.
+  await hostingApi<unknown>('POST', '/auth/logout').catch(() => undefined);
   await clearDashboardSessionToken();
   revalidatePath('/', 'layout');
   redirect('/sign-in');

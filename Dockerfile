@@ -33,7 +33,15 @@ RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --no-audit --no-fund 
   # Packages that need another version than the shared one are installed next to the app.
   && mkdir -p apps/api/node_modules apps/worker/node_modules
 
-FROM node:22-alpine AS api
+# What the finished images start from. FIXES_OF is the day of the last update: a new day installs the security fixes that
+# the system got since the image of Node.js was made. The package managers only matter while building, and bring
+# holes of their own.
+FROM node:22-alpine AS runtime
+ARG FIXES_OF
+RUN apk upgrade --no-cache \
+  && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn*
+
+FROM runtime AS api
 WORKDIR /workspace
 ENV NODE_ENV=production
 COPY --from=production-packages /workspace/node_modules ./node_modules
@@ -47,7 +55,7 @@ USER node
 EXPOSE 4000
 CMD ["node", "apps/api/dist/index.js"]
 
-FROM node:22-alpine AS dashboard
+FROM runtime AS dashboard
 WORKDIR /workspace
 ENV NODE_ENV=production PORT=3001 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1
 COPY --from=build-dashboard --chown=node:node /workspace/apps/dashboard/.next/standalone ./
@@ -58,6 +66,9 @@ CMD ["node", "apps/dashboard/server.js"]
 
 # The Docker CLI image already contains Git and BuildKit. Node comes from the matching Alpine image.
 FROM docker:29-cli AS worker
+ARG FIXES_OF
+# nftables keeps applications out of the home network, see network-wall.ts.
+RUN apk upgrade --no-cache && apk add --no-cache nftables
 WORKDIR /workspace
 ENV NODE_ENV=production
 COPY --from=build /usr/local/bin/node /usr/local/bin/node

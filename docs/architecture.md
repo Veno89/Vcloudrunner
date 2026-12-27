@@ -55,7 +55,13 @@ For visitors from other devices and the internet, not on this computer. The page
 (`apps/api/src/modules/access`), reached through one fixed address of the application. After that only Caddy decides:
 it compares a cookie with a value that is derived from the platform key and the stored hash. So applications stay
 reachable while the platform is updated, and a new password makes every earlier cookie worthless. Applications on the
-home network share one address and therefore see the cookies of each other.
+home network share one address, so browsers send the cookies of one to all others. Caddy removes those of Vcloudrunner
+before a request reaches an application, and leads `localhost:8100` to `name.localhost`, because `localhost` is the name
+of the dashboard.
+
+Attempts are counted per visitor and for all together (`attempt-limit.ts`). Behind the tunnel, Caddy takes the visitor
+from `Cf-Connecting-Ip`, which only Cloudflare can set, and tells it to the application as `X-Forwarded-For`. In the home
+network Docker Desktop hides who is asking, so all devices count as one.
 
 ## Isolation
 
@@ -64,9 +70,17 @@ home network share one address and therefore see the cookies of each other.
   Restoring a backup of such a project creates its database on `apps-postgres`, which ends that exception.
 - Applications have no published ports, limits for memory, processor and processes, no new privileges
   and reduced capabilities. Generated images run as an unprivileged user.
-- Known limit: applications can reach the internet, the home network and, through Docker Desktop,
-  programs that listen on the computer. The dashboard is one of them. It requires a sign-in and limits
-  attempts.
+- **The wall to the home network** (`apps/worker/src/services/network-wall.ts`). Applications may answer, reach their own
+  project and the internet, and nothing in a private range: not the home network, not this computer. Exceptions are
+  per project (`projects.reaches_home`). The rules are one table of nftables, `inet vcloudrunner`, in the network where
+  Docker itself works, on Windows inside the virtual machine of Docker Desktop. The worker writes it through a
+  helper container with `NET_ADMIN` and the network of the host, first thing after its start and whenever something
+  changed. The table is separate from the rules of Docker, so neither disturbs the other, and it does not touch the
+  Windows firewall. It is gone after a restart of Docker, and then the worker starts again as well.
+- Known limits: programs that run while an image is built use Docker's own network, which other software on the
+  computer shares, so they are not behind the wall. Neither are applications in the seconds until the worker runs.
+- The services of the platform have no more rights than they need (`docker-compose.yml`, checked by a test), except the
+  worker: whoever controls Docker controls the computer.
 
 ## Secrets
 

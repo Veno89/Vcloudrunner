@@ -95,6 +95,13 @@ First steps that solve most problems:
 | "Your Claude plan has reached its limit" | Wait until the time in the message. Other uses of Claude count towards the same limits |
 | "No answer arrived in time" | Restart Vcloudrunner from the Start menu. This also happens when the folder helper is older than the dashboard |
 
+## An application cannot reach something at home
+
+| What you see | What to do |
+|---|---|
+| `EHOSTUNREACH` or "No route to host" with an address such as 192.168.1.10, or `host.docker.internal` | Applications are kept away from devices in your home. If this one needs it, open **Access** and tick **This application may use other devices in my home** |
+| "This protection does not work right now" under Access | Choose **Restart** in the Vcloudrunner menu. If it stays, save the diagnostic information |
+
 ## After a restart
 
 Sign in to Windows and give it a few minutes. Docker Desktop has to start first. If applications stay

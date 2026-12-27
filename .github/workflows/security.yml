@@ -1,0 +1,46 @@
+# Looks for known security holes once a week. They are found long after a version was published, so testing each
+# version is not enough. GitHub sends an email to the owner when something is found.
+#
+# "Update" in the launcher ignores these results: a version with a hole can still be the best one there is.
+name: Security
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    name: security packages
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+
+      - name: Look for holes in the packages that run
+        run: npm audit --omit=dev --audit-level=high
+
+  images:
+    name: security images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Build the images as Update does
+        run: |
+          export POSTGRES_PASSWORD=x REDIS_PASSWORD=x ENCRYPTION_KEY=only-for-this-check-0123456789abcdef
+          docker compose --profile tunnel pull --quiet postgres redis caddy cloudflared
+          docker compose build --pull api worker dashboard
+
+      - name: Look for holes that have a fix
+        run: bash scripts/scan-images.sh

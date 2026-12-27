@@ -5,6 +5,17 @@ const FIRST_AFTER_MS = 5 * 60_000;
 const EVERY_MS = 24 * 60 * 60_000;
 const TIMEOUT_MS = 15_000;
 
+const REMIND_AFTER_DAYS = 30;
+
+/**
+ * The day of the last look for security fixes, when it is too long ago. Database, proxy and tunnel are programs of
+ * others, and their fixes only arrive with "Update", also when Vcloudrunner itself has nothing new.
+ */
+export function findOverdueFixes(host: Pick<HostMetrics, 'programsCheckedAt'> | null, now = Date.now()): string | null {
+  const checkedAt = host?.programsCheckedAt;
+  return checkedAt && now - Date.parse(checkedAt) > REMIND_AFTER_DAYS * 24 * 60 * 60_000 ? checkedAt : null;
+}
+
 export interface NewVersion {
   id: string;
   title: string;
@@ -46,7 +57,9 @@ export class UpdateCheckService {
   async check() {
     const commit = await this.load('/commits/main') as { sha?: string; commit?: { message?: string; committer?: { date?: string } } };
     if (!/^[0-9a-f]{40}$/.test(commit.sha ?? '')) return;
-    const { check_runs: runs = [] } = await this.load(`/commits/${commit.sha}/check-runs`) as { check_runs?: Array<{ status: string; conclusion: string | null }> };
+    const { check_runs: all = [] } = await this.load(`/commits/${commit.sha}/check-runs`) as { check_runs?: Array<{ name?: string; status: string; conclusion: string | null }> };
+    // The weekly search for security holes says nothing about whether a version works.
+    const runs = all.filter((run) => !run.name?.startsWith('security'));
     const passed = runs.length > 0 && runs.every((run) => run.status === 'completed' && ['success', 'skipped', 'neutral'].includes(run.conclusion ?? ''));
     if (passed) this.newest = { id: commit.sha!, title: (commit.commit?.message ?? '').split('\n')[0]!.slice(0, 200), date: (commit.commit?.committer?.date ?? '').slice(0, 10) };
   }

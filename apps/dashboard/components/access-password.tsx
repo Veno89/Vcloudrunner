@@ -34,7 +34,7 @@ export function AccessPassword({ projectId, active }: { projectId: string; activ
       {editing ? (
         <form className="flex flex-wrap items-end gap-2.5 pl-7" onSubmit={(event) => { event.preventDefault(); save(password); }}>
           <div className="w-64"><TextField label="New password" type="password" value={password} onChange={setPassword} required /></div>
-          <Button type="submit" disabled={pending || password.length < 6}>Save</Button>
+          <Button type="submit" disabled={pending || password.length < 8}>Save</Button>
           <Button type="button" variant="ghost" onClick={() => { setEditing(false); setPassword(''); }}>Cancel</Button>
         </form>
       ) : active ? <div className="pl-7"><Button type="button" size="sm" variant="outline" onClick={() => setEditing(true)}>Change password</Button><p className="field-hint">A new password signs everybody out.</p></div> : null}

@@ -54,6 +54,12 @@ export class ApiTokensService {
     return this.repository.revokeByIdForUser(input.tokenId, input.userId);
   }
 
+  async findForUser(tokenId: string, userId: string): Promise<{ role: 'admin' | 'user'; scopes: TokenScope[] } | null> {
+    const existing = await this.repository.findActiveByIdForUser(tokenId, userId);
+    const role = existing?.role === 'admin' ? 'admin' : 'user';
+    return existing ? { role, scopes: normalizeTokenScopes(existing.scopes, role) } : null;
+  }
+
   async rotateForUser(input: RotateTokenInput) {
     const existing = await this.repository.findActiveByIdForUser(input.tokenId, input.userId);
     if (!existing) {

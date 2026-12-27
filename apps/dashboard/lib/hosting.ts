@@ -53,12 +53,16 @@ export interface HostedProject {
   answering?: boolean | null;
   /** Other devices have to enter a password. */
   hasPassword?: boolean;
+  /** The application may use devices in the home network and programs on this computer. */
+  reachesHome?: boolean;
   createdAt: string;
 }
 
 export interface PlatformOverview {
   /** A tested version of Vcloudrunner that is not installed yet. */
   newVersion?: { id: string; title: string; date: string } | null;
+  /** The day when security fixes were last installed, if that is too long ago. */
+  fixesOverdueSince?: string | null;
   host: HostMetrics | null;
   folderHelperConnected: boolean;
   system: RuntimeSystemState | null;

@@ -56,7 +56,7 @@ export function PasswordForm() {
         startTransition(async () => {
           const result = await changePassword(passwords.current, passwords.next);
           if (result.ok) {
-            toast.success('Your password was changed. Use the new one from now on.');
+            toast.success('Your password was changed. Other browsers have to sign in again.');
             setPasswords(NO_PASSWORDS);
           } else {
             setError(result.message);

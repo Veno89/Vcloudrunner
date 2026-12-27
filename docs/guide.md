@@ -193,6 +193,18 @@ This computer never needs it.
 Browsers treat these addresses as insecure, so the camera, the microphone and some other functions do
 not work there. They do work on this computer and through the internet address.
 
+## Devices in your home
+
+An application can reach the internet and its own database, but no other device in your home and no program on this
+computer. So if somebody breaks into it, they do not get to your computers, your router or your network drive.
+
+Some applications need such a device: a printer, a network drive, a lamp, or a program that runs on this computer. Open
+**Access** and tick **This application may use other devices in my home**. It counts at once, only for this application,
+and you can take it back the same way. Only do this for applications you trust, and rather not for one that is open to
+the internet.
+
+An application that calls its own address in the home network, such as `http://192.168.1.20:8100`, needs it as well.
+
 ## Opening an application to the internet
 
 You need your own domain and a free account at Cloudflare. A *tunnel* connects your computer to
@@ -206,6 +218,7 @@ Think about this first:
 
 - Everything without a sign-in can be read by everyone. If the application has none, set a password under **Access** first.
 - Your internet connection and computer carry the visitors.
+- Leave **This application may use other devices in my home** switched off, under Access.
 - Keep the project up to date. Published software is attacked automatically, whoever owns it.
 - Tunnels carry websites and WebSocket connections, but no UDP. Games that need UDP do not work.
 
@@ -358,9 +371,16 @@ installed. Remove it under Settings > Apps if nothing else uses it.
 Vcloudrunner expects that an application can have a security hole, and limits what can happen then:
 
 - Every project has its own network. It reaches its own database, its own Redis and the internet, but
-  no other project, not the platform's database and not the control of Docker. It can reach the sign-in page of
-  the dashboard, which asks for your password and limits attempts.
-- Applications run without administrator rights inside their container.
+  no other project, not the platform's database and not the control of Docker.
+- It cannot reach other devices in your home, programs on this computer or the dashboard either, unless you
+  [allow it](#devices-in-your-home).
+- Applications that Vcloudrunner packages itself run without administrator rights inside their container. A project with
+  its own Dockerfile, and a finished image, decide this themselves. They still cannot give themselves more rights.
+- Somebody who guesses the password of an application is stopped after ten attempts a minute. Other visitors from the
+  internet can still sign in. In the home network, all devices share these attempts.
+- A new password for the dashboard ends the sign-ins in all other browsers.
+- Known security holes in the parts of Vcloudrunner are looked for every week, and the dashboard reminds you when you did
+  not install updates for a month.
 - Secrets are stored encrypted, hidden in logs and left out of diagnostic information.
 - The dashboard only answers on this computer.
 - The assistant only suggests. It runs no commands, works in a copy of your code, and nothing changes before you
@@ -368,8 +388,9 @@ Vcloudrunner expects that an application can have a security hole, and limits wh
 
 What this cannot do:
 
-- An application can still open connections to other devices in your home network, and to programs that
-  run on this computer and accept connections. Do not run software you do not trust.
+- While an application is being installed and built, its installation programs can reach your home network. The same is
+  true for the first seconds after Docker started. Do not run software you do not trust.
+- Every application can use the internet, so one that was broken into could still attack others there.
 - Everyone who uses your Windows account can control Vcloudrunner.
 - The file `vcloudrunner.env` in `%LOCALAPPDATA%\Vcloudrunner` contains the key for all secrets. Do not
   share it. Backups with a recovery password do not need it.

@@ -46,6 +46,16 @@ rebuild.
   `docker-compose.yml`.
 - **Words** in the app and the guides are for people who do not program: what happened, why, what to do.
 
+## Security checks
+
+`.github/workflows/security.yml` looks for known holes every Monday: in the packages that run (`npm audit`) and in all images
+(`scripts/scan-images.sh`). GitHub sends an email when an own part has a serious one that can be fixed. Holes in the
+ready-made images (PostgreSQL, Redis, Caddy, cloudflared) are only listed, because their publishers have to fix them.
+GitHub switches the check off when nothing happened in the repository for 60 days. Its results never keep the launcher from installing a version: jobs whose name
+starts with `security` are left out there (`Get-VcrNewestVersion`, `update-check.service.ts`).
+
+The building blocks of the workflows are fixed to one exact version. Change the comment behind it as well.
+
 ## Rules that are easy to break
 
 - Only the worker may use Docker. The API reaches it through `apps/worker/src/services/internal-api.ts`, by the id of

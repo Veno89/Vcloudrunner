@@ -231,6 +231,15 @@ export class ProjectLaunchService {
     await this.runtime.syncRoutes();
   }
 
+  /** Lets an application use devices in the home network and programs on this computer, or keeps it away from them. */
+  async setReachesHome(projectId: string, allowed: boolean) {
+    const updated = await this.db.update(projects).set({ reachesHome: allowed, updatedAt: new Date() }).where(eq(projects.id, projectId)).returning({ id: projects.id });
+    if (updated.length === 0) {
+      throw new ProjectNotFoundError();
+    }
+    await this.runtime.syncRoutes();
+  }
+
   /** Switches between http and https on this computer, including settings that contain the address. */
   async setLocalHttps(projectId: string, enabled: boolean) {
     const [updated] = await this.db.update(projects)

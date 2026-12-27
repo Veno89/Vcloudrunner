@@ -8,6 +8,8 @@ interface CheckLogger {
  * after them can hold them up: a website has to work although the database server has a problem.
  */
 export function createRegularCheck<T>(steps: {
+  /** Before anything else: applications must not run without it. A failure is told, but stops nothing. */
+  keepOutOfHome(): Promise<unknown>;
   reconcile(): Promise<T>;
   /** Returns whether the server got a new certificate. */
   renewDatabaseCertificate(): Promise<boolean>;
@@ -19,6 +21,7 @@ export function createRegularCheck<T>(steps: {
   });
 
   return async () => {
+    await attempt('keeping applications out of the home network', () => steps.keepOutOfHome());
     const result = await steps.reconcile();
     await attempt('renewing the certificate of the application database server', async () => {
       if (await steps.renewDatabaseCertificate()) {

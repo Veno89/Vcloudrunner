@@ -74,6 +74,12 @@ export default async function OverviewPage() {
         </Notice>
       ) : null}
 
+      {overview.fixesOverdueSince && !overview.newVersion ? (
+        <Notice level="warning" title="Security fixes may be waiting">
+          The database and network programs were last renewed on {overview.fixesOverdueSince}. Open &quot;Vcloudrunner - More actions&quot; in the Start menu and choose Update, also when there is no new version of Vcloudrunner. Your applications are interrupted for about a minute.
+        </Notice>
+      ) : null}
+
       {backups?.problem ? (
         <Notice level="error" title="Your data is not backed up" actions={<Button asChild size="sm" variant="outline"><Link href="/backups">Open backups</Link></Button>}>{backups.problem}</Notice>
       ) : backups && !backups.lastSuccessAt && overview.projects.length > 0 ? (

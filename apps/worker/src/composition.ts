@@ -19,6 +19,7 @@ import { readBranchHead } from './services/git.js';
 import { CaddyIngressManager } from './services/ingress/caddy-ingress-manager.js';
 import { runProcess } from './services/process-runner.js';
 import { createInternalApi } from './services/internal-api.js';
+import { NetworkWall, applyWithHelper } from './services/network-wall.js';
 import { ReadinessProbe } from './services/readiness-probe.js';
 import { createRegularCheck } from './services/regular-check.js';
 import { RuntimeControl } from './services/runtime-control.js';
@@ -44,13 +45,14 @@ export function composeWorker() {
 
   const runtime = new DockerContainerRuntimeManager(docker);
   const networks = new AppNetworks(runtime, (projectId) => repository.usesPlatformDatabase(projectId));
+  const wall = new NetworkWall(runtime, () => repository.listProjectsThatReachHome(), applyWithHelper(docker, runtime));
   const readiness = new ReadinessProbe(runtime, networks);
   const imageBuilder = new DockerImageBuilder();
   const ingress = new CaddyIngressManager(() => repository.listAppRoutes());
   const databaseTls = new DatabaseTls(runtime, env.TLS_DIR);
   const runner = new DeploymentRunner(imageBuilder, runtime, networks, readiness, databaseTls, undefined, (deploymentId, text) => repository.saveLogs(deploymentId, text));
   const retention = new VersionRetention(repository, imageBuilder, runtime, networks, docker);
-  const control = new RuntimeControl(repository, runtime, networks, readiness, ingress, docker, new AccessStateReader(docker, runtime));
+  const control = new RuntimeControl(repository, runtime, networks, readiness, ingress, docker, new AccessStateReader(docker, runtime, () => wall.stands));
   const storage = new StorageMaintenance(docker, repository, imageBuilder, networks);
   const history = new ResourceHistory(() => control.sampleProjects(), (samples, keepDays) => repository.addResourceSamples(samples, keepDays));
   const fileCopies = new FileCopies(docker, runtime);
@@ -75,6 +77,7 @@ export function composeWorker() {
   );
 
   const reconcile = createRegularCheck({
+    keepOutOfHome: () => wall.keepCurrent(),
     reconcile: () => reconciler.reconcile(),
     renewDatabaseCertificate: async () => {
       const databaseServer = await networks.findDatabaseContainer();
@@ -121,7 +124,11 @@ export function composeWorker() {
       backups,
       analyzeRepository: (input) => imageBuilder.analyzeRepository(input),
       readGitHead: (input) => readBranchHead(runProcess, input),
-      syncRoutes: () => ingress.syncRoutes(),
+      syncRoutes: async () => {
+        await ingress.syncRoutes();
+        // The next regular check tries again, and the page about access shows when it does not stand.
+        await wall.keepCurrent().catch((error: unknown) => logger.warn('the wall to the home network could not be changed', { message: error instanceof Error ? error.message : String(error) }));
+      },
       removeProject: async (projectId, options) => {
         beingRemoved.add(projectId);
         try {

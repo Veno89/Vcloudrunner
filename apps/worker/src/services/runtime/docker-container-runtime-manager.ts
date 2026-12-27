@@ -70,6 +70,8 @@ export class DockerContainerRuntimeManager implements ContainerRuntimeManager {
     await this.docker.createNetwork({
       Name: input.name,
       Driver: 'bridge',
+      // The wall to the home network only knows addresses of version 4.
+      EnableIPv6: false,
       Labels: { [DOCKER_LABELS.managed]: 'true', ...input.labels },
       ...(input.subnet ? { IPAM: { Driver: 'default', Config: [{ Subnet: input.subnet }] } } : {})
     });

@@ -17,7 +17,8 @@ const EVENTS: Array<[NotificationEvent, string]> = [
   ['applications', 'An application keeps stopping, or does not answer'],
   ['backups', 'A backup failed or was not copied'],
   ['automation', 'A scheduled task failed, or new commits cannot be loaded'],
-  ['disk', 'The disk is nearly full']
+  ['disk', 'The disk is nearly full'],
+  ['updates', 'Security fixes were not installed for a month']
 ];
 const CHECKBOX = 'mt-1 h-4 w-4 accent-[hsl(var(--primary))]';
 

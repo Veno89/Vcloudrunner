@@ -5,7 +5,7 @@ const { deployments, platformSettings, projects, scheduledRequests } = await imp
 const { createTestDatabase } = await import('../../test/database.js');
 const { AnswerCheckService } = await import('./answer-check.service.js');
 const { NotificationsService } = await import('./notifications.service.js');
-const { UpdateCheckService } = await import('../platform/update-check.service.js');
+const { UpdateCheckService, findOverdueFixes } = await import('../platform/update-check.service.js');
 
 let database: Awaited<ReturnType<typeof createTestDatabase>>;
 let project: Awaited<ReturnType<typeof database.addProject>>;
@@ -117,13 +117,22 @@ test('an application counts as silent after three failed checks, and not right a
   assert.equal(check.isAnswering(project.id), null, 'after a restart');
 });
 
+test('a person is reminded when security fixes were not installed for a month', async () => {
+  const now = Date.parse('2026-12-27T10:00:00Z');
+  assert.equal(findOverdueFixes({ programsCheckedAt: '2026-12-01' }, now), null);
+  assert.equal(findOverdueFixes({ programsCheckedAt: '2026-11-20' }, now), '2026-11-20');
+  // An installation that never said so is not blamed.
+  assert.equal(findOverdueFixes({}, now), null);
+  assert.equal(findOverdueFixes(null, now), null);
+});
+
 test('only a tested version that is neither installed nor left counts as new', async () => {
   const [newest, installed] = ['a'.repeat(40), 'b'.repeat(40)];
-  let runs = [{ status: 'completed', conclusion: 'failure' }];
+  let runs: Array<{ name?: string; status: string; conclusion: string }> = [{ status: 'completed', conclusion: 'failure' }];
   const check = new UpdateCheckService({ warn: () => undefined }, async (path) => (path === '/commits/main' ? { sha: newest, commit: { message: 'Faster\n\nMore', committer: { date: '2026-12-27T08:00:00Z' } } } : { check_runs: runs }));
   await check.check();
   assert.equal(check.findNewer({ programVersion: installed }), null);
-  runs = [{ status: 'completed', conclusion: 'success' }, { status: 'completed', conclusion: 'skipped' }];
+  runs = [{ status: 'completed', conclusion: 'success' }, { status: 'completed', conclusion: 'skipped' }, { name: 'security images', status: 'completed', conclusion: 'failure' }];
   await check.check();
   assert.deepEqual(check.findNewer({ programVersion: installed }), { id: newest, title: 'Faster', date: '2026-12-27' });
   for (const host of [null, { programVersion: null }, { programVersion: newest }, { programVersion: installed, skippedVersion: newest }]) assert.equal(check.findNewer(host), null);

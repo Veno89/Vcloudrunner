@@ -41,6 +41,12 @@ test('visitors enter the password once and come to the page they wanted', async 
     const cookie = String(right.headers['set-cookie']);
     assert.ok(cookie.startsWith(`vcloudrunner_access_${project.id.slice(0, 8)}=${deriveAccessToken(env.ENCRYPTION_KEY, project.id, hash)}; Path=/;`));
     assert.match(cookie, /HttpOnly; SameSite=Lax$/);
+    const guess = (ip: string) => app.inject({ method: 'POST', url, payload: 'password=nope', remoteAddress: ip, headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+    const answers = [];
+    for (let attempt = 0; attempt < 11; attempt += 1) answers.push((await guess('203.0.113.9')).statusCode);
+    assert.deepEqual(answers, [...Array(10).fill(401), 429]);
+    assert.match((await guess('203.0.113.9')).body, /too many attempts/);
+    assert.equal((await guess('203.0.113.10')).statusCode, 401, 'somebody else may still try');
     assert.match(String((await send('password=open+sesame', { 'cf-visitor': '{"scheme":"https"}' })).headers['set-cookie']), /; Secure$/);
   } finally {
     await app.close();

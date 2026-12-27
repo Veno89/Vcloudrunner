@@ -24,12 +24,20 @@ x-keep: &keep
   oom_score_adj: -500
 
 # Health checks start a program each time, so they are rare. While a service starts, start_interval applies.
+x-database: &database
+  security_opt: ['no-new-privileges:true']
+  # Enough to take over its folder at the start, and then to give up the rights of an administrator.
+  cap_drop: [ALL]
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+
 services:
   dashboard:
     <<: *hardened
     build:
       context: .
       target: dashboard
+      args:
+        FIXES_OF: ${VCR_FIXES_OF:-}
     image: vcloudrunner-platform/dashboard
     environment:
       NEXT_PUBLIC_API_BASE_URL: http://api:4000
@@ -54,6 +62,8 @@ services:
     build:
       context: .
       target: api
+      args:
+        FIXES_OF: ${VCR_FIXES_OF:-}
     image: vcloudrunner-platform/api
     environment:
       HOST: 0.0.0.0
@@ -113,6 +123,8 @@ services:
     build:
       context: .
       target: worker
+      args:
+        FIXES_OF: ${VCR_FIXES_OF:-}
     image: vcloudrunner-platform/worker
     environment:
       LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -162,7 +174,7 @@ services:
 
   # The platform's own database. Hosted applications cannot reach it.
   postgres:
-    <<: *keep
+    <<: [*keep, *database]
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: vcloudrunner
@@ -183,7 +195,7 @@ services:
 
   # Databases of hosted applications. The worker connects it to the network of each project.
   apps-postgres:
-    <<: *keep
+    <<: [*keep, *database]
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: postgres
@@ -205,10 +217,10 @@ services:
       start_period: 240s
 
   redis:
-    <<: *keep
+    <<: [*keep, *database]
     image: redis:7-alpine
     # Kept on disk, so queued deployments survive a restart. The password is not on the command line.
-    command: ['sh', '-c', 'printf "requirepass %s\nappendonly yes\nmaxmemory 128mb\nmaxmemory-policy noeviction\n" "$$REDIS_PASSWORD" > /tmp/redis.conf && exec redis-server /tmp/redis.conf']
+    command: ['sh', '-c', 'printf "requirepass %s\nappendonly yes\nmaxmemory 128mb\nmaxmemory-policy noeviction\n" "$$REDIS_PASSWORD" > /etc/redis.conf && chown redis /etc/redis.conf && exec docker-entrypoint.sh redis-server /etc/redis.conf']
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
     volumes:
@@ -224,6 +236,10 @@ services:
 
   caddy:
     <<: *keep
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    # Its program file asks for this right, and does not start without it.
+    cap_add: [NET_BIND_SERVICE]
     image: caddy:2.11
     command: ['caddy', 'run', '--config', '/etc/caddy/caddy.json']
     volumes:

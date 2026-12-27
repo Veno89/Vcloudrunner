@@ -37,6 +37,8 @@ export interface BackupProject {
   folderPath: string | null;
   githubInstallationId: number | null;
   localHttps: boolean;
+  /** Missing in backups of earlier versions. */
+  reachesHome?: boolean;
   /** Where the application could be opened when the backup was made. */
   localAddress: string;
   services: ProjectServiceDefinition[];

@@ -39,18 +39,29 @@ function Get-VcrBasePrograms {
     return $names
 }
 
+function Get-VcrProgramsCheckedPath { return Join-Path (Get-VcrHome) 'programs-checked.txt' }
+
+function Save-VcrProgramsChecked {
+    # The dashboard reminds the person when this day is long ago.
+    Write-VcrFile (Get-VcrProgramsCheckedPath) ([DateTime]::UtcNow.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture))
+}
+
 function Update-VcrBasePrograms {
     # Databases, proxy and tunnel come ready-made. Docker keeps the first copy forever, also when
     # security fixes were published for it. Without internet access, the stored ones are used.
     Write-VcrStep 'Looking for newer versions of the database and network programs'
     $result = Invoke-VcrCompose (@('--profile', 'tunnel', 'pull', '--quiet') + (Get-VcrBasePrograms)) 1200
-    if ($result.ExitCode -ne 0) { Write-VcrNote 'They could not be downloaded. The stored versions are used.' }
+    if ($result.ExitCode -eq 0) { Save-VcrProgramsChecked } else { Write-VcrNote 'They could not be downloaded. The stored versions are used.' }
 }
 
 function Build-VcrPlatform([bool]$Newest) {
     Write-VcrStep 'Preparing Vcloudrunner. The first time takes about 3 to 10 minutes.'
     $log = Join-Path (Get-VcrHome) 'last-build.log'
     if ($Newest) { Update-VcrBasePrograms }
+    # A new installation downloads them anyway.
+    elseif (-not (Test-Path -LiteralPath (Get-VcrProgramsCheckedPath))) { Save-VcrProgramsChecked }
+    # A new day makes Docker install the newest fixes of the system. The same day uses what is stored.
+    $env:VCR_FIXES_OF = $(if (Test-Path -LiteralPath (Get-VcrProgramsCheckedPath)) { [IO.File]::ReadAllText((Get-VcrProgramsCheckedPath)).Trim() } else { '' })
     # One after another: all three at once need more memory than a small computer has to spare.
     $output = ''
     foreach ($part in @('api', 'worker', 'dashboard')) {

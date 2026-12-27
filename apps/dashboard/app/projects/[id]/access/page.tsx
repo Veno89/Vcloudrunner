@@ -4,6 +4,7 @@ import type { AccessState } from '@vcloudrunner/shared-types';
 import { AccessPassword } from '@/components/access-password';
 import { CopyButton } from '@/components/copy-button';
 import { DomainManager } from '@/components/domain-manager';
+import { HomeDevicesForm } from '@/components/home-devices-form';
 import { KeepLast } from '@/components/keep-last';
 import { LocalHttpsForm } from '@/components/local-https-form';
 import { VisibilityForm } from '@/components/visibility-form';
@@ -25,11 +26,12 @@ export default async function AccessPage(props: { params: Promise<{ id: string }
   if (!project || !saved) {
     return <KeepLast quiet problem={{ title: 'The addresses could not be loaded' }} />;
   }
+  const access = overview?.system?.access ?? null;
+  const homeDevices = <HomeDevicesForm projectId={project.id} allowed={project.reachesHome === true} wall={access?.wall ?? null} />;
   if (!project.addresses.local) {
-    return <KeepLast quiet><p className="text-sm text-muted-foreground">This project has no web page, so it has no address. Its services are only reachable by each other.</p></KeepLast>;
+    return <KeepLast quiet><div className="max-w-2xl space-y-8"><p className="text-sm text-muted-foreground">This project has no web page, so it has no address. Its services are only reachable by each other.</p>{homeDevices}</div></KeepLast>;
   }
 
-  const access = overview?.system?.access ?? null;
   const localHost = new URL(project.addresses.local).hostname;
   const domains = saved.filter((domain) => domain.host !== localHost && !domain.host.endsWith('.localhost'));
 
@@ -45,6 +47,8 @@ export default async function AccessPage(props: { params: Promise<{ id: string }
           {project.visibility === 'public' ? <Steps tunnel={access?.tunnel ?? 'off'} /> : <p className="text-sm text-muted-foreground">Domains are used while the application is set to &quot;Internet&quot;. You can prepare them now.</p>}
           <DomainManager projectId={project.id} domains={domains} />
         </section>
+
+        {homeDevices}
 
         <LocalHttpsForm projectId={project.id} enabled={project.localHttps} />
       </div>

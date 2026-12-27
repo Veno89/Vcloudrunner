@@ -87,6 +87,11 @@ async function withApiTokensRoutesApp(
   );
   t.mock.method(
     ApiTokensService.prototype,
+    'findForUser',
+    async () => null
+  );
+  t.mock.method(
+    ApiTokensService.prototype,
     'rotateForUser',
     options.rotateForUserImplementation ?? (async () => createdToken)
   );

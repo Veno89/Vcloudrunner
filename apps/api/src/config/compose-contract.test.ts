@@ -15,6 +15,8 @@ interface ComposeService {
   healthcheck?: unknown;
   privileged?: boolean;
   network_mode?: string;
+  security_opt?: string[];
+  cap_drop?: string[];
   profiles?: string[];
 }
 
@@ -46,6 +48,13 @@ test('only the worker can reach Docker, and nothing runs privileged', () => {
     assert.equal(hasSocket, name === 'worker', name);
     assert.notEqual(service.privileged, true);
     assert.equal(service.network_mode, undefined);
+  }
+});
+
+test('nothing has more rights than it needs, except the one that controls Docker', () => {
+  for (const [name, service] of services.filter(([item]) => item !== 'worker')) {
+    assert.deepEqual(service.security_opt, ['no-new-privileges:true'], name);
+    assert.deepEqual(service.cap_drop, ['ALL'], name);
   }
 });
 

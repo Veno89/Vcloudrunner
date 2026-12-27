@@ -21,6 +21,7 @@ export interface CreateProjectInput {
   sourceFolderPath?: string | null;
   sourceImage?: string | null;
   localHttps?: boolean;
+  reachesHome?: boolean;
   gitRepositoryUrl?: string | null;
   defaultBranch?: string;
   services?: ProjectServiceDefinition[];
@@ -66,6 +67,7 @@ export class ProjectsRepository {
       sourceFolderPath: input.sourceFolderPath ?? null,
       sourceImage: input.sourceImage ?? null,
       localHttps: input.localHttps ?? false,
+      reachesHome: input.reachesHome ?? false,
       gitRepositoryUrl: input.gitRepositoryUrl ?? null,
       defaultBranch: input.defaultBranch ?? 'main',
       ...(input.services ? { services: input.services } : {}),

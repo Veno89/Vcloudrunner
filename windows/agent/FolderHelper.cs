@@ -99,20 +99,24 @@ namespace Vcloudrunner
             catch (Exception) { } // The next message tells.
         }
 
-        // The version in the program folder, and the one that the person went back from.
+        // The version in the program folder, the one that the person went back from, and the day when the
+        // ready-made programs were last renewed.
         internal static string DescribeVersion()
         {
-            return ",\"programVersion\":" + Json(ReadVersion("program.txt")) + ",\"skippedVersion\":" + Json(ReadVersion("skipped-update.txt"));
+            return ",\"programVersion\":" + Json(ReadVersion("program.txt")) + ",\"skippedVersion\":" + Json(ReadVersion("skipped-update.txt"))
+                + ",\"programsCheckedAt\":" + Json(ReadFirstLine("programs-checked.txt", "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"));
         }
 
-        static string ReadVersion(string name)
+        static string ReadVersion(string name) { return ReadFirstLine(name, "^[0-9a-f]{40}$"); }
+
+        static string ReadFirstLine(string name, string pattern)
         {
             try
             {
                 using (StreamReader reader = new StreamReader(Path.Combine(home ?? "", name)))
                 {
                     string line = (reader.ReadLine() ?? "").Trim();
-                    return Regex.IsMatch(line, "^[0-9a-f]{40}$") ? line : null;
+                    return Regex.IsMatch(line, pattern) ? line : null;
                 }
             }
             catch (IOException) { return null; }

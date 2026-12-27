@@ -292,7 +292,7 @@ export class BackupsService {
         id: project.id, name: project.name, slug: project.slug, sourceType: project.sourceType,
         repositoryUrl: project.gitRepositoryUrl, branch: project.defaultBranch, image: project.sourceImage,
         folderId: project.sourceFolderId, folderPath: project.sourceFolderPath, githubInstallationId: project.githubInstallationId,
-        localHttps: project.localHttps, localAddress: localAppUrl(project.slug, project.localHttps), services,
+        localHttps: project.localHttps, reachesHome: project.reachesHome, localAddress: localAppUrl(project.slug, project.localHttps), services,
         settings: (await this.dependencies.environmentService.list(project.id)).map(({ key, value }) => ({ key, value })),
         databases: databaseRows.map((database) => {
           const server = database.connectionHost === LEGACY_DATABASE_HOST ? 'platform' as const : 'apps' as const;
@@ -369,7 +369,7 @@ export class BackupsService {
     const slug = await this.dependencies.launchService.findFreeSlug(createSlug(input.name));
     const isOwn = row.origin === 'local';
     const project = await this.dependencies.projectsService.createProject({
-      userId: input.userId, name: input.name, slug, services: source.services, sourceType: source.sourceType, localHttps: source.localHttps,
+      userId: input.userId, name: input.name, slug, services: source.services, sourceType: source.sourceType, localHttps: source.localHttps, reachesHome: source.reachesHome ?? false,
       defaultBranch: source.branch,
       ...(source.repositoryUrl ? { gitRepositoryUrl: source.repositoryUrl } : {}),
       ...(source.image ? { sourceImage: source.image } : {}),

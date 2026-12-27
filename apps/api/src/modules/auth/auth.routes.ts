@@ -26,7 +26,7 @@ const changePasswordSchema = z.object({
 });
 
 export const createAuthRoutes = (
-  authService: Pick<AuthService, 'getViewer' | 'upsertViewerProfile' | 'register' | 'login' | 'changePassword' | 'isRegistrationOpen'>
+  authService: Pick<AuthService, 'getViewer' | 'upsertViewerProfile' | 'register' | 'login' | 'changePassword' | 'signOut' | 'isRegistrationOpen'>
 ): FastifyPluginAsync => async (app) => {
   app.get('/auth/me', async (request) => {
     return {
@@ -62,7 +62,12 @@ export const createAuthRoutes = (
     return { data: result };
   });
 
-  app.post('/auth/me/change-password', async (request) => {
+  app.post('/auth/logout', async (request) => {
+    await authService.signOut(requireActor(request));
+    return { data: { success: true } };
+  });
+
+  app.post('/auth/me/change-password', credentialLimit, async (request) => {
     const input = changePasswordSchema.parse(request.body);
     await authService.changePassword(requireActor(request), input);
     return { data: { success: true } };

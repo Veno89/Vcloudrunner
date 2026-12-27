@@ -4,6 +4,32 @@ Reverse-chronological summary of all major additions and changes.
 
 ---
 
+## 2026-12-27, security
+
+### New
+- **Applications no longer reach your home network.** Before, somebody who broke into an application could go on to other
+  devices at home, to files that Windows shares, and to the sign-in of the dashboard. One checkbox under Access allows
+  it for an application that needs it. The explanation of a failure says so when this is the reason.
+- **Visitors from the internet are told apart.** Whoever guesses the password of an application no longer locks out
+  everybody else, and applications learn the real address of a visitor and that the connection is secure.
+- A new password for the dashboard ends the sign-ins of all other browsers. Signing out ends the sign-in itself, not only
+  the cookie.
+- The dashboard, and the phone if you switched that on, remind you when security fixes were not installed for a month.
+  They come with **Update**, also without a new version of Vcloudrunner.
+- GitHub looks for known security holes in all parts once a week.
+- **Update** also installs the newest fixes of the system inside the images of Vcloudrunner. Programs that only matter while
+  building are left out of them. The first search found 65 known holes in two of the images, and none after that.
+
+### Fixed
+- An API token that may manage tokens could make itself one with every right.
+- An application opened as `localhost:8100` received the cookie of the dashboard. It now moves to its own name.
+- Applications in the home network received the password cookies of each other.
+- Applications could reach those of other projects that are open to the home network or the internet.
+- The proxy, Redis and the databases run with fewer rights. The dashboard loads nothing from other websites.
+- New passwords for applications need at least 8 characters.
+- The guide said that every application runs without administrator rights. A project with its own Dockerfile decides this
+  itself.
+
 ## 2026-12-27
 
 ### New

@@ -1,0 +1,1 @@
+ALTER TABLE "projects" ADD COLUMN "reaches_home" boolean DEFAULT false NOT NULL;

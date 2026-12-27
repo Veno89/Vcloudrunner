@@ -96,6 +96,8 @@ export interface RuntimeAppState {
 export interface AccessState {
   homeNetwork: boolean;
   tunnel: 'off' | 'connecting' | 'connected';
+  /** Whether applications are kept away from devices at home. Null while it is not known. */
+  wall: boolean | null;
 }
 
 /** The proxy answers here with a value that proves that a domain leads to this installation. */
@@ -165,6 +167,8 @@ export interface HostMetrics {
   programVersion?: string | null;
   /** A version that the person went back from. */
   skippedVersion?: string | null;
+  /** The day when databases, proxy and tunnel were last renewed, such as 2026-12-27. */
+  programsCheckedAt?: string | null;
 }
 
 export const DOCKER_LABELS = {

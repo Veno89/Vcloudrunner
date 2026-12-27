@@ -1,4 +1,4 @@
-export type NotificationEvent = 'deployments' | 'applications' | 'backups' | 'automation' | 'disk';
+export type NotificationEvent = 'deployments' | 'applications' | 'backups' | 'automation' | 'disk' | 'updates';
 
 export interface NotificationSettings {
   enabled: boolean;

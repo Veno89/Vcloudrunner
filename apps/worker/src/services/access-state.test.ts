@@ -8,12 +8,13 @@ function read(input: { hostIp?: string; tunnel?: number | 'silent' }) {
   return new AccessStateReader(
     { getContainer: () => ({ inspect: async () => ({ HostConfig: { PortBindings: { '8000/tcp': [{ HostIp: '0.0.0.0' }], '8100/tcp': [{ HostIp: input.hostIp ?? '127.0.0.1' }] } } }) }) } as never,
     { findContainerByLabels: async (labels) => (labels['com.docker.compose.service'] === 'edge' || (labels['com.docker.compose.service'] === 'cloudflared' && input.tunnel !== undefined) ? 'id' : null) },
+    () => true,
     (async () => { if (input.tunnel === 'silent') throw new Error('refused'); return new Response(JSON.stringify({ readyConnections: input.tunnel })); }) as typeof fetch
   ).read();
 }
 
 test('home-network access is read from the published ports', async () => {
-  assert.deepEqual(await read({}), { homeNetwork: false, tunnel: 'off' });
+  assert.deepEqual(await read({}), { homeNetwork: false, tunnel: 'off', wall: true });
   assert.equal((await read({ hostIp: '0.0.0.0' })).homeNetwork, true);
   assert.equal((await read({ hostIp: '' })).homeNetwork, true);
 });

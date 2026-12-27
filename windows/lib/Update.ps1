@@ -18,6 +18,8 @@ function Get-VcrNewestVersion {
     if ($commit.sha -notmatch '^[0-9a-f]{40}$') { throw 'The answer of GitHub is not readable.' }
     # GitHub tests every version. Only one that passed is worth installing.
     $checks = @((Invoke-VcrDownload "https://api.github.com/repos/$($script:VcrRepository)/commits/$($commit.sha)/check-runs" | ConvertFrom-Json).check_runs)
+    # The weekly search for security holes says nothing about whether a version works.
+    $checks = @($checks | Where-Object { $_.name -notlike 'security*' })
     $state = 'passed'
     if ($checks.Count -eq 0 -or @($checks | Where-Object { $_.status -ne 'completed' }).Count -gt 0) { $state = 'running' }
     if (@($checks | Where-Object { $_.status -eq 'completed' -and $_.conclusion -notin @('success', 'skipped', 'neutral') }).Count -gt 0) { $state = 'failed' }

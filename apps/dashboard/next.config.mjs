@@ -24,6 +24,10 @@ const nextConfig = {
         source: '/(.*)',
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
+          // Next.js starts pages with small scripts of its own, so those have to be allowed. But nothing can be loaded
+          // from, or sent to, another website. GitHub is where connecting an account leads to.
+          { key: 'Content-Security-Policy', value: ["default-src 'self'", "script-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:", "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self' https://github.com", "frame-ancestors 'none'"].join('; ') },
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'same-origin' }
         ]

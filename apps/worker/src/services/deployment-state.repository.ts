@@ -342,6 +342,11 @@ export class DeploymentStateRepository {
     return (await this.listColumn(`select id as value from project_databases where project_id = $1 and connection_host = 'postgres' limit 1`, [projectId])).length > 0;
   }
 
+  /** Projects whose applications may use devices at home. */
+  listProjectsThatReachHome() {
+    return this.listColumn('select id as value from projects where reaches_home');
+  }
+
   async addResourceSamples(samples: Array<{ projectId: string; cpuPercent: number | null; memoryBytes: number }>, keepDays: number) {
     await this.pool.query(
       `insert into resource_samples (project_id, cpu_percent, memory_bytes)

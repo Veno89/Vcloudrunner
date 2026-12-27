@@ -18,6 +18,8 @@ export interface AuthContext {
   userId: string;
   role: AuthRole;
   scopes: TokenScope[];
+  /** The token of this request. */
+  tokenId?: string;
 }
 
 function parseBearerToken(value: string | undefined): string | null {
@@ -27,7 +29,7 @@ function parseBearerToken(value: string | undefined): string | null {
 const authContextPluginImpl: FastifyPluginAsync<AuthContextPluginOptions> = async (app, options) => {
   async function findActor(token: string): Promise<AuthContext | null> {
     const [row] = await options.dbClient
-      .select({ userId: apiTokens.userId, role: apiTokens.role, scopes: apiTokens.scopes })
+      .select({ id: apiTokens.id, userId: apiTokens.userId, role: apiTokens.role, scopes: apiTokens.scopes })
       .from(apiTokens)
       .where(
         and(
@@ -42,7 +44,7 @@ const authContextPluginImpl: FastifyPluginAsync<AuthContextPluginOptions> = asyn
       return null;
     }
 
-    return { userId: row.userId, role: row.role, scopes: normalizeTokenScopes(row.scopes, row.role) };
+    return { userId: row.userId, role: row.role, scopes: normalizeTokenScopes(row.scopes, row.role), tokenId: row.id };
   }
 
   app.decorateRequest('auth', null);

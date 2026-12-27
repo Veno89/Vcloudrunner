@@ -1,8 +1,9 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 
-import { ALL_TOKEN_SCOPES } from '../auth/auth-scopes.js';
-import { ApiTokenNotFoundError } from '../../server/domain-errors.js';
+import type { AuthContext } from '../../plugins/auth-context.js';
+import { ApiTokenNotFoundError, ForbiddenTokenScopeError } from '../../server/domain-errors.js';
+import { ALL_TOKEN_SCOPES, normalizeTokenScopes, type TokenScope } from '../auth/auth-scopes.js';
 import { assertUserAccess, requireActor, requireScope } from '../auth/auth-utils.js';
 import type { ApiTokensService } from './api-tokens.service.js';
 import { buildTokenPreview } from './token-utils.js';
@@ -22,6 +23,13 @@ const createTokenSchema = z.object({
   label: z.string().trim().min(1).max(128).optional(),
   expiresAt: z.string().datetime().optional()
 });
+
+/** Nobody hands out more than they have. Otherwise a token for one small task could make itself a token for everything. */
+function assertMayGrant(actor: AuthContext, granted: { role: string; scopes: readonly TokenScope[] }) {
+  if (actor.role === 'admin') return;
+  if (granted.role === 'admin') throw new ForbiddenTokenScopeError('*');
+  for (const scope of granted.scopes) requireScope(actor, scope);
+}
 
 export const createApiTokensRoutes = (apiTokensService: ApiTokensService): FastifyPluginAsync => async (app) => {
   app.get('/users/:userId/api-tokens', async (request) => {
@@ -57,6 +65,8 @@ export const createApiTokensRoutes = (apiTokensService: ApiTokensService): Fasti
     requireScope(actor, 'tokens:write');
     assertUserAccess(actor, userId);
 
+    assertMayGrant(actor, { role: payload.role, scopes: normalizeTokenScopes(payload.scopes, payload.role) });
+
     const created = await apiTokensService.createForUser({
       userId,
       role: payload.role,
@@ -87,6 +97,10 @@ export const createApiTokensRoutes = (apiTokensService: ApiTokensService): Fasti
 
     requireScope(actor, 'tokens:write');
     assertUserAccess(actor, userId);
+
+    // Its new value is shown, so this gives away what the token can do.
+    const existing = actor.role === 'admin' ? null : await apiTokensService.findForUser(tokenId, userId);
+    if (existing) assertMayGrant(actor, existing);
 
     const rotated = await apiTokensService.rotateForUser({ tokenId, userId });
     if (!rotated) {

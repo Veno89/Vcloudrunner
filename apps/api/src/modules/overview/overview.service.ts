@@ -12,7 +12,7 @@ import { env } from '../../config/env.js';
 import type { DbClient } from '../../db/client.js';
 import { deployments, domains, projects } from '../../db/schema.js';
 import type { WorkerRuntime } from '../../services/worker-runtime.client.js';
-import type { NewVersion } from '../platform/update-check.service.js';
+import { findOverdueFixes, type NewVersion } from '../platform/update-check.service.js';
 import type { HostAgentService } from '../sources/host-agent.service.js';
 import { localAppUrl } from '../sources/project-launch.service.js';
 
@@ -51,6 +51,8 @@ export interface OverviewProject {
   localHttps: boolean;
   /** Other devices have to enter a password. */
   hasPassword: boolean;
+  /** The application may use devices in the home network and programs on this computer. */
+  reachesHome: boolean;
   autoDeploy: { enabled: boolean; checkedAt: Date | null; error: string | null };
   addresses: { local: string | null; network: string[]; public: string[] };
   services: OverviewService[];
@@ -64,6 +66,8 @@ export interface OverviewProject {
 export interface PlatformOverview {
   /** A tested version of Vcloudrunner that is newer than the installed one. */
   newVersion: NewVersion | null;
+  /** The day when security fixes were last installed, if that is too long ago. */
+  fixesOverdueSince: string | null;
   host: HostMetrics | null;
   folderHelperConnected: boolean;
   /** Null when the deployment service or Docker does not answer. */
@@ -111,6 +115,7 @@ export class OverviewServiceReader {
 
     return {
       newVersion: this.findNewVersion(host),
+      fixesOverdueSince: findOverdueFixes(host),
       host,
       folderHelperConnected: this.agent.isConnected(),
       system: runtime?.system ?? null,
@@ -130,6 +135,7 @@ export class OverviewServiceReader {
           visibility: project.visibility,
           localHttps: project.localHttps,
           hasPassword: project.accessPasswordHash !== null,
+          reachesHome: project.reachesHome,
           autoDeploy: { enabled: project.autoDeploy, checkedAt: project.autoDeployCheckedAt, error: project.autoDeployError },
           addresses: {
             local: isWeb ? localAppUrl(project.slug, project.localHttps) : null,

@@ -5,18 +5,20 @@ import { and, eq, gt, isNotNull, or } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import { backups, deployments, platformSettings, projects, scheduledRequests } from '../../db/schema.js';
 import type { WorkerRuntime } from '../../services/worker-runtime.client.js';
+import { findOverdueFixes } from '../platform/update-check.service.js';
 import type { HostAgentService } from '../sources/host-agent.service.js';
 
 const SETTINGS_KEY = 'notifications';
 const HOUR_MS = 60 * 60_000;
 const REPEAT_AFTER_MS = 6 * HOUR_MS;
+const WEEK_MS = 7 * 24 * HOUR_MS;
 const SEND_TIMEOUT_MS = 10_000;
 /** The internet may be gone for a while. Older news than this helps nobody. */
 const MAX_ATTEMPTS = 60;
 const CRASHES_PER_HOUR = 3;
 const LOW_DISK_BYTES = 5 * 1024 ** 3;
 
-export const NOTIFICATION_EVENTS = ['deployments', 'applications', 'backups', 'automation', 'disk'] as const;
+export const NOTIFICATION_EVENTS = ['deployments', 'applications', 'backups', 'automation', 'disk', 'updates'] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
 
 export interface NotificationSettings {
@@ -125,8 +127,8 @@ export class NotificationsService {
   }
 
   /** The same problem is only reported again after some hours. */
-  private async report(settings: NotificationSettings, event: NotificationEvent, key: string, title: string, text: string) {
-    if (!settings.events.includes(event) || this.now() - (this.shown.get(key) ?? 0) < REPEAT_AFTER_MS) return;
+  private async report(settings: NotificationSettings, event: NotificationEvent, key: string, title: string, text: string, repeatAfterMs = REPEAT_AFTER_MS) {
+    if (!settings.events.includes(event) || this.now() - (this.shown.get(key) ?? 0) < repeatAfterMs) return;
     this.shown.set(key, this.now());
     if (settings.enabled && this.agent.isConnected()) this.showOnComputer({ title, text });
     this.waiting.push(...this.targets(settings, { title, text }).map(({ url, body }) => ({ url, body, attempts: 0 })));
@@ -174,6 +176,8 @@ export class NotificationsService {
 
     const free = this.agent.getHostMetrics()?.diskFreeBytes;
     if (free !== undefined && free < LOW_DISK_BYTES) await this.report(settings, 'disk', 'disk', 'The disk is nearly full', `${(free / 1024 ** 3).toFixed(1)} GB are left. Updates and backups will fail soon.`);
+
+    if (findOverdueFixes(this.agent.getHostMetrics(), this.now())) await this.report(settings, 'updates', 'updates', 'Security fixes may be waiting', 'Vcloudrunner was not updated for more than 30 days. Choose Update under "More actions" in the Start menu.', WEEK_MS);
 
     await this.checkApplications(settings, answering);
     await this.deliver();

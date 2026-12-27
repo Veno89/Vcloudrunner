@@ -11,6 +11,7 @@ export class AccessStateReader {
   constructor(
     private readonly docker: Docker,
     private readonly runtime: Pick<ContainerRuntimeManager, 'findContainerByLabels'>,
+    private readonly wallStands: () => boolean | null = () => null,
     private readonly fetchFn: typeof fetch = fetch
   ) {}
 
@@ -20,7 +21,7 @@ export class AccessStateReader {
 
   async read(): Promise<AccessState> {
     const [homeNetwork, tunnel] = await Promise.all([this.isHomeNetworkOpen(), this.readTunnel()]);
-    return { homeNetwork, tunnel };
+    return { homeNetwork, tunnel, wall: this.wallStands() };
   }
 
   private async isHomeNetworkOpen() {
