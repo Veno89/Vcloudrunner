@@ -56,7 +56,8 @@ const tests = {
     let finished = false;
     const traffic = (async () => {
       while (!finished) {
-        const status = await platform.open(app.slug).then((answer) => answer.status, (error) => error.code ?? error.message);
+        // Without another attempt, because this counts how many are cut off.
+        const status = await platform.open(app.slug, '/', { once: true }).then((answer) => answer.status, (error) => error.code ?? error.message);
         answers.set(status, (answers.get(status) ?? 0) + 1);
       }
     })();

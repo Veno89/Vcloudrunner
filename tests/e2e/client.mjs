@@ -10,8 +10,20 @@ import tar from 'tar-stream';
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-/** Sends a request to this computer under any host name, without needing DNS. */
-export function request(port, host, path = '/', options = {}) {
+/**
+ * Sends a request to this computer under any host name, without needing DNS. A connection that is opened while the
+ * proxy takes over a new configuration can be cut off. Browsers then load the page once more, and so does this.
+ */
+export async function request(port, host, path = '/', options = {}) {
+  try {
+    return await send(port, host, path, options);
+  } catch (error) {
+    if (options.once || (options.method ?? 'GET') !== 'GET' || !['ECONNRESET', 'EPIPE'].includes(error.code)) throw error;
+    return send(port, host, path, options);
+  }
+}
+
+function send(port, host, path, options) {
   return new Promise((resolve, reject) => {
     const outgoing = http.request({ host: '127.0.0.1', port, path, agent: false, method: options.method ?? 'GET', headers: { host, ...options.headers }, timeout: options.timeout ?? 200_000 }, (response) => {
       const chunks = [];
@@ -167,8 +179,8 @@ export class Platform {
     throw new Error(`The deployment did not finish within ${timeoutSeconds} seconds`);
   }
 
-  open(slug, path = '/') {
-    return request(this.appsPort, `${slug}.localhost`, path);
+  open(slug, path = '/', options = {}) {
+    return request(this.appsPort, `${slug}.localhost`, path, options);
   }
 }
 

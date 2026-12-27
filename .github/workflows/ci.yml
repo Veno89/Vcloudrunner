@@ -69,6 +69,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Keep the build cache
+        # Docker empties it when less than a fifth of the disk is free, which is normal on this computer. A test checks
+        # that installed packages are used again.
+        run: |
+          sudo sh -c 'mkdir -p /etc/docker; touch /etc/docker/daemon.json; jq -s "(.[0] // {}) + {builder: {gc: {enabled: false}}}" /etc/docker/daemon.json > /tmp/daemon.json && cp /tmp/daemon.json /etc/docker/daemon.json && systemctl restart docker'
+          docker info --format 'Docker {{.ServerVersion}} runs'
+
       - name: Start the platform
         run: |
           mkdir -p ~/.vcloudrunner
@@ -77,6 +84,10 @@ jobs:
 
       - name: Run the end-to-end tests
         run: npm run test:e2e
+
+      - name: Room on the disk
+        if: always()
+        run: echo "::notice::$(df --human-readable --output=size,avail,pcent /var/lib/docker | tail -1 | xargs) (size, free, used) after the tests"
 
       - name: Collect what happened
         if: failure()
